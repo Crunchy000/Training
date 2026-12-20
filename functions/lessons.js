@@ -929,7 +929,7 @@ export default {
 <li><code>env.DB.transaction([...])</code> / <code>lab_db.transaction([...])</code> runs several calls, on several tables, all or nothing. A write takes up to 10 records.</li></ul>
 <p>Each call is a REST request on the function's db link (<code>POST /v0/_/Tasks</code>, <code>GET /v0/_/Tasks/ID</code>, ...; <code>_</code> is its own database), which the Log shows with its answer. On Lab it is kept in Lab's <b>document store on object storage</b>: a log of commits and sorted runs on S3, every tenant's keys apart. The course runs that same store (Lab's code, built for the browser) on a bucket kept in your browser; the Databases tab shows each table's records. <b>This is a preview</b> of Lab's API, so its names may still change.</p>
 <p>Add two tasks, list the done ones and the big ones, give "ship" more points by its name, vote for it twice, let ada claim it and grace try to, ask for a task that isn't there, and try one without a name.</p>
-<p>Outside a function, the <code>lab</code> tool keeps <b>snapshots</b> of a database and restores it to any moment since its oldest: <code>lab db snapshot DB</code>, <code>lab db restore DB --ago 10m --yes</code>. A function has no snapshot calls.</p>`,
+<p>Outside a function, the <code>lab</code> tool keeps <b>snapshots</b> of a database and restores it to any moment since its oldest: <code>lab db snapshot DB</code>, <code>lab db restore DB --ago 10m --yes</code>, and writes a snapshot's tables as Parquet files for DuckDB or pyarrow: <code>lab db snapshot DB NAME --parquet</code>. A function has no snapshot calls.</p>`,
     fns: [{
       name: "tasks",
       db: true,
