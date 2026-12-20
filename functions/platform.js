@@ -20,6 +20,7 @@
 //
 // It runs in a worker (worker.js) in the page, and in Node for the tests.
 import { runDocSql } from "./docsql.js";
+import { runDurable } from "./durable.js";
 import { WASI, File, Directory, OpenFile, PreopenDirectory, ConsoleStdout } from "../kubernetes/wasi-shim.js";
 
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -142,7 +143,7 @@ export function docsRunner(mod) {
 export function runBatch(db, batch, docs = null, made = []) {
   if (!Array.isArray(batch) || batch.length === 0 || batch.length > LIMITS.batch) return { error: `a batch is 1 to ${LIMITS.batch} statements`, kind: "sql" };
   for (const [i, s] of batch.entries()) {
-    if (s && typeof s.docs_sql === "string") continue;
+    if (s && (typeof s.docs_sql === "string" || typeof s.durable === "string")) continue;
     if (s && typeof s.docs === "string") {
       if (s.sql !== undefined) return { error: `statement ${i + 1}: SQL ("sql") or a document call ("docs"), not both`, kind: "sql", code: "LAB_DOC_QUERY", statement: i + 1 };
       if (!docs) return { error: "document calls are not on this platform", kind: "sql" };
@@ -159,9 +160,23 @@ export function runBatch(db, batch, docs = null, made = []) {
     for (const s of batch) {
       at++;
       made.push([]);
+      if (typeof s.durable === "string") {
+        try {
+          const v = runDurable(db, s, runOne, (d, e, into) => (docs ? docs(d, e, into) : { error: "document calls are not on this platform" }), made[made.length - 1]);
+          results.push({ columns: ["answer"], rows: [[v]], changes: 1, last_row_id: 0 });
+        } catch (e) {
+          if (e?.name === "DurableError" || e?.code === "invalid") throw Object.assign(new Error(e.message), { lab: { code: e.code ?? "invalid", statement: at } });
+          throw e;
+        }
+        continue;
+      }
       if (typeof s.docs_sql === "string") {
-        try { results.push(runDocSql(db, s.docs_sql, s.params ?? [], runOne, made[made.length - 1])); } catch (e) {
-          if (e?.code === "LAB_DOC_SQL") throw Object.assign(new Error(`statement ${at}: ${e.message}`), { lab: { code: e.code, statement: at } });
+        try {
+          const o = runDocSql(db, s.docs_sql, s.params ?? [], !!s.scan, runOne, made[made.length - 1]);
+          // On the wire as one row: { columns, rows, plan }.
+          results.push({ columns: ["answer"], rows: [[o]], changes: 0, last_row_id: 0 });
+        } catch (e) {
+          if (e?.code === "invalid" || e?.code === "scan") throw Object.assign(new Error(e.message), { lab: { code: e.code, statement: at } });
           throw e;
         }
         continue;
@@ -200,6 +215,7 @@ export function runBatch(db, batch, docs = null, made = []) {
 const VERBS = ["insert", "find", "count", "update", "replace", "delete", "index", "drop_index", "drop"];
 function describe(s) {
   if (s && typeof s.docs_sql === "string") return `sql over documents: ${s.docs_sql}`;
+  if (s && typeof s.durable === "string") return `durable ${s.durable}${s.durable === "object" ? `(${JSON.stringify(s.opts?.kind)}, ${JSON.stringify(s.name)})` : `(${JSON.stringify(s.name)})`}.${s.op}(${(s.args ?? []).map((a) => JSON.stringify(a)).join(", ")})${s.opts?.answer === "memory" ? " · answer: memory" : ""}`;
   if (!s || typeof s.docs !== "string") return typeof s?.sql === "string" ? s.sql : String(s?.sql);
   const verb = VERBS.find((v) => s[v] !== undefined) ?? "?";
   const arg = (v) => (typeof v === "string" ? v : JSON.stringify(v));
@@ -232,21 +248,15 @@ export function makePlatform({ programs, SQL, lib, saved = {} }) {
     return d;
   }
   // A function's databases: [label, key], its first first.
-  function databasesOf(fn, objects = false) {
+  function databasesOf(fn) {
     const out = [];
     if (fn.db) out.push([fn.name, `${tenant}/fn/${fn.name}`]);
     for (const n of fn.databases ?? []) out.push([n, `${tenant}/db/${n}`]);
-    // A durable object's method runs with its namespace's database, where
-    // each object's state is one document (PROTOTYPE).
-    if (fn.__do) out.push([doLabel(fn.__do), `${tenant}/do/${fn.__do}`]);
-    if (objects) for (const ns of Object.keys(fn.objects ?? {})) out.push([`${ns} (durable objects)`, `${tenant}/do/${ns}`]);
     return out;
   }
-  const doLabel = (ns) => `do-${ns.toLowerCase().replace(/_/g, "-")}`;
   function lineOf(fn) {
     const parts = [fn.name, `tenant=${tenant}`, fn.lang === "python" ? "python" : "jsrt"];
     if (fn.calls?.length) parts.push(`call=${fn.calls.join(",")}`);
-    if (fn.objects && Object.keys(fn.objects).length) parts.push(`do=${Object.entries(fn.objects).map(([n, c]) => `${n}:${c}`).join(",")}`);
     if (fn.db && fn.databases?.length) parts.push("db", `db=${fn.databases.join(",")}`);
     else if (fn.db) parts.push("db");
     else if (fn.databases?.length) parts.push(`db=${fn.databases.join(",")}`);
@@ -255,7 +265,7 @@ export function makePlatform({ programs, SQL, lib, saved = {} }) {
 
   // Run `fn` for `req` ({ method, path, headers, body }): its response
   // ({ status, headers, body }), with what it logged and did added to `ctx`.
-  function run(fn, req, ctx, rpc = null) {
+  function run(fn, req, ctx) {
     const t0 = performance.now();
     const counts = { calls: 0, db: 0 };
     let response = null;
@@ -271,11 +281,10 @@ export function makePlatform({ programs, SQL, lib, saved = {} }) {
       ["respond", new Device((bytes) => { try { response = JSON.parse(dec.decode(bytes)); } catch { response = null; } return new Uint8Array(); })],
       ["db", new Device((bytes) => dbDevice(fn, bytes, counts, ctx))],
       ["call", new Device((bytes) => callDevice(fn, bytes, counts, ctx))],
-      ["do", new Device((bytes) => doDevice(fn, bytes, counts, ctx))],
     ]);
     const app = new Map(Object.entries(fn.files).map(([k, v]) => [k, new File(enc.encode(v))]));
     const root = new Map([["app", new Directory(app)], ["lab", libTree()], ["dev", new Directory(new Map([["lab", new Directory(devices)]]))], ["tmp", new Directory(new Map())]]);
-    const stdin = enc.encode(JSON.stringify(rpc ? { rpc, objects: Object.keys(fn.objects ?? {}) } : { objects: Object.keys(fn.objects ?? {}), method: req.method, path: req.path, headers: req.headers, body: b64(req.body), url: req.url }));
+    const stdin = enc.encode(JSON.stringify({ method: req.method, path: req.path, headers: req.headers, body: b64(req.body), url: req.url }));
     const py = fn.lang === "python";
     const argv = py ? ["python", "-S", "/lab/run.py"] : ["qjs", "--std", "/lab/run.js"];
     const w = new WASI(argv, ["HOME=/tmp", "PYTHONDONTWRITEBYTECODE=1", `LAB_FUNCTION=${fn.name}`], [new OpenFile(new File(stdin)), new ConsoleStdout(out), new ConsoleStdout(err), new PreopenDirectory("/", root)], { debug: false });
@@ -338,36 +347,6 @@ export function makePlatform({ programs, SQL, lib, saved = {} }) {
     return wireResponse(r.status, r.headers, r.body);
   }
 
-  // /dev/lab/do: { ns, name, method, args }, a call to the durable object
-  // NAME of the namespace NS (do=NS:CLASS on the function's line): its
-  // class, in the same function, is run with the object's state, one call
-  // at a time for each object. A PROTOTYPE of what Lab is building.
-  function doDevice(fn, bytes, counts, ctx) {
-    const answer = (v) => enc.encode(JSON.stringify(v));
-    let m;
-    try { m = JSON.parse(dec.decode(bytes)); } catch (e) { return answer({ error: `not JSON (${e.message})`, code: "LAB_DO" }); }
-    const cls = (fn.objects ?? {})[m.ns];
-    const label = `${m.ns}.get(${JSON.stringify(m.name)}).${m.method}`;
-    const refuse = (error, code = "LAB_DO") => { ctx.trace.push({ fn: fn.name, kind: "do", what: label, error }); return answer({ error, code }); };
-    if (!cls) return refuse(`${m.ns} is not a durable object namespace of this function (do=${m.ns}:CLASS on its tenant's line)`);
-    if (typeof m.name !== "string" || !m.name || m.name.length > 256) return refuse("an object's name is a string of 1 to 256 characters");
-    if (typeof m.method !== "string" || !/^[A-Za-z][A-Za-z0-9_]*$/.test(m.method)) return refuse(`${m.method} is not a method that can be called`);
-    if (++counts.calls > LIMITS.calls) return refuse(`too many calls: this request has made all it may (${LIMITS.calls})`);
-    const id = `${m.ns}/${m.name}`;
-    ctx.active ??= new Set();
-    if (ctx.active.has(id)) return refuse(`${label}: the object is running a call already (calls to one object run one at a time, and this one waits on itself)`, "LAB_DO_BUSY");
-    if (ctx.depth + 1 >= LIMITS.depth) return refuse(`a chain of more than ${LIMITS.depth} calls`);
-    const at = ctx.trace.length;
-    ctx.trace.push(null);
-    ctx.active.add(id); ctx.depth++;
-    const r = run({ ...fn, __do: m.ns }, null, ctx, { ns: m.ns, cls, name: m.name, method: m.method, args: m.args ?? [], db: doLabel(m.ns) });
-    ctx.depth--; ctx.active.delete(id);
-    let v;
-    try { v = JSON.parse(dec.decode(r.body)); } catch { v = { error: `${label} failed (see the log)`, code: "LAB_DO_FAILED" }; }
-    ctx.trace[at] = { fn: fn.name, kind: "do", what: label, args: m.args ?? [], result: v.error === undefined ? v.result : undefined, error: v.error, ms: r.ms };
-    return answer(v);
-  }
-
   return {
     // Put a tenant's functions up: [{ name, lang, files, db, databases, calls }].
     deploy(name, list) {
@@ -397,7 +376,7 @@ export function makePlatform({ programs, SQL, lib, saved = {} }) {
     inspect() {
       const out = {};
       const keys = new Set();
-      for (const f of fns.values()) for (const [label, key] of databasesOf(f, true)) keys.add(JSON.stringify([key.includes("/fn/") ? `${label} (its own)` : label, key]));
+      for (const f of fns.values()) for (const [label, key] of databasesOf(f)) keys.add(JSON.stringify([key.includes("/fn/") ? `${label} (its own)` : label, key]));
       for (const s of keys) {
         const [label, key] = JSON.parse(s);
         const d = database(key), tables = {};

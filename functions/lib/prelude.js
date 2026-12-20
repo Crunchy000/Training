@@ -344,6 +344,7 @@ function database(name) {
     database,
     collection(c) { return collection(name, c); },
     docsSql(q, ...p) { return docsSql(name, q, ...p); },
+    get durable() { return durable(name); },
   });
   dbs.set(name, d);
   return d;
@@ -460,50 +461,40 @@ const console = {
   warn: (...a) => std.err.puts(line(a)), error: (...a) => std.err.puts(line(a)),
 };
 
-// ---- Durable objects on documents (a PROTOTYPE of what Lab is building:
-// names may change). env.COUNTER.get("page:home") is a stub for the object
-// of that name; each method call on it runs the namespace's class (do=
-// COUNTER:Counter on the function's line, the class exported by the same
-// app.js) with the object's state, one call at a time for each object.
-// The state is one document, keyed by the object's name, in the
-// namespace's database: state.get(), put(doc), update({$inc: ...}),
-// delete().
-class ObjectError extends Error {
-  constructor(message, code) { super(message); this.name = "ObjectError"; this.code = code; }
-}
-function doCall(ns, name, method, args) {
-  const body = JSON.stringify({ ns, name, method, args });
-  const r = JSON.parse(dec.decode(exchange("/dev/lab/do", enc.encode(body))));
-  if (r.error !== undefined) throw new ObjectError(r.error, r.code);
-  return r.result;
-}
-function namespace(ns) {
+// ---- Durable objects, in the shape of Lab's (Lab PR 396, a PREVIEW: its
+// bindings aren't wired yet). env.DURABLE is the function's first
+// database's, env.DATABASES.shop.durable another's. Each call is one
+// database call; calls for one object's name run one at a time, in order.
+//   env.DURABLE.counter("hits").add(1)          .get()
+//   env.DURABLE.sequence("orders").next()
+//   env.DURABLE.limiter("ip:1.2.3.4", { capacity: 5, perSecond: 1 }).take(1)  -> { allowed, remaining }
+//   env.DURABLE.lock("job").acquire({ holder, leaseMs })  -> { ok, holder, until }; .release(holder)
+//   env.DURABLE.room("lobby").merge({ alice: "here" })    .get()
+//   env.DURABLE.object("game", "g1").apply({ $inc: { score: 3 } }, { when: { score: { $lt: 10 } } })  -> { applied, state }
+//   .setAlarm(unixMs or null) on any; options { answer: "durable" | "memory" }.
+const DURABLE_OPS = { counter: ["add", "get"], sequence: ["next", "get"], limiter: ["take", "get"], lock: ["acquire", "release", "get"], room: ["merge", "get"], object: ["apply", "get"] };
+function durable(db) {
+  const handle = (kind, name, opts) => {
+    const call = (op, args) => dbCall([{ docs: { durable: kind, name, op, args: JSON.parse(JSON.stringify(args)), opts } }], db)[0].x.rows[0][0];
+    const h = { name };
+    for (const op of [...DURABLE_OPS[kind], "setAlarm"]) h[op] = async (...args) => call(op, args);
+    return Object.freeze(h);
+  };
+  const opt = (o) => (o === undefined ? {} : o !== null && typeof o === "object" ? { ...o } : (() => { throw new TypeError("durable: options are an object"); })());
   return Object.freeze({
-    get(name) {
-      if (typeof name !== "string" || !name) throw new TypeError(`${ns}.get takes the object's name, a non-empty string`);
-      return new Proxy(Object.create(null), {
-        get(_, method) {
-          if (typeof method !== "string" || method === "then") return undefined;
-          if (method === "name") return name;
-          return async (...args) => doCall(ns, name, method, JSON.parse(JSON.stringify(args)));
-        },
-      });
-    },
+    counter: (name, o) => handle("counter", name, opt(o)),
+    sequence: (name, o) => handle("sequence", name, opt(o)),
+    limiter: (name, o) => handle("limiter", name, opt(o)),
+    lock: (name, o) => handle("lock", name, opt(o)),
+    room: (name, o) => handle("room", name, opt(o)),
+    object: (kind, name, o) => handle("object", name, { ...opt(o), kind }),
   });
 }
-class DurableObjectState {
-  constructor(id, db) { this.id = id; this.c = collection(db, "objects"); }
-  async get() { const d = await this.c.findOne({ _id: this.id }); if (!d) return null; const { _id, ...rest } = d; return rest; }
-  async put(doc) { await this.c.replaceOne({ _id: this.id }, doc, { upsert: true }); }
-  async update(update) { await this.c.updateOne({ _id: this.id }, update, { upsert: true }); return this.get(); }
-  async delete() { return (await this.c.deleteOne({ _id: this.id })).deletedCount === 1; }
-}
-export function makeEnv(objects = []) {
-  const e = Object.assign(Object.create(null), { DB, DATABASES, DOCS });
-  for (const ns of objects) e[ns] = namespace(ns);
-  return Object.freeze(e);
+const DURABLE = durable(undefined);
+export function makeEnv() {
+  return Object.freeze(Object.assign(Object.create(null), { DB, DATABASES, DOCS, DURABLE }));
 }
 
-Object.assign(globalThis, { ObjectError, TextEncoder, TextDecoder, URL, URLSearchParams, Headers, Request, Response, setTimeout, clearTimeout, crypto, console, call, fetch, DB, DATABASES, DOCS, DbError });
+Object.assign(globalThis, { TextEncoder, TextDecoder, URL, URLSearchParams, Headers, Request, Response, setTimeout, clearTimeout, crypto, console, call, fetch, DB, DATABASES, DOCS, DbError });
 export const env = makeEnv();
-export { b64, unb64, dec, DurableObjectState };
+export { b64, unb64, dec };

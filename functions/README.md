@@ -10,20 +10,22 @@ between functions", "Databases"), simulated in the browser. Six lessons, each in
 3. Calling another function: `call(...)` and `call=` on the tenant line
 4. Documents: JSON with no schema (`env.DOCS`, `collection`: MongoDB's
    filters and updates, `_id`, indexes)
-5. SQL over documents (prototype): `lab_db.docs_sql` / `env.DOCS.sql`, a
-   read-only SELECT on one collection, as Atlas SQL (`docsql.js`)
-6. Durable objects on documents (prototype): `do=NS:CLASS`, a stub per
-   name whose calls run one at a time, its state one document (`lab_do.py`,
-   `env.NS.get(name)`)
+5. Durable objects: counters, sequences, limiters
+6. Durable objects: state (`object(...).apply` with `when`), rooms and locks
 
-The SQLite lessons (a function's own database, a to-do API, batches, shared
-D1-style databases, chat rooms) are set aside: `hidden: true` in
-`lessons.js` keeps them, and their checks still run in Node; delete that
-line to bring one back.
+The durable objects follow Lab's preview shapes (Lab PR 396: `env.DURABLE`,
+`lab_db.durable`), whose bindings aren't wired on Lab yet; here
+`durable.js` keeps each object as a document of the database's `durable`
+collection, and `object(...).apply` runs Lab's own document update.
 
-The two prototypes follow the shapes proposed for Lab (SQL over documents
-like Atlas SQL; durable objects whose state is a document); they are not on
-Lab yet, so their names may change to match it.
+Set aside, kept in `lessons.js` with `hidden: true` (delete that line to
+bring one back):
+
+* the SQLite lessons (a function's own database, a to-do API, batches,
+  shared D1-style databases, chat rooms), still checked in Node;
+* SQL over documents (`docsql.js`), on hold while Lab's SQL API is; its
+  engine follows Lab's preview shape (`sql(text, [values], { scan })` ->
+  `{ columns, rows, plan }`) but its lesson isn't updated or checked.
 
 Requests go through a browser (the Kubernetes course's, `../kubernetes/web/kube/browser.js`)
 with a method and a body for APIs; JSON answers are pretty-printed and fold,

@@ -7,7 +7,7 @@ import { makePlatform } from "./platform.js";
 import initSqlJs from "../kubernetes/sqlite.js";
 
 const V = new URL(import.meta.url).search;
-const LIB = ["run.py", "wasi_http.py", "lab_db.py", "lab_do.py", "run.js", "prelude.js"];
+const LIB = ["run.py", "wasi_http.py", "lab_db.py", "run.js", "prelude.js"];
 let platform = null;
 
 async function init({ programs, saved }) {

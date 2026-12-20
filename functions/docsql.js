@@ -1,24 +1,26 @@
-// SQL over documents: read-only SELECTs on one collection, made into
-// SQLite SQL over the collection's table (_id, doc), as Atlas SQL makes
-// them into an aggregation pipeline. A PROTOTYPE of the API Lab is
-// building ("env.DOCS.sql" / "lab_db.docs_sql"): its names may change.
+// SQL over documents: read-only SELECTs on one collection, in the shape
+// of Lab's (Lab PR 396, a PREVIEW: its bindings aren't wired yet):
 //
-//   SELECT title, author.name, rating FROM books WHERE year >= ? ORDER BY rating DESC LIMIT 5
-//   SELECT author, COUNT(*) AS n, AVG(rating) FROM books GROUP BY author HAVING n > 1
-//   SELECT tag, COUNT(*) FROM books, UNNEST(tags) AS tag GROUP BY tag
-//   DESCRIBE books          (the columns a sample of its documents has)
-//   SHOW COLLECTIONS
+//   env.DOCS.sql('SELECT city, COUNT(*) AS n FROM users WHERE age > ? GROUP BY city ORDER BY n DESC LIMIT 10', [30], { scan: false })
+//     -> { columns, rows, plan }
 //
-// Columns are field paths (address.city, tags[0], "odd key"); `*` is the
-// whole document. WHERE, GROUP BY with COUNT, SUM, AVG, MIN and MAX,
-// HAVING, ORDER BY, LIMIT and OFFSET; UNNEST(path) gives a row for each of
-// an array's elements ($unwind). No joins, and no writes: those go through
-// the document API.
+// Nested fields are written in double quotes: "address.city". There are
+// = != < <= > >= IN, IS NULL, AND, OR and NOT; COUNT, SUM, AVG, MIN and
+// MAX with GROUP BY; ORDER BY, LIMIT and OFFSET. No joins, no writes. A
+// query no index can answer fails with the code "scan" unless it passes
+// scan: true (a plain LIMIT with no WHERE, ORDER BY or GROUP BY is not a
+// scan; OR is not served by an index yet). `plan` says how it ran:
+// IXSCAN(year), RANGE(_id) or COLLSCAN.
+//
+// Here each query is made into SQLite over the collection's table (_id,
+// doc), using the indexes create_index made, and SQLite's own plan says
+// whether an index answers it.
 
 export class DocSqlError extends Error {
-  constructor(message) { super(message); this.code = "LAB_DOC_SQL"; }
+  constructor(message, code = "invalid") { super(message); this.code = code; }
 }
 const fail = (m) => { throw new DocSqlError(m); };
+const notHere = (what) => fail(`${what} is not in SQL over documents (yet)`);
 
 const KEYWORDS = new Set("select distinct from where group by having order asc desc limit offset as and or not in is null like between true false unnest cross join describe show collections on inner left right full outer union insert update delete drop create alter replace with".split(" "));
 const AGG = new Set(["count", "sum", "avg", "min", "max"]);
@@ -33,7 +35,7 @@ function tokens(src) {
     if (!(m = re.exec(src))) fail(`can't read the SQL at "${src.slice(at, at + 12)}"`);
     if (m[1]) out.push({ t: "num", v: m[1] });
     else if (m[2]) out.push({ t: "str", v: m[2].slice(1, -1).replace(/''/g, "'") });
-    else if (m[3]) out.push({ t: "id", v: m[3][0] === "`" ? m[3].slice(1, -1) : m[3].slice(1, -1).replace(/""/g, '"'), q: true });
+    else if (m[3]) out.push({ t: "id", v: m[3][0] === "`" ? m[3].slice(1, -1) : m[3].slice(1, -1).replace(/""/g, '"'), q: true });  // "address.city": a path
     else if (m[4]) out.push(KEYWORDS.has(m[4].toLowerCase()) ? { t: "kw", v: m[4].toLowerCase() } : { t: "id", v: m[4] });
     else if (m[5]) out.push({ t: "op", v: m[5] });
   }
@@ -57,12 +59,12 @@ export function translate(src, params = []) {
 
   if (!ts.length) fail("no SQL");
   const first = peek();
-  if (first.t === "kw" && first.v === "describe") { i++; const c = ident("a collection's name"); if (i < ts.length) fail("DESCRIBE takes one collection"); return { describe: c }; }
-  if (first.t === "kw" && first.v === "show") { i++; take("collections"); return { show: true }; }
+  if (first.t === "kw" && (first.v === "describe" || first.v === "show")) notHere(first.v.toUpperCase());
   if (first.t === "kw" && ["insert", "update", "delete", "drop", "create", "alter", "replace"].includes(first.v)) fail(`SQL over documents reads: ${first.v.toUpperCase()} is not here. Write through the document API (insert_one, update_one, ...).`);
   if (first.t === "kw" && first.v === "with") fail("WITH is not here: one SELECT on one collection");
   take("select");
-  const distinct = !!maybe("distinct");
+  if (is("distinct")) notHere("DISTINCT");
+  const distinct = false;
 
   // ---- expressions, parsed to trees and compiled once FROM is known --------
   const expr = () => or();
@@ -76,13 +78,12 @@ export function translate(src, params = []) {
     if (maybe("is")) { const n = !!maybe("not"); take("null"); return { k: "isnull", a, n }; }
     const n = is("not") && (is("in", 1) || is("like", 1) || is("between", 1)) ? !!i++ : false;
     if (maybe("in")) { take("("); const list = [expr()]; while (maybe(",")) list.push(expr()); take(")"); return { k: "in", a, list, n }; }
-    if (maybe("like")) return { k: "like", a, b: add(), n };
-    if (maybe("between")) { const lo = add(); take("and"); return { k: "between", a, lo, hi: add(), n }; }
+    if (is("like")) notHere("LIKE");
+    if (is("between")) notHere("BETWEEN");
     return a;
   }
-  const add = () => { let a = mul(); for (let t; (t = peek()) && t.t === "op" && ["+", "-", "||"].includes(t.v);) { i++; a = { k: "bin", op: t.v, a, b: mul() }; } return a; };
-  const mul = () => { let a = unary(); for (let t; (t = peek()) && t.t === "op" && ["*", "/", "%"].includes(t.v) && !(t.v === "*" && is(")", 1));) { i++; a = { k: "bin", op: t.v, a, b: unary() }; } return a; };
-  const unary = () => (maybe("-") ? { k: "neg", a: unary() } : primary());
+  const add = () => { const a = unary(); const t = peek(); if (t && t.t === "op" && ["+", "-", "||", "*", "/", "%"].includes(t.v) && !(t.v === "*" && is(")", 1))) notHere("Arithmetic"); return a; };
+  const unary = () => (maybe("-") ? (peek()?.t === "num" ? { k: "lit", v: -Number(ts[i++].v) } : notHere("Arithmetic")) : primary());
   let nparam = 0;
   function primary() {
     const t = peek();
@@ -98,11 +99,12 @@ export function translate(src, params = []) {
       i += 2;
       if (AGG.has(name)) {
         if (name === "count" && maybe("*")) { take(")"); return { k: "agg", f: "count", star: true }; }
-        const d = !!maybe("distinct");
+        if (is("distinct")) notHere("DISTINCT");
+        const d = false;
         const a = expr(); take(")");
         return { k: "agg", f: name, a, d };
       }
-      if (!FUNCS[name]) fail(`${t.v}() is not a function here (there are ${[...AGG, ...Object.keys(FUNCS)].join(", ")})`);
+      fail(`${t.v}() is not here: the functions are ${[...AGG].map((x) => x.toUpperCase()).join(", ")}`);
       const args = [];
       if (!is(")")) { args.push(expr()); while (maybe(",")) args.push(expr()); }
       take(")");
@@ -112,7 +114,8 @@ export function translate(src, params = []) {
     fail(`unexpected "${t.v}"`);
   }
   function path() {
-    const segs = [ident("a field")];
+    const t0 = peek();
+    const segs = t0.q ? (i++, t0.v.split(".")) : [ident("a field")];
     for (;;) {
       if (is(".")) { i++; segs.push(ident("a field after the dot")); continue; }
       if (is("[")) { i++; const n = peek(); if (!n || n.t !== "num" || !/^\d+$/.test(n.v)) fail("an array index is a whole number, as in tags[0]"); i++; take("]"); segs.push(Number(n.v)); continue; }
@@ -135,6 +138,7 @@ export function translate(src, params = []) {
   for (;;) {
     if (maybe(",")) { /* UNNEST next */ } else if (is("cross") && is("join", 1)) { i += 2; } else if (is("join") || is("inner") || is("left") || is("right") || is("full")) fail("joins are not here: SQL over documents reads one collection (keep related data in the same document, or use a SQLite database)");
     else break;
+    if (is("unnest")) notHere("UNNEST");
     take("unnest"); take("("); const p = path(); take(")");
     maybe("as");
     unnests.push({ p, as: ident("a name for UNNEST's elements") });
@@ -142,7 +146,8 @@ export function translate(src, params = []) {
   const where = maybe("where") ? expr() : null;
   let group = [];
   if (maybe("group")) { take("by"); group = [expr()]; while (maybe(",")) group.push(expr()); }
-  const having = maybe("having") ? expr() : null;
+  if (is("having")) notHere("HAVING");
+  const having = null;
   const order = [];
   if (maybe("order")) { take("by"); do { const e = expr(); const d = maybe("desc") ? "DESC" : (maybe("asc"), "ASC"); order.push({ e, d }); } while (maybe(",")); }
   let limit = null, offset = null;
@@ -188,6 +193,7 @@ export function translate(src, params = []) {
       default: return "?column?";
     }
   };
+  const hasOr = (n) => !!n && ((n.k === "bin" && n.op === "OR") || ["a", "b"].some((k) => hasOr(n[k])));
   const hasAgg = (n) => n && (n.k === "agg" || ["a", "b", "lo", "hi"].some((k) => hasAgg(n[k])) || (n.list ?? n.args ?? []).some(hasAgg));
   if (where && hasAgg(where)) fail("an aggregate (COUNT, SUM, ...) is not allowed in WHERE: use HAVING");
 
@@ -217,36 +223,28 @@ export function translate(src, params = []) {
   if (order.length) sql += ` ORDER BY ${order.map((o) => `${c(o.e, true)} ${o.d}`).join(", ")}`;
   if (limit) sql += ` LIMIT ${c(limit)}`;
   if (offset) sql += ` OFFSET ${c(offset)}`;
-  return { sql, params: sqlParams, json, names, coll };
+  return { sql, params: sqlParams, json, names, coll, plain: !where && !order.length && !group.length, or: hasOr(where) };
 }
 
 // Answer a SQL-over-documents call on a sql.js database `db`, with
-// `run(db, sql, params)` -> { columns, rows }. `made` gets the SQL it ran.
-export function runDocSql(db, src, params, run, made) {
-  const isColl = (c) => db.exec(`SELECT count(*) FROM pragma_table_info('${c.replace(/'/g, "''")}') WHERE name IN ('_id', 'doc')`)[0].values[0][0] === 2;
+// `run(db, sql, params)` -> { columns, rows }: { columns, rows, plan }.
+// `made` gets the SQL it ran.
+export function runDocSql(db, src, params, scan, run, made) {
+  if (!Array.isArray(params)) fail("the values are a list: sql(text, [values], { scan })");
   const t = translate(src, params);
-  if (t.show) {
-    const sql = "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
-    made.push([sql, []]);
-    const names = (db.exec(sql)[0]?.values ?? []).map((r) => r[0]).filter(isColl);
-    return { columns: ["collection"], rows: names.map((n) => [n]), changes: 0, last_row_id: 0 };
-  }
-  const coll = t.describe ?? t.coll;
-  if (!isColl(coll)) fail(`there is no collection ${coll} in this database (a collection is made by its first document)`);
-  if (t.describe) {
-    // Atlas infers a collection's schema by sampling it: so here, from the
-    // first 100 documents, each field path's JSON types and how many have it.
-    const sql = `SELECT doc FROM ${q(coll)} LIMIT 100`;
-    made.push([sql, []]);
-    const docs = (db.exec(sql)[0]?.values ?? []).map((r) => JSON.parse(r[0]));
-    const seen = new Map([["_id", { types: new Set(["id"]), n: docs.length }]]);
-    const typeOf = (v) => (v === null ? "null" : Array.isArray(v) ? "array" : typeof v === "number" ? (Number.isInteger(v) ? "integer" : "real") : typeof v === "boolean" ? "boolean" : typeof v === "string" ? "text" : "object");
-    const walk = (o, pre) => { for (const [k, v] of Object.entries(o)) { const p = pre ? `${pre}.${k}` : k; const s = seen.get(p) ?? { types: new Set(), n: 0 }; s.types.add(typeOf(v)); s.n++; seen.set(p, s); if (typeOf(v) === "object") walk(v, p); } };
-    for (const d of docs) walk(d, "");
-    return { columns: ["column", "types", "in"], rows: [...seen].map(([p, s]) => [p, [...s.types].join(" | "), `${s.n} of ${docs.length}`]), changes: 0, last_row_id: 0 };
+  const there = db.exec(`SELECT count(*) FROM pragma_table_info('${t.coll.replace(/'/g, "''")}') WHERE name IN ('_id', 'doc')`)[0].values[0][0] === 2;
+  if (!there) fail(`there is no collection ${t.coll} in this database (a collection is made by its first document)`);
+  // How SQLite would run it: an index (or _id) answers it, or every
+  // document is read.
+  const steps = db.exec(`EXPLAIN QUERY PLAN ${t.sql}`, t.params.map((v) => (v === true ? 1 : v === false ? 0 : v)))[0]?.values.map((r) => String(r[3])) ?? [];
+  const ix = steps.map((d) => /USING (?:COVERING )?INDEX "?[^.\s"]+\.([^\s"]+)"?/.exec(d)).find(Boolean);
+  const byId = steps.some((d) => /USING (?:INTEGER )?PRIMARY KEY|sqlite_autoindex/.test(d));
+  const plan = ix ? `IXSCAN(${ix[1].replace(/_-?1(?=_|$)/g, "").replace(/_/g, ", ")})` : byId ? "RANGE(_id)" : "COLLSCAN";
+  if (plan === "COLLSCAN" && !t.plain && !scan) {
+    throw new DocSqlError(`no index answers this query, so it would read every document of ${t.coll}: make an index (create_index) for the fields it filters or sorts on, or pass scan: true${t.or ? ". OR is not served by an index yet: for one field, use IN" : ""}`, "scan");
   }
   made.push([t.sql, t.params]);
   const r = run(db, t.sql, t.params);
   const rows = r.rows.map((row) => row.map((v, k) => (t.json.includes(k) && typeof v === "string" ? JSON.parse(v) : v)));
-  return { columns: t.names, rows, changes: 0, last_row_id: 0 };
+  return { columns: t.names, rows, plan };
 }

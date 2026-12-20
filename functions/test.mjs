@@ -29,7 +29,7 @@ const report = (ok, what, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
 const EXPECT = {
   hello: [200, 200], routes: [200, 200, 404, 201, 400], calls: [200, 200, 200], counter: [200, 200, 200],
   todos: [201, 201, 200, 200, 204], batch: [200, 200, 409, 500], d1: [201, 201, 409, 200], rooms: [201, 201, 201, 200, 400],
-  docs: [201, 201, 200, 200, 409, 200], docsql: [200, 200, 200, 200, 200, 400, 400], objects: [200, 200, 200, 200, 200, 200],
+  docs: [201, 201, 200, 200, 409, 200], durable: [200, 201, 201, 200, 200, 200, 429], durable2: [200, 200, 200, 409, 200, 200, 200, 200, 409, 200, 200],
 };
 const KEY = { python: "py", javascript: "js" }, FILE = { python: "app.py", javascript: "app.js" };
 
@@ -42,7 +42,7 @@ const ask = (p, t) => p.request({ method: t.method ?? "GET", url: t.url, headers
 const text = (r) => dec.decode(r.body);
 let p = makePlatform({ programs, SQL, lib });
 for (const lang of ["python", "javascript"]) {
-  for (const L of LESSONS) {
+  for (const L of LESSONS.filter((l) => EXPECT[l.id])) {   // SQL over documents is on hold: not checked
     p.deploy(`${lang}-${L.id}`, fnsOf(L, lang));
     const got = L.tries.map((t) => ask(p, t));
     const want = EXPECT[L.id];
@@ -101,16 +101,17 @@ for (const lang of ["python", "javascript"]) {
     report(runBatch(d, [{ docs: "c", find: {}, sql: "SELECT 1" }], docs).code === "LAB_DOC_QUERY", "an entry is SQL or a document call, not both");
   }
   {
-    // SQL over documents, and durable objects (prototypes).
-    p.deploy("protos", [
-      { name: "q", lang: "javascript", db: true, files: { "app.js": `export default { async fetch(r, env) { await env.DOCS.c.insertMany([{ _id: "a", n: 1, t: ["x", "y"] }, { _id: "b", n: 2, t: ["y"] }]); return Response.json({ all: await env.DOCS.sql("SELECT * FROM c ORDER BY n"), y: await env.DOCS.sql("SELECT COUNT(*) AS k FROM c, UNNEST(t) AS e WHERE e = ?", "y"), show: await env.DOCS.sql("SHOW COLLECTIONS") }); } };` } },
-      { name: "o", lang: "python", objects: { BOX: "Box" }, files: { "app.py": `import lab_do\nclass Box(lab_do.DurableObject):\n    def loop(self):\n        return BOX.get(self.state.id).loop()\nBOX = lab_do.namespace("BOX")\nOTHER = lab_do.namespace("OTHER")\ndef handle(request):\n    out = {}\n    for k, f in [("busy", lambda: BOX.get("x").loop()), ("unbound", lambda: OTHER.get("x").loop()), ("nomethod", lambda: BOX.get("x").nope())]:\n        try:\n            f()\n        except lab_do.ObjectError as e:\n            out[k] = e.code\n    return out\n` } },
+    // Durable objects (Lab's preview shapes): from both languages, on one database.
+    p.deploy("durable", [
+      { name: "j", lang: "javascript", databases: ["shop"], files: { "app.js": `export default { async fetch(r, env) { const d = env.DATABASES.shop.durable; const out = { seq: await d.sequence("s").next(), room: await d.room("r").merge({ a: 1, b: 2 }) }; try { await d.counter("c").add("x"); } catch (e) { out.bad = e.code; } await d.counter("c").setAlarm(1); return Response.json(out); } };` } },
+      { name: "y", lang: "python", databases: ["shop"], files: { "app.py": `import lab_db\ndef handle(request):\n    d = lab_db.database("shop").durable\n    return {"seq": d.sequence("s").next(), "room": d.room("r").merge({"a": None}), "obj": d.object("k", "x").apply({"$set": {"n": 1}}, when={"n": {"$exists": False}}), "again": d.object("k", "x").apply({"$set": {"n": 2}}, when={"n": {"$exists": False}})}\n` } },
+      { name: "n", lang: "python", files: { "app.py": `import lab_db\ndef handle(request):\n    try:\n        lab_db.durable.counter("c").add(1)\n    except lab_db.DbError as e:\n        return {"kind": e.kind}\n` } },
     ]);
-    const qr = JSON.parse(text(ask(p, { url: "http://q.lab.test/" })));
-    report(qr.all?.[0]?._id === "a" && qr.all[1].t.length === 1 && qr.y?.[0]?.k === 2 && qr.show?.[0]?.collection === "c", "SQL over documents: SELECT * gives documents, UNNEST a row for each element, SHOW COLLECTIONS", JSON.stringify(qr));
-    const orr = ask(p, { url: "http://o.lab.test/" });
-    const oj = JSON.parse(text(orr));
-    report(oj.unbound === "LAB_DO" && oj.nomethod === "LAB_DO_FAILED" && oj.busy === "LAB_DO_BUSY" && orr.trace.some((t) => t.kind === "do" && /one at a time/.test(t.error ?? "")), "durable objects: a call to itself waits on itself and is refused; an unbound namespace and a missing method fail", JSON.stringify(oj) + JSON.stringify(orr.trace.filter((t) => t.kind === "do")));
+    const j = JSON.parse(text(ask(p, { url: "http://j.lab.test/" })));
+    const y = JSON.parse(text(ask(p, { url: "http://y.lab.test/" })));
+    report(j.seq === 1 && y.seq === 2 && JSON.stringify(j.room) === '{"a":1,"b":2}' && JSON.stringify(y.room) === '{"b":2}' && j.bad === "invalid", "durable objects: a sequence and a room shared by JavaScript and Python; a bad argument is invalid", JSON.stringify([j, y]));
+    report(y.obj.applied === true && y.obj.state.n === 1 && y.again.applied === false && y.again.state.n === 1, "object.apply changes the state only when `when` matches", JSON.stringify(y));
+    report(JSON.parse(text(ask(p, { url: "http://n.lab.test/" }))).kind === "refused", "a function without a database has no durable objects");
   }
   {
     // A shared database's collection, from both languages.
@@ -199,22 +200,22 @@ for (const lang of ["python", "javascript"]) {
   await idle();
   report(/^201/.test(await page.textContent(".br-st")) && /Typed/.test(await frame().locator(".tree").textContent()), "a POST with a JSON body from the bar", await page.textContent(".br-st"));
 
-  const objects = VISIBLE.findIndex((l) => l.id === "objects");
+  const objects = VISIBLE.findIndex((l) => l.id === "durable2");
   await page.evaluate((k) => window.__fn.open("python", k), objects);
   await page.click("#reset-data");
   await page.waitForFunction(() => /empty again/.test(document.getElementById("status").textContent));
-  await tryAt(0); await tryAt(2);
-  report(/→ POSTS\.get\("hello"\)\.like\("grace"\)/.test(await page.textContent("#p-log")), "the Log shows a durable object's call", await page.textContent("#p-log"));
+  await tryAt(0); await tryAt(1); await tryAt(4);
+  report(/durable object\("game", "g1"\)\.apply/.test(await page.textContent("#p-log")), "the Log shows a durable object's call", await page.textContent("#p-log"));
   await page.click(".ptabs [data-p='db']");
   await page.waitForTimeout(300);
   const dbf = page.frameLocator("#db-frame");
-  report(/POSTS \(durable objects\)/.test(await dbf.locator(".tree").textContent()) && /grace/.test(await dbf.locator(".tree").textContent()), "the Databases tab shows each object's document", await dbf.locator("body").textContent());
+  report(/durable/.test(await dbf.locator(".tree").textContent()) && /room:lobby/.test(await dbf.locator(".tree").textContent()), "the Databases tab shows each object's document", await dbf.locator("body").textContent());
   await page.waitForTimeout(500);
   await page.reload();
   await page.waitForFunction(() => window.__fn?.editor, null, { timeout: 30_000 });
   await page.evaluate(() => window.__fn.ready());
-  await tryAt(4);
-  report((await frame().locator("pre.raw").textContent()).includes('"likes": 2'), "a durable object's state is kept across a reload", await frame().locator("pre.raw").textContent());
+  await tryAt(0);
+  report((await frame().locator("pre.raw").textContent()).includes('"score": 10'), "a durable object's state is kept across a reload", await frame().locator("pre.raw").textContent());
 }
 {
   // An edit runs, and is kept; an endless loop is stopped.

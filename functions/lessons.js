@@ -2,8 +2,7 @@
 // functions, in Python and in JavaScript, with requests to try in the
 // browser. `fns[].db` is `db` on the function's tenant line (its own
 // database: a durable object), `databases` is `db=NAME,...` (shared ones,
-// as D1's are), `calls` is `call=NAME,...`, `objects` is `do=NS:CLASS,...`
-// (durable objects, a prototype). A lesson with `hidden` is kept but not
+// as D1's are), `calls` is `call=NAME,...`, and a lesson with `hidden` is kept but not
 // shown.
 export const LESSONS = [
   {
@@ -815,6 +814,7 @@ export default {
     ],
   },  {
     id: "docsql",
+    hidden: true,   // on hold (matt, 2026-12-20: "Hold off on the SQL implementation"), kept to bring back
     title: "SQL over documents",
     text: `<p>Documents have no schema, but you can still ask them questions in SQL. <b>SQL over documents</b> reads one collection as if it were a table: each field path is a column (<code>author.name</code>, <code>tags[0]</code>), and <code>*</code> is the whole document. It is read-only, as Atlas SQL is: writes go through the document API.</p>
 <ul><li><code>WHERE</code>, <code>ORDER BY</code>, <code>LIMIT</code> and <code>OFFSET</code>, with <code>?</code> for values.</li>
@@ -913,94 +913,191 @@ export default {
     ],
   },
   {
-    id: "objects",
-    title: "Durable objects on documents (prototype)",
-    text: `<p>A <b>durable object</b> is a small piece of state with a name and its own code, like one post's likes or one room's messages. Every call for that name goes to that object, and calls run <b>one at a time</b>. So an object can read its state, decide, and write, with no locks and no lost updates.</p>
-<p>Here an object's state is one <b>document</b>, keyed by its name. The tenant line says <code>do=POSTS:Post</code>: the namespace <code>POSTS</code> holds objects of the class <code>Post</code>, which is in the same file.</p>
-<ul><li>A caller gets a stub with <code>POSTS.get("hello")</code> (<code>lab_do.namespace("POSTS")</code> in Python, <code>env.POSTS</code> in JavaScript). It then calls the object's methods: <code>post.like("ada")</code>. Arguments and results travel as JSON.</li>
-<li>Inside the class, <code>self.state</code> / <code>this.state</code> is the object's document: <code>get()</code>, <code>put(doc)</code>, <code>update({"$inc": ...})</code> (with the document operators from the Documents lesson) and <code>delete()</code>.</li></ul>
-<p><code>like</code> reads the state, checks whether this user liked the post already, and only then writes. That is safe only because no other call to the same post can run in between. The Log shows each object call and the document calls it made, and the Databases tab shows one document for each post. <b>This is a prototype</b> of what Lab is building, so its names may change.</p>`,
+    id: "durable",
+    title: "Durable objects: counters, sequences, limiters",
+    text: `<p>A <b>durable object</b> is a small piece of state with a name, like the hit counter for a page or the rate limit for one IP address. Every call for one name runs <b>one at a time, in order</b>. So two requests can't both read 41 and both write 42, and nothing needs a lock.</p>
+<p>Lab has ready-made kinds, kept in the function's database (<code>db</code> on its line): in JavaScript <code>env.DURABLE</code>, in Python <code>lab_db.durable</code>. This lesson uses three:</p>
+<ul><li><code>counter("visits").add(1)</code> gives the new count; <code>.get()</code> reads it.</li>
+<li><code>sequence("orders").next()</code> gives 1, 2, 3, ... and never the same number twice, even when two orders come in at once.</li>
+<li><code>limiter("ip:1.2.3.4", { capacity: 3, perSecond: 0.1 })</code> is a token bucket: <code>take(1)</code> answers <code>{ allowed, remaining }</code>. Here each address may search 3 times, then once every 10 seconds.</li></ul>
+<p>Every call is stored before it answers. <code>{ answer: "memory" }</code> answers at once instead, and a crash can lose it; it suits a counter that only needs to be roughly right. <b>This is a preview</b> of Lab's API, so its names may still change.</p>
+<p>Visit, place two orders, then search four times from the same address: the fourth is a 429. The Databases tab shows each object as a document.</p>`,
     fns: [{
-      name: "likes",
-      objects: { POSTS: "Post" },
-      py: `import lab_do
+      name: "shop",
+      db: true,
+      py: `import lab_db
 
-
-class Post(lab_do.DurableObject):
-    """One post's likes: state is {"likes": N, "by": [users]}."""
-
-    def like(self, user):
-        now = self.state.get() or {"likes": 0, "by": []}
-        if user in now["by"]:                 # read, decide, write: safe, as
-            return {**now, "already": True}   # calls to one post run in turn
-        return self.state.update({"$inc": {"likes": 1}, "$push": {"by": user}})
-
-    def read(self):
-        return self.state.get() or {"likes": 0, "by": []}
-
-    def clear(self):
-        self.state.delete()
-        return {"likes": 0, "by": []}
-
-
-POSTS = lab_do.namespace("POSTS")
+durable = lab_db.durable      # the function's database's durable objects
 
 
 def handle(request):
-    parts = request.path.strip("/").split("/")    # ["posts", ID] or ["posts", ID, "like"]
-    if len(parts) < 2 or parts[0] != "posts":
-        return {"try": "/posts/hello"}, 404
-    post = POSTS.get(parts[1])                     # a stub: its methods are calls
-    if request.method == "POST" and parts[2:] == ["like"]:
-        return {"post": parts[1], **post.like(request.query.get("user", "anon"))}
-    if request.method == "DELETE":
-        return {"post": parts[1], **post.clear()}
-    return {"post": parts[1], **post.read()}
-`,
-      js: `// One post's likes: state is { likes: N, by: [users] }.
-export class Post {
-  constructor(state, env) {
-    this.state = state;
-  }
-  async like(user) {
-    const now = (await this.state.get()) ?? { likes: 0, by: [] };
-    if (now.by.includes(user)) return { ...now, already: true };  // read, decide, write: safe, as
-    return this.state.update({ $inc: { likes: 1 }, $push: { by: user } });  // calls to one post run in turn
-  }
-  async read() {
-    return (await this.state.get()) ?? { likes: 0, by: [] };
-  }
-  async clear() {
-    await this.state.delete();
-    return { likes: 0, by: [] };
-  }
-}
+    if request.path == "/" and request.method == "GET":
+        visits = durable.counter("visits", answer="memory").add(1)   # roughly right is fine
+        return {"visits": visits}
 
-export default {
+    if request.path == "/orders" and request.method == "POST":
+        number = durable.sequence("orders").next()    # never handed out twice
+        return {"order": number}, 201
+
+    if request.path == "/search":
+        ip = request.query.get("ip", "0.0.0.0")
+        limit = durable.limiter(f"ip:{ip}", capacity=3, per_second=0.1)
+        r = limit.take(1)
+        if not r["allowed"]:
+            return {"error": "too many searches: try again in a few seconds", **r}, 429
+        return {"results": ["dune", "piranesi"], **r}
+
+    return {"try": ["/", "POST /orders", "/search?ip=1.2.3.4"]}, 404
+`,
+      js: `export default {
   async fetch(request, env) {
+    const durable = env.DURABLE;           // the function's database's durable objects
     const url = new URL(request.url);
-    const parts = url.pathname.split("/").filter(Boolean);   // ["posts", ID] or ["posts", ID, "like"]
-    if (parts.length < 2 || parts[0] !== "posts") return Response.json({ try: "/posts/hello" }, { status: 404 });
-    const post = env.POSTS.get(parts[1]);                     // a stub: its methods are calls
-    if (request.method === "POST" && parts[2] === "like") {
-      return Response.json({ post: parts[1], ...(await post.like(url.searchParams.get("user") ?? "anon")) });
+
+    if (url.pathname === "/" && request.method === "GET") {
+      const visits = await durable.counter("visits", { answer: "memory" }).add(1);   // roughly right is fine
+      return Response.json({ visits });
     }
-    if (request.method === "DELETE") return Response.json({ post: parts[1], ...(await post.clear()) });
-    return Response.json({ post: parts[1], ...(await post.read()) });
+
+    if (url.pathname === "/orders" && request.method === "POST") {
+      const order = await durable.sequence("orders").next();    // never handed out twice
+      return Response.json({ order }, { status: 201 });
+    }
+
+    if (url.pathname === "/search") {
+      const ip = url.searchParams.get("ip") ?? "0.0.0.0";
+      const limit = durable.limiter(\`ip:\${ip}\`, { capacity: 3, perSecond: 0.1 });
+      const r = await limit.take(1);
+      if (!r.allowed) return Response.json({ error: "too many searches: try again in a few seconds", ...r }, { status: 429 });
+      return Response.json({ results: ["dune", "piranesi"], ...r });
+    }
+
+    return Response.json({ try: ["/", "POST /orders", "/search?ip=1.2.3.4"] }, { status: 404 });
   },
 };
 `,
     }],
     tries: [
-      { method: "POST", url: "http://likes.lab.test/posts/hello/like?user=ada", body: "" },
-      { method: "POST", url: "http://likes.lab.test/posts/hello/like?user=ada", body: "" },
-      { method: "POST", url: "http://likes.lab.test/posts/hello/like?user=grace", body: "" },
-      { method: "POST", url: "http://likes.lab.test/posts/news/like?user=alan", body: "" },
-      { url: "http://likes.lab.test/posts/hello" },
-      { method: "DELETE", url: "http://likes.lab.test/posts/news", body: "" },
+      { url: "http://shop.lab.test/" },
+      { method: "POST", url: "http://shop.lab.test/orders", body: "" },
+      { method: "POST", url: "http://shop.lab.test/orders", body: "" },
+      { url: "http://shop.lab.test/search?ip=1.2.3.4" },
+      { url: "http://shop.lab.test/search?ip=1.2.3.4" },
+      { url: "http://shop.lab.test/search?ip=1.2.3.4" },
+      { url: "http://shop.lab.test/search?ip=1.2.3.4" },
     ],
   },
+  {
+    id: "durable2",
+    title: "Durable objects: state, rooms and locks",
+    text: `<p>Three more kinds:</p>
+<ul><li><code>object("game", "g1")</code> holds any JSON state. <code>apply(update, { when })</code> changes it with the document operators from the Documents lesson (<code>$inc</code>, <code>$set</code>, ...), but only if <code>when</code>, a filter on the state, matches. It answers <code>{ applied, state }</code>. Because calls for one name run in turn, nothing can change the state between the check and the change.</li>
+<li><code>room("lobby").merge({ ada: "here" })</code> merges keys into a shared map; <code>null</code> (<code>None</code>) removes one. Use it for presence: who is online, and what they are doing.</li>
+<li><code>lock("nightly").acquire({ holder, leaseMs })</code> answers <code>{ ok, holder, until }</code>. Only one holder at a time, until it calls <code>release(holder)</code> or the lease runs out, so a crashed worker can't hold the lock forever.</li></ul>
+<p>Any of them can <code>setAlarm(time)</code>, to be called back later; alarms are kept but don't fire in this course. <b>This is a preview</b> of Lab's API, so its names may still change.</p>
+<p>Score twice, finish the game, and try to score again: <code>when: { done: { $ne: true } }</code> refuses it. (<code>$ne</code> also matches a field that isn't there yet, which <code>$lt</code> would not.) Then join and leave the lobby, and have two workers race for a lock.</p>`,
+    fns: [{
+      name: "game",
+      db: true,
+      py: `import lab_db
 
+durable = lab_db.durable
+
+
+def handle(request):
+    parts = request.path.strip("/").split("/")
+
+    # /games/ID/score?points=N and /games/ID/finish: an object's state
+    if parts[0] == "games" and len(parts) == 3 and request.method == "POST":
+        game = durable.object("game", parts[1])
+        if parts[2] == "score":
+            points = int(request.query.get("points", "1"))
+            r = game.apply({"$inc": {"score": points}}, when={"done": {"$ne": True}})
+            if not r["applied"]:
+                return {"error": "the game is over", **r}, 409
+            return r
+        if parts[2] == "finish":
+            return game.apply({"$set": {"done": True}})
+
+    # /lobby?user=NAME&status=...: who is here
+    if parts[0] == "lobby":
+        lobby = durable.room("lobby")
+        user = request.query.get("user")
+        if request.method == "PUT":
+            return lobby.merge({user: request.query.get("status", "here")})
+        if request.method == "DELETE":
+            return lobby.merge({user: None})        # None removes the key
+        return lobby.get()
+
+    # /jobs/NAME/run?worker=W and /jobs/NAME/done?worker=W: one at a time
+    if parts[0] == "jobs" and len(parts) == 3 and request.method == "POST":
+        lock = durable.lock(parts[1])
+        worker = request.query.get("worker", "w1")
+        if parts[2] == "run":
+            r = lock.acquire(holder=worker, lease_ms=60_000)
+            return (r, 200) if r["ok"] else ({"error": f"{r['holder']} is running it", **r}, 409)
+        if parts[2] == "done":
+            return lock.release(worker)
+
+    return {"try": ["POST /games/g1/score?points=3", "PUT /lobby?user=ada", "POST /jobs/nightly/run?worker=w1"]}, 404
+`,
+      js: `export default {
+  async fetch(request, env) {
+    const durable = env.DURABLE;
+    const url = new URL(request.url);
+    const q = (k, d) => url.searchParams.get(k) ?? d;
+    const parts = url.pathname.split("/").filter(Boolean);
+    const json = (v, status = 200) => Response.json(v, { status });
+
+    // /games/ID/score?points=N and /games/ID/finish: an object's state
+    if (parts[0] === "games" && parts.length === 3 && request.method === "POST") {
+      const game = durable.object("game", parts[1]);
+      if (parts[2] === "score") {
+        const r = await game.apply({ $inc: { score: Number(q("points", "1")) } }, { when: { done: { $ne: true } } });
+        return r.applied ? json(r) : json({ error: "the game is over", ...r }, 409);
+      }
+      if (parts[2] === "finish") return json(await game.apply({ $set: { done: true } }));
+    }
+
+    // /lobby?user=NAME&status=...: who is here
+    if (parts[0] === "lobby") {
+      const lobby = durable.room("lobby");
+      const user = q("user");
+      if (request.method === "PUT") return json(await lobby.merge({ [user]: q("status", "here") }));
+      if (request.method === "DELETE") return json(await lobby.merge({ [user]: null }));   // null removes the key
+      return json(await lobby.get());
+    }
+
+    // /jobs/NAME/run?worker=W and /jobs/NAME/done?worker=W: one at a time
+    if (parts[0] === "jobs" && parts.length === 3 && request.method === "POST") {
+      const lock = durable.lock(parts[1]);
+      const worker = q("worker", "w1");
+      if (parts[2] === "run") {
+        const r = await lock.acquire({ holder: worker, leaseMs: 60_000 });
+        return r.ok ? json(r) : json({ error: \`\${r.holder} is running it\`, ...r }, 409);
+      }
+      if (parts[2] === "done") return json(await lock.release(worker));
+    }
+
+    return json({ try: ["POST /games/g1/score?points=3", "PUT /lobby?user=ada", "POST /jobs/nightly/run?worker=w1"] }, 404);
+  },
+};
+`,
+    }],
+    tries: [
+      { method: "POST", url: "http://game.lab.test/games/g1/score?points=3", body: "" },
+      { method: "POST", url: "http://game.lab.test/games/g1/score?points=4", body: "" },
+      { method: "POST", url: "http://game.lab.test/games/g1/finish", body: "" },
+      { method: "POST", url: "http://game.lab.test/games/g1/score?points=5", body: "" },
+      { method: "PUT", url: "http://game.lab.test/lobby?user=ada&status=here", body: "" },
+      { method: "PUT", url: "http://game.lab.test/lobby?user=grace&status=away", body: "" },
+      { method: "DELETE", url: "http://game.lab.test/lobby?user=ada", body: "" },
+      { method: "POST", url: "http://game.lab.test/jobs/nightly/run?worker=w1", body: "" },
+      { method: "POST", url: "http://game.lab.test/jobs/nightly/run?worker=w2", body: "" },
+      { method: "POST", url: "http://game.lab.test/jobs/nightly/done?worker=w1", body: "" },
+      { method: "POST", url: "http://game.lab.test/jobs/nightly/run?worker=w2", body: "" },
+    ],
+  },
 ];
 
 export const LANGS = {

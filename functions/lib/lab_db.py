@@ -254,6 +254,11 @@ class Database:
         rows = [dict(zip(x["columns"], map(_value, r))) for r in x["rows"]]
         return [r["*"] if list(r) == ["*"] else r for r in rows]
 
+    @property
+    def durable(self):
+        """This database's durable objects (`Durable`)."""
+        return Durable(self.name)
+
     def __repr__(self):
         return f"Database({self.name!r})"
 
@@ -474,3 +479,107 @@ def batch(statements):
 def exec(sql):
     """SQL text of one or more statements, run as one transaction."""
     return database().exec(sql)
+
+
+# ---- Durable objects, in the shape of Lab's (Lab PR 396, a PREVIEW: its
+# bindings aren't wired yet). `lab_db.durable` is the function's first
+# database's, `lab_db.database("shop").durable` another's. Each call is one
+# database call; calls for one object's name run one at a time, in order.
+#
+#     lab_db.durable.counter("hits").add(1)           .get()
+#     lab_db.durable.sequence("orders").next()
+#     lab_db.durable.limiter("ip:1.2.3.4", capacity=5, per_second=1).take(1)   # {"allowed", "remaining"}
+#     lab_db.durable.lock("job").acquire(holder="w1", lease_ms=30000)        # {"ok", "holder", "until"}; .release("w1")
+#     lab_db.durable.room("lobby").merge({"alice": "here"})                 # None removes a key; .get()
+#     lab_db.durable.object("game", "g1").apply({"$inc": {"score": 3}}, when={"score": {"$lt": 10}})   # {"applied", "state"}
+#     .set_alarm(unix_ms or None) on any; answer="durable" (default) or "memory".
+
+
+class _Handle:
+    def __init__(self, db, kind, name, opts):
+        if not isinstance(name, str) or not name:
+            raise TypeError("durable: an object's name is a non-empty str")
+        self._db, self._kind, self.name, self._opts = db, kind, name, opts
+
+    def _call(self, op, *args):
+        e = {"durable": self._kind, "name": self.name, "op": op, "args": list(args), "opts": self._opts}
+        x, _ = _run([_Entry(e)], self._db)[0]
+        return x["rows"][0][0]
+
+    def get(self):
+        return self._call("get")
+
+    def set_alarm(self, at):
+        return self._call("setAlarm", at)
+
+    def __repr__(self):
+        return f"<durable {self._kind} {self.name!r}>"
+
+
+class Counter(_Handle):
+    def add(self, by=1):
+        return self._call("add", by)
+
+
+class Sequence(_Handle):
+    def next(self):
+        return self._call("next")
+
+
+class Limiter(_Handle):
+    def take(self, n=1):
+        return self._call("take", n)
+
+
+class Lock(_Handle):
+    def acquire(self, holder, lease_ms):
+        return self._call("acquire", {"holder": holder, "leaseMs": lease_ms})
+
+    def release(self, holder):
+        return self._call("release", holder)
+
+
+class Room(_Handle):
+    def merge(self, changes):
+        return self._call("merge", changes)
+
+
+class Object(_Handle):
+    def apply(self, update, when=None):
+        return self._call("apply", update, {} if when is None else {"when": when})
+
+
+class Durable:
+    """A database's durable objects: counter, sequence, limiter, lock,
+    room and object."""
+
+    def __init__(self, db=None):
+        self.db = db
+
+    @staticmethod
+    def _o(answer, **more):
+        o = {k: v for k, v in more.items() if v is not None}
+        if answer is not None:
+            o["answer"] = answer
+        return o
+
+    def counter(self, name, answer=None):
+        return Counter(self.db, "counter", name, self._o(answer))
+
+    def sequence(self, name, answer=None):
+        return Sequence(self.db, "sequence", name, self._o(answer))
+
+    def limiter(self, name, capacity, per_second, answer=None):
+        return Limiter(self.db, "limiter", name, self._o(answer, capacity=capacity, perSecond=per_second))
+
+    def lock(self, name, answer=None):
+        return Lock(self.db, "lock", name, self._o(answer))
+
+    def room(self, name, answer=None):
+        return Room(self.db, "room", name, self._o(answer))
+
+    def object(self, kind, name, answer=None):
+        return Object(self.db, "object", name, self._o(answer, kind=kind))
+
+
+durable = Durable()

@@ -77,7 +77,7 @@ let deployed = null;
 function functions() {
   keep();
   const L = LANGS[lang];
-  return LESSONS[at].fns.map((f, i) => ({ name: f.name, lang, db: !!f.db, databases: f.databases ?? [], calls: f.calls ?? [], objects: f.objects ?? {}, files: { [L.file]: srcOf(lang, at, i) } }));
+  return LESSONS[at].fns.map((f, i) => ({ name: f.name, lang, db: !!f.db, databases: f.databases ?? [], calls: f.calls ?? [], files: { [L.file]: srcOf(lang, at, i) } }));
 }
 async function deploy() {
   if (!worker) start();
@@ -158,7 +158,6 @@ function showFn(i, save = true) {
   for (const b of $("fn-tabs").children) b.setAttribute("aria-selected", String(+b.dataset.i === i));
   const parts = [f.name, `tenant=${tenant()}`, lang === "python" ? "python" : "jsrt"];
   if (f.calls?.length) parts.push(`call=${f.calls.join(",")}`);
-  if (f.objects && Object.keys(f.objects).length) parts.push(`do=${Object.entries(f.objects).map(([n, c]) => `${n}:${c}`).join(",")}`);
   if (f.db) parts.push("db");
   if (f.databases?.length) parts.push(`db=${f.databases.join(",")}`);
   $("line").textContent = parts.join(" ");
