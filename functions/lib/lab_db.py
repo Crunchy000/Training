@@ -254,10 +254,19 @@ class Database:
         rows = [dict(zip(x["columns"], map(_value, r))) for r in x["rows"]]
         return [r["*"] if list(r) == ["*"] else r for r in rows]
 
-    @property
-    def durable(self):
-        """This database's durable objects (`Durable`)."""
-        return Durable(self.name)
+    def table(self, name):
+        """A table of records in this database (`Table`)."""
+        return Table(name, self.name)
+
+    def transaction(self, calls):
+        """Several tables' calls in one transaction, all or nothing (each
+        {"table", "create" | "update" | "upsert" | "delete" | "find" |
+        "select", ...}, DOCSTORE.md): their answers, in order."""
+        return _transaction(calls, self.name)
+
+    def singleton(self, kind, name):
+        """A singleton of this database (`Singleton`)."""
+        return Singleton(kind, name, self.name)
 
     def __repr__(self):
         return f"Database({self.name!r})"
@@ -481,105 +490,223 @@ def exec(sql):
     return database().exec(sql)
 
 
-# ---- Durable objects, in the shape of Lab's (Lab PR 396, a PREVIEW: its
-# bindings aren't wired yet). `lab_db.durable` is the function's first
-# database's, `lab_db.database("shop").durable` another's. Each call is one
-# database call; calls for one object's name run one at a time, in order.
+# From Lab PR 402's lab_db.py (its transport the page's, as above).
+# ---- Tables of records (DOCSTORE.md, "The API"), in the shape of
+# Airtable's API: each call one REST request on the db link
+# (/v0/BASE/TABLE...), run on the native store and answered once stored.
+# A record is {"id", "createdTime", "fields"}; a field set to None is
+# emptied.
 #
-#     lab_db.durable.counter("hits").add(1)           .get()
-#     lab_db.durable.sequence("orders").next()
-#     lab_db.durable.limiter("ip:1.2.3.4", capacity=5, per_second=1).take(1)   # {"allowed", "remaining"}
-#     lab_db.durable.lock("job").acquire(holder="w1", lease_ms=30000)        # {"ok", "holder", "until"}; .release("w1")
-#     lab_db.durable.room("lobby").merge({"alice": "here"})                 # None removes a key; .get()
-#     lab_db.durable.object("game", "g1").apply({"$inc": {"score": 3}}, when={"score": {"$lt": 10}})   # {"applied", "state"}
-#     .set_alarm(unix_ms or None) on any; answer="durable" (default) or "memory".
+#     tasks = db.table("Tasks")                 # or db.database("shop").table("Tasks")
+#     r = tasks.create({"Name": "ship", "Points": 3})
+#     tasks.update(r["id"], {"Points": 5})
+#     tasks.find(r["id"])
+#     tasks.all(filter={"Points": {">": 2}}, sort=[{"field": "Points", "direction": "desc"}])
+#     for page in tasks.iterate(page_size=50): ...
+#     tasks.upsert([{"fields": {"Name": "ship", "Points": 8}}], fields_to_merge_on=["Name"])
+#     tasks.delete(r["id"])
+#     db.transaction([{"table": "Tasks", "create": [...]}, {"table": "Log", "create": [...]}])
+
+def _base(db):
+    return "/v0/" + ("_" if db is None else _quote(db))
 
 
-class _Handle:
-    def __init__(self, db, kind, name, opts):
-        if not isinstance(name, str) or not name:
-            raise TypeError("durable: an object's name is a non-empty str")
-        self._db, self._kind, self.name, self._opts = db, kind, name, opts
+def _quote(s):
+    from urllib.parse import quote
+    return quote(s, safe="")
 
-    def _call(self, op, *args):
-        e = {"durable": self._kind, "name": self.name, "op": op, "args": list(args), "opts": self._opts}
-        x, _ = _run([_Entry(e)], self._db)[0]
-        return x["rows"][0][0]
 
-    def get(self):
-        return self._call("get")
+def _rest(method, path, body=None, timeout=60):
+    b = b"" if body is None else _json.dumps(body, separators=(",", ":")).encode("utf-8")
+    wire = f"{method} {path} HTTP/1.1\r\ncontent-type: application/json\r\ncontent-length: {len(b)}\r\n\r\n".encode("utf-8") + b
+    tries = 0
+    while True:
+        status, _, answer = _http._down(_http._exchange(wire, timeout, opener=_open))
+        try:
+            j = _json.loads(answer)
+        except ValueError:
+            raise DbError(f"db: an answer that is not JSON ({status})", "unknown") from None
+        if status == 200:
+            return j
+        if j.get("kind") == "retry" and tries < 2:
+            tries += 1
+            continue
+        raise DbError(f"db: {j.get('error')}", j.get("kind", "unknown"), j.get("code"), j.get("statement"), j.get("hint"))
 
-    def set_alarm(self, at):
-        return self._call("setAlarm", at)
+
+def _transaction(calls, db=None):
+    if not isinstance(calls, list) or not calls:
+        raise TypeError("db: transaction takes a non-empty list of calls")
+    return _rest("POST", _base(db) + "/batch", {"calls": calls})["results"]
+
+
+class Table:
+    """A table of records: create, find, update, replace, upsert, delete,
+    select (a page), iterate (every page) and all."""
+
+    def __init__(self, name, db=None):
+        if not isinstance(name, str) or not 0 < len(name.encode("utf-8")) <= 64 or "\0" in name:
+            raise TypeError("db: a table's name is 1 to 64 bytes")
+        self.name = name
+        self.db = db
+        self.path = f"{_base(db)}/{_quote(name)}"
+
+    def create(self, x):
+        """create(fields) -> the record; create([fields, ...]) -> records (10 at most)."""
+        if isinstance(x, list):
+            recs = [{"fields": r["fields"]} if isinstance(r, dict) and isinstance(r.get("fields"), dict) and len(r) == 1 else {"fields": r} for r in x]
+            return _rest("POST", self.path, {"records": recs})["records"]
+        if not isinstance(x, dict):
+            raise TypeError("db: create takes a record's fields, or a list of them")
+        return _rest("POST", self.path, {"fields": x})
+
+    def find(self, record_id):
+        return _rest("GET", f"{self.path}/{_quote(record_id)}")
+
+    def _change(self, method, a, b):
+        if isinstance(a, list):
+            return _rest(method, self.path, {"records": a})["records"]
+        if not isinstance(a, str) or not isinstance(b, dict):
+            raise TypeError("db: update takes (id, fields) or [{id, fields}, ...]")
+        return _rest(method, f"{self.path}/{_quote(a)}", {"fields": b})
+
+    def update(self, a, b=None):
+        """update(id, fields) -> the record; update([{"id", "fields"}, ...]) -> records."""
+        return self._change("PATCH", a, b)
+
+    def replace(self, a, b=None):
+        return self._change("PUT", a, b)
+
+    def upsert(self, records, fields_to_merge_on, replace=False):
+        """-> {"records", "createdRecords", "updatedRecords"}"""
+        return _rest("PUT" if replace else "PATCH", self.path, {"records": records, "performUpsert": {"fieldsToMergeOn": list(fields_to_merge_on)}})
+
+    def delete(self, x):
+        """delete(id) -> {"id", "deleted"}; delete([ids]) -> a list of them."""
+        if isinstance(x, list):
+            return _rest("DELETE", self.path + "?" + "&".join("records[]=" + _quote(i) for i in x))["records"]
+        return _rest("DELETE", f"{self.path}/{_quote(x)}")
+
+    def select(self, filter=None, sort=None, fields=None, max_records=None, page_size=None, offset=None):
+        """One page: {"records": [...], "offset"} (no offset: the last)."""
+        q = {}
+        for k, v in (("filter", filter), ("sort", sort), ("fields", fields), ("maxRecords", max_records), ("pageSize", page_size), ("offset", offset)):
+            if v is not None:
+                q[k] = v
+        return _rest("POST", self.path + "/listRecords", q)
+
+    def iterate(self, **kw):
+        """Each page's records, in turn."""
+        off = None
+        while True:
+            p = self.select(offset=off, **kw)
+            yield p["records"]
+            off = p.get("offset")
+            if off is None:
+                return
+
+    def all(self, **kw):
+        return [r for page in self.iterate(**kw) for r in page]
 
     def __repr__(self):
-        return f"<durable {self._kind} {self.name!r}>"
+        return f"Table({self.name!r}{'' if self.db is None else ', db=' + repr(self.db)})"
 
 
-class Counter(_Handle):
-    def add(self, by=1):
-        return self._call("add", by)
+def table(name):
+    """A table of records in the function's first database."""
+    return Table(name)
 
 
-class Sequence(_Handle):
-    def next(self):
-        return self._call("next")
+def transaction(calls):
+    """Tables' calls in one transaction, on the function's first database."""
+    return _transaction(calls)
 
 
-class Limiter(_Handle):
-    def take(self, n=1):
-        return self._call("take", n)
+# ---- Singletons (like Cloudflare's Durable Objects; DOCSTORE.md): one piece
+# of state per kind and name, in the function's database, whose calls run one
+# at a time, in order, wherever they come from. Answered once stored, or with
+# answer="memory" as soon as they have run (a crash can lose those).
+#
+#     db.counter("hits").add()                                 # 1, 2, 3, ...
+#     db.sequence("orders").next()                             # never the same number twice
+#     db.limiter(ip, capacity=10, per_second=1).take()         # {"allowed", "remaining"}
+#     lk = db.lock("nightly")
+#     if lk.acquire(holder=me, lease_ms=60000)["ok"]: ...; lk.release(me)
+#     db.room("lobby").merge({user: "here"})
+#     db.singleton("game", "g1").apply({"$inc": {"score": 3}}, when={"over": {"$ne": True}})
 
+class Singleton:
+    """A singleton: add, next, take, acquire, release, merge, apply,
+    set_alarm and get, each run after every call on it before."""
 
-class Lock(_Handle):
-    def acquire(self, holder, lease_ms):
-        return self._call("acquire", {"holder": holder, "leaseMs": lease_ms})
+    def __init__(self, kind, name, db=None, capacity=None, per_second=None):
+        for w, v in (("kind", kind), ("name", name)):
+            if not isinstance(v, str) or not 0 < len(v.encode("utf-8")) <= 255 or "\0" in v:
+                raise TypeError(f"db: a singleton's {w} is 1 to 255 bytes")
+        self.kind, self.name, self.db = kind, name, db
+        self.path = f"/singleton/{'_' if db is None else _quote(db)}/{_quote(kind)}/{_quote(name)}"
+        self._limit = {"capacity": capacity, "perSecond": per_second}
 
-    def release(self, holder):
-        return self._call("release", holder)
-
-
-class Room(_Handle):
-    def merge(self, changes):
-        return self._call("merge", changes)
-
-
-class Object(_Handle):
-    def apply(self, update, when=None):
-        return self._call("apply", update, {} if when is None else {"when": when})
-
-
-class Durable:
-    """A database's durable objects: counter, sequence, limiter, lock,
-    room and object."""
-
-    def __init__(self, db=None):
-        self.db = db
-
-    @staticmethod
-    def _o(answer, **more):
-        o = {k: v for k, v in more.items() if v is not None}
+    def call(self, op, answer=None, **args):
+        body = {"op": op, **args}
         if answer is not None:
-            o["answer"] = answer
-        return o
+            body["answer"] = answer
+        return _rest("POST", self.path, body)
 
-    def counter(self, name, answer=None):
-        return Counter(self.db, "counter", name, self._o(answer))
+    def get(self):
+        """{"state", "alarm"}, in turn with the other calls."""
+        return _rest("GET", self.path)
 
-    def sequence(self, name, answer=None):
-        return Sequence(self.db, "sequence", name, self._o(answer))
+    def add(self, n=1, answer=None):
+        return self.call("add", answer, n=n)
 
-    def limiter(self, name, capacity, per_second, answer=None):
-        return Limiter(self.db, "limiter", name, self._o(answer, capacity=capacity, perSecond=per_second))
+    def next(self, answer=None):
+        return self.call("next", answer)
 
-    def lock(self, name, answer=None):
-        return Lock(self.db, "lock", name, self._o(answer))
+    def take(self, cost=1, answer=None):
+        return self.call("take", answer, cost=cost, **self._limit)
 
-    def room(self, name, answer=None):
-        return Room(self.db, "room", name, self._o(answer))
+    def acquire(self, holder, lease_ms, answer=None):
+        return self.call("acquire", answer, holder=holder, leaseMs=lease_ms)
 
-    def object(self, kind, name, answer=None):
-        return Object(self.db, "object", name, self._o(answer, kind=kind))
+    def release(self, holder, answer=None):
+        return self.call("release", answer, holder=holder)
+
+    def merge(self, patch, answer=None):
+        return self.call("merge", answer, patch=patch)
+
+    def apply(self, update, when=None, answer=None):
+        """Update operators ($set, $inc, $push, ...) on the state, if it
+        matches `when`: {"applied", "state"}."""
+        return self.call("apply", answer, update=update, when=when)
+
+    def set_alarm(self, at, answer=None):
+        """at: unix ms, or None to clear it."""
+        return self.call("setAlarm", answer, at=at)
+
+    def __repr__(self):
+        return f"Singleton({self.kind!r}, {self.name!r}{'' if self.db is None else ', db=' + repr(self.db)})"
 
 
-durable = Durable()
+def singleton(kind, name):
+    return Singleton(kind, name)
+
+
+def counter(name):
+    return Singleton("counter", name)
+
+
+def sequence(name):
+    return Singleton("sequence", name)
+
+
+def limiter(name, capacity, per_second):
+    return Singleton("limiter", name, capacity=capacity, per_second=per_second)
+
+
+def lock(name):
+    return Singleton("lock", name)
+
+
+def room(name):
+    return Singleton("room", name)

@@ -124,6 +124,14 @@ function logRequest(req, r, log, trace) {
   // The calls and SQL, then what was printed (each tagged by function).
   for (const t of trace) {
     if (t.kind === "call") lines.push(t.error ? `<p class="bad"><span class="fnn">${esc(t.fn)}</span> call ${esc(t.to)}: ${esc(t.error)}</p>` : `<p class="call"><span class="fnn">${esc(t.fn)}</span> → call ${esc(t.to)} ${esc(t.method)} ${esc(t.path)} <span class="s${String(t.status)[0]}">${t.status}</span> <span class="muted">${t.ms} ms</span></p>`);
+    else if (t.kind === "rest") {
+      // A table's or a singleton's call on the db link: METHOD /v0/..., its body, its answer.
+      const tgt = (() => { try { return decodeURIComponent(t.what); } catch { return t.what; } })();
+      const body = t.body ? ` <span class="muted">${esc(t.body.length > 200 ? t.body.slice(0, 200) + "…" : t.body)}</span>` : "";
+      const n = t.answer?.records ? `${t.answer.records.length} record${t.answer.records.length === 1 ? "" : "s"}` : t.answer?.results ? `${t.answer.results.length} results` : JSON.stringify(t.answer ?? null).slice(0, 120);
+      const res = t.error ? `<span class="bad">✗ ${esc(t.error)}</span>` : `<span class="s2">${t.status}</span> <span class="muted">${esc(n)} · ${t.ms} ms</span>`;
+      lines.push(`<p class="sql"><span class="fnn">${esc(t.fn)}</span> db ${esc(tgt)}${t.own ? "" : ` <span class="muted">(${esc(t.db)})</span>`}${body} ${res}</p>`);
+    }
     else if (t.kind === "do") lines.push(t.error ? `<p class="bad"><span class="fnn">${esc(t.fn)}</span> ${esc(t.what)}: ${esc(t.error)}</p>` : `<p class="call"><span class="fnn">${esc(t.fn)}</span> → ${esc(t.what)}(${esc(t.args.map((a) => JSON.stringify(a)).join(", "))}) <span class="muted">= ${esc(JSON.stringify(t.result).slice(0, 200))} · ${t.ms} ms</span></p>`);
     else {
       const one = (s, ps) => esc(s.trim().replace(/\s+/g, " ")) + (ps?.length ? ` <span class="muted">← ${esc(JSON.stringify(ps))}</span>` : "");
@@ -192,7 +200,7 @@ function open(l, i, push = true) {
   }));
   fnAt = 0;
   showFn(0, false);
-  document.title = `${L.title} · Functions, documents and durable objects (${LANGS[lang].title})`;
+  document.title = `${L.title} · Functions, tables and singletons (${LANGS[lang].title})`;
   if (push) history.replaceState(null, "", `#${lang}/${at + 1}`);
   if (browser) { browser.show(intro()); document.querySelector("#browser .br-url input").value = L.tries[0].url; }
   if (!$("p-db").hidden) showDatabases();

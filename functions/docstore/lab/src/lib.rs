@@ -39,6 +39,7 @@ pub mod objects;
 pub mod query;
 pub mod sst;
 pub mod store;
+pub mod tables;
 pub mod wire;
 
 /// What every module uses of `alloc`.
@@ -64,8 +65,15 @@ pub enum Error {
     Unknown(alloc::string::String),
     Store(alloc::string::String),
     Corrupt(alloc::string::String),
-    /// Over a limit of the tenant's or the call's.
+    /// Over a limit of the call's (what it may read or write).
     Limit(alloc::string::String),
+    /// The tenant stores as much as it may: only deletes go through.
+    Quota(alloc::string::String),
+    /// Too many of the tenant's commits wait on this node: certainly not
+    /// applied, try again shortly.
+    Busy(alloc::string::String),
+    /// No such record.
+    NotFound(alloc::string::String),
 }
 
 impl core::fmt::Display for Error {

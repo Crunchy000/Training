@@ -683,6 +683,7 @@ def handle(request):
   },
   {
     id: "docs",
+    hidden: true,   // MongoDB-style collections: replaced by tables of records (matt, 2026-12-20, Lab PR 402), kept to bring back
     title: "Documents: JSON with no schema",
     text: `<p>Not every app wants tables. A <b>collection</b> holds JSON documents, each its own shape, in the shape of MongoDB's driver: no schema, no migration when a document grows a field. Here it is the function's own database's (<code>env.DATABASES.NAME.collection("books")</code> / <code>db.database("NAME").collection("books")</code> for a shared one).</p>
 <ul><li><code>insert_one</code> / <code>insertOne</code> keeps a document. Its <code>_id</code> is yours if you give one (a string or an integer), else one is made.</li>
@@ -916,36 +917,147 @@ export default {
     ],
   },
   {
-    id: "durable",
-    title: "Durable objects: counters, sequences, limiters",
-    text: `<p>A <b>durable object</b> is a small piece of state with a name, like the hit counter for a page or the rate limit for one IP address. Every call for one name runs <b>one at a time, in order</b>. So two requests can't both read 41 and both write 42, and nothing needs a lock.</p>
-<p>Lab has ready-made kinds, kept with the function's database (<code>db</code> on its line) in its document store: in JavaScript <code>env.DURABLE</code>, in Python <code>lab_db.durable</code>. This lesson uses three:</p>
-<ul><li><code>counter("visits").add(1)</code> gives the new count; <code>.get()</code> reads it.</li>
+    id: "tables",
+    title: "Tables of records",
+    text: `<p>State lives in a <b>table of records</b>, in the shape of Airtable's API. A record is <code>{ id, createdTime, fields }</code>; its fields are any JSON, with no schema to declare, and a table comes to be on its first record. With <code>db</code> on its tenant line a function has its own database: in JavaScript <code>env.TABLES.Tasks</code>, in Python <code>lab_db.table("Tasks")</code> (<code>env.DATABASES.shop.table("Tasks")</code> / <code>lab_db.database("shop").table("Tasks")</code> for a shared one).</p>
+<ul><li><code>create(fields)</code> makes a record and gives it back with its <code>id</code>; <code>find(id)</code> reads one (a missing one is a 404, code <code>LAB_NOT_FOUND</code>).</li>
+<li><code>update(id, fields)</code> changes only the fields given (<code>null</code> / <code>None</code> empties one); <code>replace</code> keeps only those given.</li>
+<li><code>upsert(records, fieldsToMergeOn)</code> updates the record whose fields match, or makes one if none does.</li>
+<li><code>select({ filter, sort, fields, maxRecords })</code> takes a filter as JSON: <code>{"Status": "Done"}</code>, <code>{"Points": {"&gt;": 3}}</code>, with <code>=</code>, <code>!=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>in</code>, <code>notIn</code>, <code>contains</code>, <code>empty</code>, and <code>AND</code>, <code>OR</code>, <code>NOT</code>. Pages hold up to 100; <code>all()</code> reads every page.</li>
+<li><code>env.DB.transaction([...])</code> / <code>lab_db.transaction([...])</code> runs several calls, on several tables, all or nothing. A write takes up to 10 records.</li></ul>
+<p>Each call is a REST request on the function's db link (<code>POST /v0/_/Tasks</code>, <code>GET /v0/_/Tasks/ID</code>, ...; <code>_</code> is its own database), which the Log shows with its answer. On Lab it is kept in Lab's <b>document store on object storage</b>: a log of commits and sorted runs on S3, every tenant's keys apart. The course runs that same store (Lab's code, built for the browser) on a bucket kept in your browser; the Databases tab shows each table's records. <b>This is a preview</b> of Lab's API, so its names may still change.</p>
+<p>Add two tasks, list the done ones and the big ones, give "ship" more points by its name, ask for a task that isn't there, and try one without a name.</p>`,
+    fns: [{
+      name: "tasks",
+      db: true,
+      py: `import lab_db
+
+tasks = lab_db.table("Tasks")     # the function's own database's table
+
+
+def handle(request):
+    parts = request.path.strip("/").split("/")   # ["tasks"] or ["tasks", NAME_OR_ID]
+    if parts[0] != "tasks":
+        return {"try": ["POST /tasks", "/tasks?status=Done", "/tasks?min_points=4"]}, 404
+
+    if len(parts) == 1 and request.method == "POST":
+        fields = request.json() or {}
+        if not fields.get("Name"):
+            return {"error": "a task needs a Name"}, 400
+        return tasks.create(fields), 201          # any fields: no schema
+
+    if len(parts) == 1 and request.method == "GET":
+        filter = {}
+        if "status" in request.query:
+            filter["Status"] = request.query["status"]
+        if "min_points" in request.query:
+            filter["Points"] = {">=": int(request.query["min_points"])}
+        found = tasks.all(filter=filter, sort=[{"field": "Points", "direction": "desc"}])
+        return {"filter": filter, "count": len(found), "records": found}
+
+    key = parts[1]
+    if request.method == "GET":
+        try:
+            return tasks.find(key)                # by its id
+        except lab_db.DbError as e:
+            if e.code == "LAB_NOT_FOUND":
+                return {"error": f"no task {key}"}, 404
+            raise
+
+    if request.method == "PUT":
+        # By its Name: the task called KEY gets these fields, made if it isn't there.
+        fields = {**(request.json() or {}), "Name": key}
+        r = tasks.upsert([{"fields": fields}], fields_to_merge_on=["Name"])
+        return r["records"][0], 201 if r["createdRecords"] else 200
+
+    return {"error": "method not allowed"}, 405
+`,
+      js: `const json = (v, status = 200) => Response.json(v, { status });
+
+export default {
+  async fetch(request, env) {
+    const tasks = env.TABLES.Tasks;     // the function's own database's table
+    const url = new URL(request.url);
+    const parts = url.pathname.split("/").filter(Boolean);   // ["tasks"] or ["tasks", NAME_OR_ID]
+    if (parts[0] !== "tasks") return json({ try: ["POST /tasks", "/tasks?status=Done", "/tasks?min_points=4"] }, 404);
+
+    if (parts.length === 1 && request.method === "POST") {
+      const fields = await request.json();
+      if (!fields.Name) return json({ error: "a task needs a Name" }, 400);
+      return json(await tasks.create(fields), 201);            // any fields: no schema
+    }
+
+    if (parts.length === 1 && request.method === "GET") {
+      const filter = {};
+      const status = url.searchParams.get("status"), min = url.searchParams.get("min_points");
+      if (status) filter.Status = status;
+      if (min) filter.Points = { ">=": Number(min) };
+      const found = await tasks.select({ filter, sort: [{ field: "Points", direction: "desc" }] }).all();
+      return json({ filter, count: found.length, records: found });
+    }
+
+    const key = decodeURIComponent(parts[1]);
+    if (request.method === "GET") {
+      try {
+        return json(await tasks.find(key));                    // by its id
+      } catch (e) {
+        if (e.code === "LAB_NOT_FOUND") return json({ error: \`no task \${key}\` }, 404);
+        throw e;
+      }
+    }
+
+    if (request.method === "PUT") {
+      // By its Name: the task called KEY gets these fields, made if it isn't there.
+      const fields = { ...(await request.json()), Name: key };
+      const r = await tasks.upsert([{ fields }], { fieldsToMergeOn: ["Name"] });
+      return json(r.records[0], r.createdRecords.length ? 201 : 200);
+    }
+
+    return json({ error: "method not allowed" }, 405);
+  },
+};
+`,
+    }],
+    tries: [
+      { method: "POST", url: "http://tasks.lab.test/tasks", body: `{"Name": "ship", "Points": 3, "Status": "Todo"}` },
+      { method: "POST", url: "http://tasks.lab.test/tasks", body: `{"Name": "test", "Points": 5, "Status": "Done", "Tags": ["ci"]}` },
+      { url: "http://tasks.lab.test/tasks?status=Done" },
+      { url: "http://tasks.lab.test/tasks?min_points=4" },
+      { method: "PUT", url: "http://tasks.lab.test/tasks/ship", body: `{"Points": 8}` },
+      { url: "http://tasks.lab.test/tasks?min_points=4" },
+      { url: "http://tasks.lab.test/tasks/rec00000000000000" },
+      { method: "POST", url: "http://tasks.lab.test/tasks", body: `{"Points": 1}` },
+    ],
+  },
+  {
+    id: "singletons",
+    title: "Singletons: counters, sequences, limiters",
+    text: `<p>A <b>singleton</b> is a small piece of state with a kind and a name, like the hit counter for a page or the rate limit for one IP address (Cloudflare calls these Durable Objects). Every call on one runs <b>one at a time, in order</b>. So two requests can't both read 41 and both write 42, and nothing needs a lock.</p>
+<p>Lab has ready-made kinds, kept with the function's database (<code>db</code> on its line): in JavaScript <code>env.SINGLETONS</code>, in Python <code>lab_db.counter</code>, <code>lab_db.sequence</code>, ... This lesson uses three:</p>
+<ul><li><code>counter("visits").add()</code> gives the new count; <code>.get()</code> reads <code>{ state, alarm }</code>.</li>
 <li><code>sequence("orders").next()</code> gives 1, 2, 3, ... and never the same number twice, even when two orders come in at once.</li>
-<li><code>limiter("ip:1.2.3.4", { capacity: 3, perSecond: 0.1 })</code> is a token bucket: <code>take(1)</code> answers <code>{ allowed, remaining }</code>. Here each address may search 3 times, then once every 10 seconds.</li></ul>
-<p>Every call is stored before it answers. <code>{ answer: "memory" }</code> answers at once instead, and a crash can lose it; it suits a counter that only needs to be roughly right. <b>This is a preview</b> of Lab's API, so its names may still change.</p>
-<p>On Lab, the calls for one object queue on the node that holds it, and each burst is written in one commit; the course runs that same code (Lab's store, built for the browser). Visit, place two orders, then search four times from the same address: the fourth is a 429. The Databases tab shows each object's state.</p>`,
+<li><code>limiter("ip:1.2.3.4", { capacity: 30, perSecond: 1 })</code> is a token bucket: <code>take(cost)</code> answers <code>{ allowed, remaining }</code>. Here a search costs 10 of 30 tokens, which come back at 1 a second: 3 searches, then one every 10 seconds.</li></ul>
+<p>Every call is stored before it answers. <code>{ answer: "memory" }</code> (<code>answer="memory"</code>) answers once it has run instead, and a crash can lose it; it suits a counter that only needs to be roughly right. <b>This is a preview</b> of Lab's API, so its names may still change.</p>
+<p>Each call is a REST request on the db link (<code>POST /singleton/_/counter/visits</code>). On Lab, the calls on one singleton queue on the node it reached, and each burst is written in one commit; the course runs that same code (Lab's store, built for the browser). Visit, place two orders, then search four times from the same address: the fourth is a 429. The Databases tab shows each singleton's state.</p>`,
     fns: [{
       name: "shop",
       db: true,
       py: `import lab_db
 
-durable = lab_db.durable      # the function's database's durable objects
-
 
 def handle(request):
     if request.path == "/" and request.method == "GET":
-        visits = durable.counter("visits", answer="memory").add(1)   # roughly right is fine
+        visits = lab_db.counter("visits").add(answer="memory")   # roughly right is fine
         return {"visits": visits}
 
     if request.path == "/orders" and request.method == "POST":
-        number = durable.sequence("orders").next()    # never handed out twice
+        number = lab_db.sequence("orders").next()    # never handed out twice
         return {"order": number}, 201
 
     if request.path == "/search":
         ip = request.query.get("ip", "0.0.0.0")
-        limit = durable.limiter(f"ip:{ip}", capacity=3, per_second=0.1)
-        r = limit.take(1)
+        limit = lab_db.limiter(f"ip:{ip}", capacity=30, per_second=1)
+        r = limit.take(10)
         if not r["allowed"]:
             return {"error": "too many searches: try again in a few seconds", **r}, 429
         return {"results": ["dune", "piranesi"], **r}
@@ -954,23 +1066,23 @@ def handle(request):
 `,
       js: `export default {
   async fetch(request, env) {
-    const durable = env.DURABLE;           // the function's database's durable objects
+    const one = env.SINGLETONS;            // the function's database's singletons
     const url = new URL(request.url);
 
     if (url.pathname === "/" && request.method === "GET") {
-      const visits = await durable.counter("visits", { answer: "memory" }).add(1);   // roughly right is fine
+      const visits = await one.counter("visits").add(1, { answer: "memory" });   // roughly right is fine
       return Response.json({ visits });
     }
 
     if (url.pathname === "/orders" && request.method === "POST") {
-      const order = await durable.sequence("orders").next();    // never handed out twice
+      const order = await one.sequence("orders").next();    // never handed out twice
       return Response.json({ order }, { status: 201 });
     }
 
     if (url.pathname === "/search") {
       const ip = url.searchParams.get("ip") ?? "0.0.0.0";
-      const limit = durable.limiter(\`ip:\${ip}\`, { capacity: 3, perSecond: 0.1 });
-      const r = await limit.take(1);
+      const limit = one.limiter(\`ip:\${ip}\`, { capacity: 30, perSecond: 1 });
+      const r = await limit.take(10);
       if (!r.allowed) return Response.json({ error: "too many searches: try again in a few seconds", ...r }, { status: 429 });
       return Response.json({ results: ["dune", "piranesi"], ...r });
     }
@@ -991,28 +1103,26 @@ def handle(request):
     ],
   },
   {
-    id: "durable2",
-    title: "Durable objects: state, rooms and locks",
+    id: "singletons2",
+    title: "Singletons: state, rooms and locks",
     text: `<p>Three more kinds:</p>
-<ul><li><code>object("game", "g1")</code> holds any JSON state. <code>apply(update, { when })</code> changes it with the document operators from the Documents lesson (<code>$inc</code>, <code>$set</code>, ...), but only if <code>when</code>, a filter on the state, matches. It answers <code>{ applied, state }</code>. Because calls for one name run in turn, nothing can change the state between the check and the change.</li>
+<ul><li><code>get("game", "g1")</code> (<code>lab_db.singleton("game", "g1")</code>) is one of your own kind, holding any JSON state. <code>apply(update, { when })</code> changes it with MongoDB's update operators (<code>$inc</code>, <code>$set</code>, <code>$push</code>, ...), but only if <code>when</code>, a filter on the state, matches. It answers <code>{ applied, state }</code>. Because calls for one name run in turn, nothing can change the state between the check and the change.</li>
 <li><code>room("lobby").merge({ ada: "here" })</code> merges keys into a shared map; <code>null</code> (<code>None</code>) removes one. Use it for presence: who is online, and what they are doing.</li>
 <li><code>lock("nightly").acquire({ holder, leaseMs })</code> answers <code>{ ok, holder, until }</code>. Only one holder at a time, until it calls <code>release(holder)</code> or the lease runs out, so a crashed worker can't hold the lock forever.</li></ul>
-<p>Any of them can <code>setAlarm(time)</code>, to be called back later; alarms are kept but don't fire in this course. <b>This is a preview</b> of Lab's API, so its names may still change.</p>
+<p>Any of them can <code>setAlarm(time)</code>, to be called back later; alarms are kept but don't fire yet, on Lab or here. <b>This is a preview</b> of Lab's API, so its names may still change.</p>
 <p>Score twice, finish the game, and try to score again: <code>when: { done: { $ne: true } }</code> refuses it. (<code>$ne</code> also matches a field that isn't there yet, which <code>$lt</code> would not.) Then join and leave the lobby, and have two workers race for a lock.</p>`,
     fns: [{
       name: "game",
       db: true,
       py: `import lab_db
 
-durable = lab_db.durable
-
 
 def handle(request):
     parts = request.path.strip("/").split("/")
 
-    # /games/ID/score?points=N and /games/ID/finish: an object's state
+    # /games/ID/score?points=N and /games/ID/finish: a game's state
     if parts[0] == "games" and len(parts) == 3 and request.method == "POST":
-        game = durable.object("game", parts[1])
+        game = lab_db.singleton("game", parts[1])
         if parts[2] == "score":
             points = int(request.query.get("points", "1"))
             r = game.apply({"$inc": {"score": points}}, when={"done": {"$ne": True}})
@@ -1024,17 +1134,17 @@ def handle(request):
 
     # /lobby?user=NAME&status=...: who is here
     if parts[0] == "lobby":
-        lobby = durable.room("lobby")
+        lobby = lab_db.room("lobby")
         user = request.query.get("user")
         if request.method == "PUT":
             return lobby.merge({user: request.query.get("status", "here")})
         if request.method == "DELETE":
             return lobby.merge({user: None})        # None removes the key
-        return lobby.get()
+        return lobby.get()["state"] or {}
 
     # /jobs/NAME/run?worker=W and /jobs/NAME/done?worker=W: one at a time
     if parts[0] == "jobs" and len(parts) == 3 and request.method == "POST":
-        lock = durable.lock(parts[1])
+        lock = lab_db.lock(parts[1])
         worker = request.query.get("worker", "w1")
         if parts[2] == "run":
             r = lock.acquire(holder=worker, lease_ms=60_000)
@@ -1046,15 +1156,15 @@ def handle(request):
 `,
       js: `export default {
   async fetch(request, env) {
-    const durable = env.DURABLE;
+    const one = env.SINGLETONS;
     const url = new URL(request.url);
     const q = (k, d) => url.searchParams.get(k) ?? d;
     const parts = url.pathname.split("/").filter(Boolean);
     const json = (v, status = 200) => Response.json(v, { status });
 
-    // /games/ID/score?points=N and /games/ID/finish: an object's state
+    // /games/ID/score?points=N and /games/ID/finish: a game's state
     if (parts[0] === "games" && parts.length === 3 && request.method === "POST") {
-      const game = durable.object("game", parts[1]);
+      const game = one.get("game", parts[1]);
       if (parts[2] === "score") {
         const r = await game.apply({ $inc: { score: Number(q("points", "1")) } }, { when: { done: { $ne: true } } });
         return r.applied ? json(r) : json({ error: "the game is over", ...r }, 409);
@@ -1064,16 +1174,16 @@ def handle(request):
 
     // /lobby?user=NAME&status=...: who is here
     if (parts[0] === "lobby") {
-      const lobby = durable.room("lobby");
+      const lobby = one.room("lobby");
       const user = q("user");
       if (request.method === "PUT") return json(await lobby.merge({ [user]: q("status", "here") }));
       if (request.method === "DELETE") return json(await lobby.merge({ [user]: null }));   // null removes the key
-      return json(await lobby.get());
+      return json((await lobby.get()).state ?? {});
     }
 
     // /jobs/NAME/run?worker=W and /jobs/NAME/done?worker=W: one at a time
     if (parts[0] === "jobs" && parts.length === 3 && request.method === "POST") {
-      const lock = durable.lock(parts[1]);
+      const lock = one.lock(parts[1]);
       const worker = q("worker", "w1");
       if (parts[2] === "run") {
         const r = await lock.acquire({ holder: worker, leaseMs: 60_000 });

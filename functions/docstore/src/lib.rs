@@ -11,8 +11,8 @@
 //! ```text
 //! {"op": "batch", "db": D, "entries": [{"docs": ...}, ...]}
 //!     {"results": [{"columns", "rows", "changes"}, ...]}
-//! {"op": "durable", "db": D, "kind": K, "name": N, "method": M, "args": [...], "opts": {...}}
-//!     {"answer": ...}
+//! {"op": "rest", "db": D, "method": M, "target": T, "body": TEXT}
+//!     {"status", "body"}: tables of records and singletons (Lab PR 402)
 //! {"op": "show", "db": D}      {"collections": {C: [[_id, doc], ...]}, "objects": [{kind, name, state, alarm}]}
 //! {"op": "databases"}          {"databases": [D, ...]}
 //! {"op": "drop", "db": D}      {"keys": N}  (the whole database)
@@ -25,7 +25,6 @@
 #![no_std]
 extern crate alloc;
 
-use alloc::boxed::Box;
 use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
@@ -38,6 +37,21 @@ use core::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
 use docstore::keys::{prefix_end, Space};
 use docstore::log::{Db, Opts};
 use docstore::objects::{kinds, Answer, Objects};
+
+// Lab's db task's own: its errors (fail.rs) and its REST calls (rest.rs,
+// PR 402), as lab/db/ copies them.
+#[path = "../lab/db/fail.rs"]
+#[allow(dead_code)]
+mod fail;
+#[path = "../lab/db/rest.rs"]
+#[allow(dead_code)]
+mod rest;
+/// What rest.rs takes from the db task's wire.rs.
+mod wire {
+    pub const MAX_HEAD: usize = 4096;
+    pub const MAX_STATEMENTS: usize = 100;
+}
+use fail::Fail;
 use docstore::store::{Bucket, Env, PutErr};
 use docstore::Error;
 use serde_json::{json, Map, Value};
@@ -237,141 +251,101 @@ fn open() -> Result<&'static Open, Error> {
     open_on(Rc::new(Page::default()))
 }
 
-/// A refusal, with Lab's db task's code (db/src/native.rs).
+/// A refusal, with Lab's db task's code (db/src/native.rs), as the
+/// page's batches take it: {"error", "code", "at"}.
 fn refusal(at: usize, e: Error) -> Value {
-    let (code, msg) = match e {
-        Error::Invalid(m) if ["a non-number", "on a non-array", "cannot traverse", "under a non-object", "cannot set"].iter().any(|w| m.contains(w)) => ("LAB_DOC_TYPE", m),
-        Error::Invalid(m) => ("LAB_DOC_QUERY", m),
-        Error::Duplicate(m) => ("SQLITE_CONSTRAINT_UNIQUE", format!("a document with {m} is there already")),
-        Error::Limit(m) => ("LAB_TOO_BIG", m),
-        Error::Precondition => ("LAB_DOC_QUERY", "the document is no longer at that version".to_string()),
-        Error::Corrupt(m) => ("LAB_CORRUPT", m),
-        Error::Conflict => ("LAB_RETRY", "the batch kept meeting others' writes to the same documents".to_string()),
-        Error::Store(m) => ("LAB_RETRY", format!("the store: {m}")),
-        Error::Unknown(m) => ("LAB_UNKNOWN", format!("the store did not answer the commit in time: {m}")),
-    };
-    json!({ "error": msg, "code": code, "at": at })
+    let a = db_answer(at, e);
+    let b = &a["body"];
+    json!({ "error": b["error"].as_str().map(|m| m.strip_prefix(&format!("statement {at}: ")).unwrap_or(m)).unwrap_or(""), "code": b["code"], "at": at })
 }
 
 fn space(req: &Value) -> Result<Space, Error> {
     Space::new(TENANT, req["db"].as_str().unwrap_or("main"))
 }
 
-fn bad<T>(m: impl Into<String>) -> Result<T, Error> {
-    Err(Error::Invalid(m.into()))
-}
-
-fn int(v: &Value, what: &str) -> Result<u64, Error> {
-    match v.as_u64() {
-        Some(n) => Ok(n),
-        None => bad(format!("{what} is a whole number, 0 or more")),
-    }
-}
-
-/// The durable object kinds, as Lab's binding has them (Lab PR 396), on
-/// the store's own ready-made methods (docstore/src/objects.rs, `kinds`).
-fn durable(o: &Open, req: &Value) -> Result<Value, Error> {
-    let sp = space(req)?;
-    let kind = req["kind"].as_str().unwrap_or("");
-    let name = req["name"].as_str().unwrap_or("");
+/// A REST call on the db link (Lab's db task's main.rs and native.rs, PR
+/// 402): tables of records (/v0/BASE/TABLE...) and singletons
+/// (/singleton/BASE/KIND/NAME), parsed by the db task's own rest.rs, run
+/// on the store. The page has chosen the database (BASE) already.
+/// {"status", "body"}.
+fn rest_call(o: &Open, req: &Value) -> Value {
     let method = req["method"].as_str().unwrap_or("");
-    let args = req["args"].as_array().cloned().unwrap_or_default();
-    let opts = &req["opts"];
-    let arg = |i: usize| args.get(i).cloned().unwrap_or(Value::Null);
-    let methods: &[&str] = match kind {
-        "counter" => &["add", "get"],
-        "sequence" => &["next", "get"],
-        "limiter" => &["take", "get"],
-        "lock" => &["acquire", "release", "get"],
-        "room" => &["merge", "get"],
-        "object" => &["apply", "get"],
-        _ => return bad(format!("{kind} is not a kind of durable object (counter, sequence, limiter, lock, room, object)")),
-    };
-    if name.is_empty() || name.len() > 256 {
-        return bad("an object's name is a string of 1 to 256 characters");
+    let target = req["target"].as_str().unwrap_or("");
+    let body = req["body"].as_str().unwrap_or("").as_bytes();
+    let r: Result<Value, Value> = (|| {
+        let sp = space(req).map_err(|e| db_answer(0, e))?;
+        if rest::is_singleton(target) {
+            let c = rest::parse_singleton(method, target, body).map_err(sql_answer)?;
+            let m = kinds::from_json(&c.call).map_err(|e| db_answer(0, e))?;
+            let mode = if c.durable { Answer::Durable } else { Answer::Memory };
+            return block_on(o.objects.call(&sp, &c.kind, &c.name, mode, m)).map_err(|e| db_answer(0, e))?.map_err(|e| db_answer(0, e));
+        }
+        let c = rest::parse(method, target, body).map_err(sql_answer)?;
+        let n = c.calls.len();
+        let mut at = 0usize;
+        let calls = &c.calls;
+        let outs = block_on(docstore::docs::run(&o.db.inner, &sp, async |t| {
+            let mut outs = Vec::with_capacity(calls.len());
+            for (i, call) in calls.iter().enumerate() {
+                at = i;
+                outs.push(docstore::tables::call(t, call).await?);
+            }
+            Ok(outs)
+        }))
+        .map_err(|e| db_answer(0, e))?
+        .map_err(|e| db_answer(if n > 1 { at + 1 } else { 0 }, e))?;
+        Ok(rest::shape(c.shape, outs))
+    })();
+    match r {
+        Ok(v) => json!({ "status": 200, "body": v }),
+        Err(e) => e,
     }
-    // The class the store keeps it under: the kind, or object(KIND, name)'s KIND.
-    let class = if kind == "object" {
-        let k = opts["kind"].as_str().unwrap_or("");
-        if k.is_empty() || k.len() > 64 || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
-            return bad("object(kind, name): a kind is 1 to 64 letters, digits, _ and -");
-        }
-        format!("object:{k}")
-    } else {
-        kind.to_string()
-    };
-    if method != "setAlarm" && !methods.contains(&method) {
-        return bad(format!("a {kind} has no {method} (it has {}, setAlarm)", methods.join(", ")));
+}
+
+/// A Fail as the db task answers it (db/src/wire.rs): 400, or 404 for a
+/// missing record.
+fn sql_answer(f: Fail) -> Value {
+    let mut m = Map::new();
+    m.insert("error".into(), json!(f.msg));
+    m.insert("kind".into(), json!("sql"));
+    m.insert("code".into(), json!(f.code));
+    if let Some(n) = f.stmt {
+        m.insert("statement".into(), json!(n));
     }
-    let mode = match opts["answer"].as_str() {
-        None | Some("durable") => Answer::Durable,
-        Some("memory") => Answer::Memory,
-        Some(_) => return bad("answer is \"durable\" (the default) or \"memory\""),
-    };
-    if method == "get" {
-        let s = block_on(o.objects.peek(&sp, &class, name))??;
-        return Ok(match kind {
-            "counter" | "sequence" => json!(s.value["n"].as_i64().unwrap_or(0)),
-            "room" | "object" if s.value.is_null() => json!({}),
-            _ => s.value,
-        });
+    if let Some(h) = f.hint() {
+        m.insert("hint".into(), json!(h));
     }
-    let m: docstore::objects::Method = match (kind, method) {
-        (_, "setAlarm") => {
-            let at = arg(0);
-            if !at.is_null() && at.as_u64().is_none() {
-                return bad("setAlarm takes a time (Unix milliseconds) or null");
-            }
-            kinds::set_alarm(at.as_u64())
-        }
-        ("counter", _) => {
-            let n = arg(0);
-            kinds::counter_add(if n.is_null() { 1 } else { n.as_i64().ok_or_else(|| Error::Invalid("add's amount is a whole number".into()))? })
-        }
-        ("sequence", _) => kinds::sequence_next(),
-        ("limiter", _) => {
-            let cost = arg(0);
-            let cost = if cost.is_null() { 1 } else { int(&cost, "take's amount")? };
-            let cap = int(&opts["capacity"], "a limiter's capacity")?;
-            // The store's bucket adds whole tokens a second; a slower rate
-            // (perSecond 0.1) is the same bucket in tenths of a token.
-            let per = opts["perSecond"].as_f64().filter(|p| *p >= 0.0 && *p <= 1e9).ok_or_else(|| Error::Invalid("a limiter's perSecond is a number, 0 or more".into()))?;
-            // (no_std: no f64::round; the rate is under 1e9, so + 0.5 and a cast is.)
-            let whole = |x: f64| (x + 0.5) as u64;
-            let k = [1u64, 10, 100, 1000].into_iter().find(|k| { let x = per * *k as f64; (x - whole(x) as f64).abs() < 1e-6 }).ok_or_else(|| Error::Invalid("a limiter's perSecond has at most 3 decimal places".into()))?;
-            let mut inner = kinds::rate_limit(cap * k, whole(per * k as f64), cost * k);
-            Box::new(move |s: &mut docstore::objects::State| {
-                let mut v = inner(s)?;
-                v["remaining"] = json!(v["remaining"].as_u64().unwrap_or(0) / k);
-                Ok(v)
-            })
-        }
-        ("lock", "acquire") => {
-            let a = arg(0);
-            let holder = a["holder"].as_str().filter(|h| !h.is_empty()).ok_or_else(|| Error::Invalid("acquire({ holder, leaseMs }): a holder is a non-empty string".into()))?;
-            kinds::lock_acquire(holder.to_string(), int(&a["leaseMs"], "leaseMs")?)
-        }
-        ("lock", _) => kinds::lock_release(arg(0).as_str().unwrap_or("").to_string()),
-        ("room", _) => {
-            if !arg(0).is_object() {
-                return bad("merge takes an object: { key: value } (null removes a key)");
-            }
-            kinds::merge(arg(0))
-        }
-        _ => {
-            let update = arg(0);
-            if !update.as_object().is_some_and(|u| !u.is_empty() && u.keys().all(|k| k.starts_with('$'))) {
-                return bad("apply takes an update of operators: { $inc: { score: 3 } }");
-            }
-            let when = arg(1)["when"].clone();
-            if !when.is_null() && !when.is_object() {
-                return bad("when is a filter on the state: { score: { $lt: 10 } }");
-            }
-            kinds::apply(update, if when.is_null() { None } else { Some(when) })
-        }
+    json!({ "status": if f.code == "LAB_NOT_FOUND" { 404 } else { 400 }, "body": m })
+}
+
+/// The store's error as the db task answers it (db/src/native.rs).
+fn db_answer(at: usize, e: Error) -> Value {
+    let f = |code: &'static str, m: String| {
+        let f = Fail::new(code, m);
+        sql_answer(if at > 0 { f.at(at) } else { f })
     };
-    let v = block_on(o.objects.call(&sp, &class, name, mode, m))??;
-    Ok(if method == "setAlarm" { json!({ "alarm": v }) } else { v })
+    let other = |kind: &str, code: &str, status: u16, m: String| {
+        let mut b = json!({ "error": m, "kind": kind, "code": code });
+        if let Some(h) = fail::hint(code, &m) {
+            b["hint"] = json!(h);
+        }
+        json!({ "status": status, "body": b })
+    };
+    match e {
+        Error::Invalid(m) if ["a non-number", "on a non-array", "cannot traverse", "under a non-object", "cannot set"].iter().any(|w| m.contains(w)) => f("LAB_DOC_TYPE", m),
+        Error::Invalid(m) => f("LAB_DOC_QUERY", m),
+        Error::Duplicate(m) => f("SQLITE_CONSTRAINT_UNIQUE", format!("a document with {m} is there already")),
+        Error::Limit(m) if m.contains("may read") => f("LAB_TOO_LONG", m),
+        Error::Limit(m) => f("LAB_TOO_BIG", m),
+        Error::Quota(m) => f("LAB_QUOTA", m),
+        Error::NotFound(m) => f("LAB_NOT_FOUND", m),
+        Error::Precondition => f("LAB_DOC_QUERY", "the document is no longer at that version".to_string()),
+        Error::Corrupt(m) => f("LAB_CORRUPT", m),
+        Error::Busy(m) => other("retry", "LAB_RETRY", 503, m),
+        Error::Conflict => other("retry", "LAB_RETRY", 503, "the batch kept meeting others' writes to the same documents".to_string()),
+        Error::Store(m) => other("retry", "LAB_RETRY", 503, format!("the store: {m}")),
+        Error::Unknown(m) => other("unknown", "LAB_UNKNOWN", 504, format!("the store did not answer the commit in time: {m}")),
+    }
 }
 
 /// What a database holds, for the page's Databases tab: each collection's
@@ -451,7 +425,7 @@ fn answer(req: &Value) -> Result<Value, Value> {
             let outs = block_on(docstore::wire::batch(&o.db, &sp, &entries)).map_err(fail)?.map_err(|(i, e)| refusal(i, e))?;
             json!({ "results": outs.into_iter().map(|x| json!({ "columns": x.columns, "rows": x.rows, "changes": x.changes })).collect::<Vec<_>>() })
         }
-        "durable" => json!({ "answer": durable(o, req).map_err(fail)? }),
+        "rest" => rest_call(o, req),
         "show" => show(o, req).map_err(fail)?,
         "drop" => json!({ "keys": block_on(o.db.drop_database(&space(req).map_err(fail)?)).map_err(fail)?.map_err(fail)? }),
         "databases" => json!({ "databases": block_on(o.db.databases(TENANT)).map_err(fail)?.map_err(fail)? }),
@@ -461,7 +435,7 @@ fn answer(req: &Value) -> Result<Value, Value> {
         }
         _ => return Err(refusal(0, Error::Invalid(format!("no such call: {op:?}")))),
     };
-    if op == "batch" || op == "durable" || op == "drop" {
+    if op == "batch" || op == "rest" || op == "drop" {
         upkeep(o);
     }
     Ok(r)

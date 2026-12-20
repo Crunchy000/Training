@@ -234,6 +234,18 @@ pub fn tenant_prefix(tenant: &str) -> Result<Vec<u8>, Error> {
     dockeys::tenant_prefix(tenant.as_bytes()).ok_or_else(|| Error::Invalid(format!("a tenant's name is not empty and holds no NUL: {tenant:?}")))
 }
 
+/// The tenant a key is of: the bytes before its first zero byte (for every
+/// key of tenant `T`'s, exactly `T`: `dockeys::lemma_tenant_end`).
+pub fn tenant_of(key: &[u8]) -> &[u8] {
+    &key[..dockeys::tenant_end(key)]
+}
+
+/// The bytes a key and its value (or tombstone) count for in a tenant's
+/// storage.
+pub fn stored_bytes(key: &[u8], val: Option<&[u8]>) -> u64 {
+    (key.len() + val.map_or(0, |v| v.len())) as u64
+}
+
 /// The smallest key greater than every key starting with `p`.
 pub fn prefix_end(p: &[u8]) -> Vec<u8> {
     let mut e = p.to_vec();

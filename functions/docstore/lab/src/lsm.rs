@@ -260,6 +260,13 @@ impl<E: Env> Tree<E> {
         Ok(())
     }
 
+    /// The bytes of `tenant`'s entries in the runs of `m` (each run's meta
+    /// counts them as it is written).
+    pub fn runs_tenant_bytes(&self, m: &Manifest, tenant: &[u8]) -> u64 {
+        let metas = self.metas.borrow();
+        m.runs().filter_map(|r| metas.get(&r.id)).map(|x| x.tenant_bytes(tenant)).sum()
+    }
+
     pub fn meta_bytes(&self) -> usize {
         self.metas.borrow().values().map(|m| m.mem_bytes()).sum()
     }
@@ -408,7 +415,7 @@ impl<E: Env> Tree<E> {
         {
             let mut metas = self.metas.borrow_mut();
             for (_, i, m) in &bodies {
-                metas.insert(i.id.clone(), Arc::new(RunMeta { blocks: m.blocks.clone(), bloom: m.bloom.clone() }));
+                metas.insert(i.id.clone(), Arc::new(RunMeta { blocks: m.blocks.clone(), bloom: m.bloom.clone(), tenants: m.tenants.clone() }));
             }
         }
         let items: Vec<(String, Vec<u8>)> = bodies.into_iter().map(|(body, i, _)| (i.id, body)).collect();

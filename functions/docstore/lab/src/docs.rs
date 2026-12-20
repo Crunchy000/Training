@@ -298,7 +298,7 @@ impl<E: Env> Txn<E> {
     }
 
     /// Write (or delete, `new` None) a document and its index entries.
-    async fn write_doc(&mut self, coll: &str, cat: &mut Catalog, id: &Value, old: Option<&Value>, new: Option<&Value>) -> Result<(), Error> {
+    pub(crate) async fn write_doc(&mut self, coll: &str, cat: &mut Catalog, id: &Value, old: Option<&Value>, new: Option<&Value>) -> Result<(), Error> {
         let mut cat_changed = false;
         for spec in cat.indexes.iter_mut() {
             let sp = self.sp()?.clone();

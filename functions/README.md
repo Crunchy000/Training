@@ -1,4 +1,4 @@
-# Functions, documents and durable objects
+# Functions, tables and singletons
 
 **Live:** <https://crunchy000.github.io/Training/functions/>
 
@@ -8,22 +8,27 @@ between functions", "Databases"), simulated in the browser. Six lessons, each in
 1. A function: `handle(request)` / `fetch(request, env, ctx)`
 2. Routes, methods and status codes
 3. Calling another function: `call(...)` and `call=` on the tenant line
-4. Documents: JSON with no schema (`env.DOCS`, `collection`: MongoDB's
-   filters and updates, `_id`, indexes)
-5. Durable objects: counters, sequences, limiters
-6. Durable objects: state (`object(...).apply` with `when`), rooms and locks
+4. Tables of records, in Airtable's shape (`env.TABLES.Tasks`,
+   `lab_db.table("Tasks")`: create, find, update, upsert, select with a
+   JSON filter)
+5. Singletons: counters, sequences, limiters (`env.SINGLETONS`,
+   `lab_db.counter`, ...)
+6. Singletons: state (`get(kind, name).apply` with `when`), rooms and locks
 
-Documents and durable objects run on Lab's own native document store
-(`docstore/`, below), as on Lab since its PR 398: no SQLite is involved.
-The durable objects follow Lab's preview shapes (Lab PR 396: `env.DURABLE`,
-`lab_db.durable`), whose bindings aren't wired on Lab yet; here each kind is
-the store's own ready-made method (`docstore/lab/src/objects.rs`, `kinds`).
+Tables and singletons follow Lab PR 402 (`core/DOCSTORE.md`, "The API" and
+"Singletons"): each call is a REST request on the db link
+(`/v0/BASE/TABLE[/RECORD]`, `/v0/BASE/batch`, `/singleton/BASE/KIND/NAME`),
+parsed by the db task's own `rest.rs` and run on Lab's native document
+store (`docstore/`, below), as on Lab. `lib/prelude.js` and `lib/lab_db.py`
+carry PR 402's bindings, with only their transport changed.
 
 Set aside, kept in `lessons.js` with `hidden: true` (delete that line to
 bring one back):
 
 * the SQLite lessons (a function's own database, a to-do API, batches,
   shared D1-style databases, chat rooms), still checked in Node;
+* Documents: MongoDB-style collections (`env.DOCS`), replaced by tables
+  (still run on the native store, and checked in Node);
 * SQL over documents (`docsql.js`), on hold while Lab's SQL API is; its
   engine follows Lab's preview shape (`sql(text, [values], { scan })` ->
   `{ columns, rows, plan }`) but reads SQLite tables, so it does not see

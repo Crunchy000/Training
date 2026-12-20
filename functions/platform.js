@@ -15,7 +15,8 @@
 //
 // The answers are the wire answers Lab's db task and egress task give, so
 // the runtime libraries (lib/) are Lab's own, with only their transport
-// changed. Documents and durable objects are kept as on Lab, in Lab's own
+// changed. Tables of records, singletons and documents are kept as on
+// Lab, in Lab's own
 // native document store (docstore/, built as docstore.wasm) on an
 // in-memory bucket; SQL statements go to SQLite (sql.js), as on Lab, and
 // the two never meet in one batch. What a request changed is saved
@@ -134,37 +135,28 @@ export function docstoreRunner(mod, saved) {
 // (core/guest/linux/db/src/native.rs).
 const MIXED = "SQL and document calls in one batch: send them as two batches (documents are kept apart from the SQL tables)";
 
-// A batch of document calls, or of durable object calls, on the store:
-// the db task's answer. `db` names the database in the store.
+// A batch of document calls on the store: the db task's answer. `db`
+// names the database in the store.
 export function runStoreBatch(store, db, batch) {
-  if (batch.every((s) => typeof s.docs === "string")) {
-    const r = store.call({ op: "batch", db, entries: batch });
-    if (r.error !== undefined) return { error: r.at ? `statement ${r.at}: ${r.error}` : r.error, kind: "sql", code: r.code, ...(r.at ? { statement: r.at } : {}) };
-    return { results: r.results.map((o) => ({ ...o, last_row_id: 0 })) };
-  }
-  const results = [];
-  for (const [i, s] of batch.entries()) {
-    const r = store.call({ op: "durable", db, kind: s.durable, name: s.name, method: s.op, args: s.args ?? [], opts: s.opts ?? {} });
-    if (r.error !== undefined) return { error: r.error, kind: "sql", code: r.code === "LAB_DOC_QUERY" || r.code === "LAB_DOC_TYPE" ? "invalid" : r.code, statement: i + 1, ...(results.length ? { done: results.length } : {}) };
-    results.push({ columns: ["answer"], rows: [[r.answer]], changes: 1, last_row_id: 0 });
-  }
-  return { results };
+  const r = store.call({ op: "batch", db, entries: batch });
+  if (r.error !== undefined) return { error: r.at ? `statement ${r.at}: ${r.error}` : r.error, kind: "sql", code: r.code, ...(r.at ? { statement: r.at } : {}) };
+  return { results: r.results.map((o) => ({ ...o, last_row_id: 0 })) };
 }
 
 // Run one batch: Lab's db task's answer. SQL runs on `db` (a sql.js
 // database, or a function that opens it); a batch of document calls, or
-// of durable object calls, goes to `store` (batch => answer: on the
+// goes to `store` (batch => answer: on the
 // document store, runStoreBatch), and a batch of both is refused, as on
 // Lab. `made` gets, for each SQL-over-documents entry, the SQL it ran.
 export function runBatch(db, batch, store = null, made = []) {
   if (!Array.isArray(batch) || batch.length === 0 || batch.length > LIMITS.batch) return { error: `a batch is 1 to ${LIMITS.batch} statements`, kind: "sql" };
-  // Documents and durable objects are the store's; SQL is SQLite's.
-  const kindOf = (s) => (s && typeof s.docs === "string" ? (s.sql !== undefined ? "both" : "docs") : s && typeof s.durable === "string" ? "durable" : s && typeof s.docs_sql === "string" ? "docs_sql" : "sql");
+  // Documents are the store's; SQL is SQLite's.
+  const kindOf = (s) => (s && typeof s.docs === "string" ? (s.sql !== undefined ? "both" : "docs") : s && typeof s.docs_sql === "string" ? "docs_sql" : "sql");
   const kinds = batch.map(kindOf);
   const both = kinds.indexOf("both");
   if (both >= 0) return { error: `statement ${both + 1}: SQL ("sql") or a document call ("docs"), not both`, kind: "sql", code: "LAB_DOC_QUERY", statement: both + 1 };
-  if (kinds.some((k) => k === "docs" || k === "durable")) {
-    if (new Set(kinds).size > 1) return { error: kinds.includes("sql") ? MIXED : "durable object calls and document calls in one batch: send them as two batches", kind: "sql", code: "LAB_MIXED" };
+  if (kinds.includes("docs")) {
+    if (new Set(kinds).size > 1) return { error: MIXED, kind: "sql", code: "LAB_MIXED" };
     if (!store) return { error: "document calls are not on this platform", kind: "sql" };
     return store(batch);
   }
@@ -221,7 +213,6 @@ export function runBatch(db, batch, store = null, made = []) {
 const VERBS = ["insert", "find", "count", "update", "replace", "delete", "index", "drop_index", "drop"];
 function describe(s) {
   if (s && typeof s.docs_sql === "string") return `sql over documents: ${s.docs_sql}`;
-  if (s && typeof s.durable === "string") return `durable ${s.durable}${s.durable === "object" ? `(${JSON.stringify(s.opts?.kind)}, ${JSON.stringify(s.name)})` : `(${JSON.stringify(s.name)})`}.${s.op}(${(s.args ?? []).map((a) => JSON.stringify(a)).join(", ")})${s.opts?.answer === "memory" ? " · answer: memory" : ""}`;
   if (!s || typeof s.docs !== "string") return typeof s?.sql === "string" ? s.sql : String(s?.sql);
   const verb = VERBS.find((v) => s[v] !== undefined) ?? "?";
   const arg = (v) => (typeof v === "string" ? v : JSON.stringify(v));
@@ -316,9 +307,12 @@ export function makePlatform({ programs, SQL, lib, saved = {} }) {
   // /dev/lab/db: { batch: [{ sql, params } | { sql, exec: true } | { docs, ... }], db? }.
   function dbDevice(fn, bytes, counts, ctx) {
     const t0 = performance.now();
-    let req;
-    try { req = JSON.parse(dec.decode(parseWire(bytes).body)); } catch (e) { return jsonAnswer({ error: `a request that is not JSON (${e.message})`, kind: "sql" }, 400); }
+    let m, req;
+    try { m = parseWire(bytes); } catch (e) { return jsonAnswer({ error: e.message, kind: "sql" }, 400); }
     const mine = databasesOf(fn);
+    const [method, target = ""] = m.line.split(" ");
+    if (target.startsWith("/v0/") || target.startsWith("/singleton/")) return restCall(fn, mine, method, target, m.body, counts, ctx, t0);
+    try { req = JSON.parse(dec.decode(m.body)); } catch (e) { return jsonAnswer({ error: `a request that is not JSON (${e.message})`, kind: "sql" }, 400); }
     const what = (req.batch ?? []).map(describe);
     const refuse = (error) => { ctx.trace.push({ fn: fn.name, kind: "db", db: req.db ?? "(none)", sql: what, error }); return jsonAnswer({ error, kind: "refused" }, 403); };
     if (!mine.length) return refuse("this function has no database (no db on its tenant's line, or no db task)");
@@ -335,6 +329,29 @@ export function makePlatform({ programs, SQL, lib, saved = {} }) {
     }
     ctx.trace.push({ fn: fn.name, kind: "db", db: label, own: key.includes("/fn/"), sql: what, params: req.batch.map((s) => s.params ?? []), made, error: j.error, rows: j.results?.reduce((a, r) => a + r.rows.length, 0), changes: j.results?.reduce((a, r) => a + r.changes, 0), ms: Math.round(performance.now() - t0) });
     return jsonAnswer(j, j.error ? 400 : 200);
+  }
+
+  // The db link's REST calls (Lab PR 402): tables of records,
+  // /v0/BASE/TABLE[/RECORD] and /v0/BASE/batch, and singletons,
+  // /singleton/BASE/KIND/NAME. BASE is _ for the function's own database
+  // (its line's first), else a name its line gives it.
+  function restCall(fn, mine, method, target, body, counts, ctx, t0) {
+    const seg = target.split("?")[0].split("/")[2] ?? "";
+    let base;
+    try { base = decodeURIComponent(seg); } catch { base = seg; }
+    const what = `${method} ${target}`;
+    const text = dec.decode(body);
+    const refuse = (error) => { ctx.trace.push({ fn: fn.name, kind: "rest", db: base, what, body: text, error }); return jsonAnswer({ error, kind: "refused" }, 403); };
+    if (!mine.length) return refuse("this function has no database (no db on its tenant's line, or no db task)");
+    if (++counts.db > LIMITS.dbCalls) return refuse(`too many database calls: this request has made all it may (${LIMITS.dbCalls})`);
+    const found = base === "_" ? mine[0] : mine.find(([n]) => n === base);
+    if (!found) return refuse(`${base} is not a database this function has (db=NAME on its tenant's line)`);
+    if (!store) return refuse("tables are not on this platform");
+    const [label, key] = found;
+    const r = store.call({ op: "rest", db: key, method, target, body: text });
+    if (r.status === 200 && !(method === "GET" || target.endsWith("/listRecords"))) ctx.dirty.add(STORE);
+    ctx.trace.push({ fn: fn.name, kind: "rest", db: label, own: key.includes("/fn/"), what, body: text, status: r.status, error: r.status === 200 ? undefined : r.body?.error, answer: r.status === 200 ? r.body : undefined, ms: Math.round(performance.now() - t0) });
+    return jsonAnswer(r.body ?? { error: r.error, kind: "sql", code: r.code }, r.status ?? 400);
   }
 
   // /dev/lab/call: "METHOD http://NAME/path HTTP/1.1", headers, body.
@@ -384,8 +401,8 @@ export function makePlatform({ programs, SQL, lib, saved = {} }) {
       for (const k of ctx.dirty) save[k] = k === STORE ? store.dump() : dbs.get(k).export();
       return { ...r, log: ctx.log, trace: ctx.trace, save };
     },
-    // Every database of the tenant: { label: { collections: { name:
-    // [document, ...] }, "durable objects": [...], "SQL tables": { table:
+    // Every database of the tenant: { label: { tables: { name: [record,
+    // ...] }, singletons: [...], collections: { name: [document, ...] }, "SQL tables": { table:
     // [row, ...] } } }, each part only if it holds something.
     inspect() {
       const out = {};
@@ -396,9 +413,18 @@ export function makePlatform({ programs, SQL, lib, saved = {} }) {
         const v = {};
         if (store) {
           const r = store.call({ op: "show", db: key });
-          const colls = Object.fromEntries(Object.entries(r.collections ?? {}).map(([c, rows]) => [c, rows.map(([id, doc]) => ({ _id: id, ...JSON.parse(doc) }))]));
+          // A table's record is kept as the document {_id, c, f} (Lab's
+          // docstore/src/tables.rs): shown as the record the API gives.
+          const tables = {}, colls = {};
+          for (const [c, rows] of Object.entries(r.collections ?? {})) {
+            const docs = rows.map(([id, doc]) => ({ _id: id, ...JSON.parse(doc) }));
+            const isRec = (d) => typeof d._id === "string" && /^rec[0-9A-Za-z]{14}$/.test(d._id) && typeof d.c === "number" && d.f && typeof d.f === "object";
+            if (docs.every(isRec)) tables[c] = docs.map((d) => ({ id: d._id, createdTime: new Date(d.c).toISOString(), fields: d.f }));
+            else colls[c] = docs;
+          }
+          if (Object.keys(tables).length) v.tables = tables;
           if (Object.keys(colls).length) v.collections = colls;
-          if (r.objects?.length) v["durable objects"] = r.objects;
+          if (r.objects?.length) v.singletons = r.objects;
         }
         if (dbs.has(key) || saved[key]) {
           const d = database(key), tables = {};

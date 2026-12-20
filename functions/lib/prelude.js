@@ -344,7 +344,11 @@ function database(name) {
     database,
     collection(c) { return collection(name, c); },
     docsSql(q, ...p) { return docsSql(name, q, ...p); },
-    get durable() { return durable(name); },
+    // A table of records in this database, and calls on several at once.
+    table(t) { return table(name, t); },
+    transaction(calls) { return transaction(name, calls); },
+    // Its singletons.
+    get singletons() { return singletons(name); },
   });
   dbs.set(name, d);
   return d;
@@ -461,38 +465,171 @@ const console = {
   warn: (...a) => std.err.puts(line(a)), error: (...a) => std.err.puts(line(a)),
 };
 
-// ---- Durable objects, in the shape of Lab's (Lab PR 396, a PREVIEW: its
-// bindings aren't wired yet). env.DURABLE is the function's first
-// database's, env.DATABASES.shop.durable another's. Each call is one
-// database call; calls for one object's name run one at a time, in order.
-//   env.DURABLE.counter("hits").add(1)          .get()
-//   env.DURABLE.sequence("orders").next()
-//   env.DURABLE.limiter("ip:1.2.3.4", { capacity: 5, perSecond: 1 }).take(1)  -> { allowed, remaining }
-//   env.DURABLE.lock("job").acquire({ holder, leaseMs })  -> { ok, holder, until }; .release(holder)
-//   env.DURABLE.room("lobby").merge({ alice: "here" })    .get()
-//   env.DURABLE.object("game", "g1").apply({ $inc: { score: 3 } }, { when: { score: { $lt: 10 } } })  -> { applied, state }
-//   .setAlarm(unixMs or null) on any; options { answer: "durable" | "memory" }.
-const DURABLE_OPS = { counter: ["add", "get"], sequence: ["next", "get"], limiter: ["take", "get"], lock: ["acquire", "release", "get"], room: ["merge", "get"], object: ["apply", "get"] };
-function durable(db) {
-  const handle = (kind, name, opts) => {
-    const call = (op, args) => dbCall([{ docs: { durable: kind, name, op, args: JSON.parse(JSON.stringify(args)), opts } }], db)[0].x.rows[0][0];
-    const h = { name };
-    for (const op of [...DURABLE_OPS[kind], "setAlarm"]) h[op] = async (...args) => call(op, args);
-    return Object.freeze(h);
-  };
-  const opt = (o) => (o === undefined ? {} : o !== null && typeof o === "object" ? { ...o } : (() => { throw new TypeError("durable: options are an object"); })());
+// From Lab PR 402's jsrt prelude, its transport the page's.
+// ---- Tables of records (DOCSTORE.md, "The API"), in the shape of
+// Airtable's API and its JS client: env.TABLES.Tasks (the function's
+// first database), or env.DATABASES.shop.table("Tasks"). Each call is
+// one REST request on the db link (/v0/BASE/TABLE...), run on the native
+// store and answered once it is stored. A record is {id, createdTime,
+// fields}; a field set to null is emptied.
+//
+//   const tasks = env.TABLES.Tasks;
+//   const r = await tasks.create({ Name: "ship", Points: 3 });
+//   await tasks.update(r.id, { Points: 5 });
+//   await tasks.find(r.id);
+//   await tasks.select({ filter: { Points: { ">": 2 } }, sort: [{ field: "Points", direction: "desc" }] }).all();
+//   await tasks.upsert([{ fields: { Name: "ship", Points: 8 } }], { fieldsToMergeOn: ["Name"] });
+//   await tasks.destroy(r.id);
+//   await env.DB.transaction([{ table: "Tasks", create: [...] }, { table: "Log", create: [...] }]);  // all or nothing
+// (Here the db link is /dev/lab/db, answered at once.)
+async function rest(method, path, body) {
+  const b = body === undefined ? new Uint8Array(0) : enc.encode(JSON.stringify(body));
+  const w = wire(method, path, [["content-type", "application/json"]], b);
+  for (let tries = 0; ; tries++) {
+    const r = down(exchange("/dev/lab/db", w));
+    let j;
+    try { j = JSON.parse(dec.decode(r.body)); } catch (_) { throw new DbError(`db: an answer that is not JSON (${r.status})`, "unknown"); }
+    if (r.status === 200) return j;
+    if (j.kind === "retry" && tries < 2) continue;
+    throw new DbError(`db: ${j.error}`, j.kind, j);
+  }
+}
+const basePath = (db) => `/v0/${db === undefined ? "_" : encodeURIComponent(db)}`;
+const isFields = (f) => f !== null && typeof f === "object" && !Array.isArray(f);
+// A select's pages: firstPage(), eachPage(fn) (fn(records) may return
+// false to stop), all(); or for await (const r of query).
+class Query {
+  constructor(t, opts) { this.t = t; this.opts = { ...opts }; }
+  async page(offset) {
+    const o = { ...this.opts };
+    if (offset !== undefined) o.offset = offset;
+    return rest("POST", `${this.t.path}/listRecords`, o);
+  }
+  async firstPage() { return (await this.page()).records; }
+  async eachPage(fn) {
+    let off;
+    do {
+      const p = await this.page(off);
+      if ((await fn(p.records)) === false) return;
+      off = p.offset;
+    } while (off !== undefined);
+  }
+  async all() {
+    const out = [];
+    await this.eachPage((rs) => { out.push(...rs); });
+    return out;
+  }
+  async *[Symbol.asyncIterator]() {
+    let off;
+    do {
+      const p = await this.page(off);
+      for (const r of p.records) yield r;
+      off = p.offset;
+    } while (off !== undefined);
+  }
+}
+class Table {
+  constructor(db, name) {
+    if (typeof name !== "string" || name.length === 0 || name.length > 64 || name.includes("\0")) throw new TypeError("db: a table's name is 1 to 64 bytes");
+    this.db = db;
+    this.name = name;
+    this.path = `${basePath(db)}/${encodeURIComponent(name)}`;
+  }
+  // create(fields) -> the record; create([fields or {fields}, ...]) -> records (10 at most)
+  async create(x) {
+    if (Array.isArray(x)) return (await rest("POST", this.path, { records: x.map((r) => (isFields(r) && isFields(r.fields) ? { fields: r.fields } : { fields: r })) })).records;
+    if (!isFields(x)) throw new TypeError("db: create takes a record's fields, or a list of them");
+    return rest("POST", this.path, { fields: x });
+  }
+  async find(id) { return rest("GET", `${this.path}/${encodeURIComponent(id)}`); }
+  // update(id, fields) -> the record; update([{id, fields}, ...]) -> records
+  async update(a, b) { return this.change("PATCH", a, b); }
+  async replace(a, b) { return this.change("PUT", a, b); }
+  async change(m, a, b) {
+    if (Array.isArray(a)) return (await rest(m, this.path, { records: a })).records;
+    if (typeof a !== "string" || !isFields(b)) throw new TypeError("db: update takes (id, fields) or [{id, fields}, ...]");
+    return rest(m, `${this.path}/${encodeURIComponent(a)}`, { fields: b });
+  }
+  // upsert([{fields}, ...], {fieldsToMergeOn}) -> {records, createdRecords, updatedRecords}
+  async upsert(records, { fieldsToMergeOn, replace = false } = {}) {
+    if (!Array.isArray(records) || !Array.isArray(fieldsToMergeOn)) throw new TypeError("db: upsert takes [{fields}, ...] and {fieldsToMergeOn: [...]}");
+    return rest(replace ? "PUT" : "PATCH", this.path, { records, performUpsert: { fieldsToMergeOn } });
+  }
+  // destroy(id) -> {id, deleted}; destroy([ids]) -> [{id, deleted}, ...]
+  async destroy(x) {
+    if (Array.isArray(x)) return (await rest("DELETE", `${this.path}?${x.map((i) => `records[]=${encodeURIComponent(i)}`).join("&")}`)).records;
+    return rest("DELETE", `${this.path}/${encodeURIComponent(x)}`);
+  }
+  select(opts = {}) { return new Query(this, opts); }
+}
+const tbls = new Map();
+function table(db, name) {
+  const k = `${db === undefined ? "" : db}/${name}`;
+  if (!tbls.has(k)) tbls.set(k, new Table(db, name));
+  return tbls.get(k);
+}
+// Several tables' calls in one transaction, all or nothing: each call is
+// {table, create | update | upsert | delete | find | select, ...}
+// (DOCSTORE.md); their answers, in order.
+async function transaction(db, calls) {
+  if (!Array.isArray(calls) || calls.length === 0) throw new TypeError("db: transaction takes a non-empty list of calls");
+  return (await rest("POST", `${basePath(db)}/batch`, { calls })).results;
+}
+const TABLES = new Proxy(Object.freeze(Object.create(null)), {
+  get(_, k) { return typeof k === "string" ? table(undefined, k) : undefined; },
+});
+
+// ---- Singletons (like Cloudflare's Durable Objects; DOCSTORE.md): one
+// piece of state per kind and name, in the function's database, whose
+// calls run one at a time, in order, wherever they come from. Answered
+// once stored, or with { answer: "memory" } as soon as they have run (a
+// crash can lose those). env.SINGLETONS, or env.DATABASES.shop.singletons.
+//
+//   await env.SINGLETONS.counter("hits").add();          // -> 1, 2, 3, ...
+//   await env.SINGLETONS.sequence("orders").next();      // never the same number twice
+//   await env.SINGLETONS.limiter(ip, { capacity: 10, perSecond: 1 }).take();  // -> { allowed, remaining }
+//   const lock = env.SINGLETONS.lock("nightly");
+//   if ((await lock.acquire({ holder: id, leaseMs: 60000 })).ok) { ...; await lock.release(id); }
+//   await env.SINGLETONS.room("lobby").merge({ [user]: "here" });
+//   await env.SINGLETONS.get("game", "g1").apply({ $inc: { score: 3 } }, { when: { over: { $ne: true } } });
+class Singleton {
+  constructor(db, kind, name, defaults = {}) {
+    for (const [w, v] of [["kind", kind], ["name", name]]) {
+      if (typeof v !== "string" || v.length === 0 || v.length > 255 || v.includes("\0")) throw new TypeError(`db: a singleton's ${w} is 1 to 255 bytes`);
+    }
+    this.kind = kind;
+    this.name = name;
+    this.path = `/singleton/${db === undefined ? "_" : encodeURIComponent(db)}/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`;
+    this.defaults = defaults;
+  }
+  call(op, args = {}, { answer } = {}) {
+    return rest("POST", this.path, answer === undefined ? { op, ...args } : { op, ...args, answer });
+  }
+  // { state, alarm }, in turn with the other calls.
+  async get() { return rest("GET", this.path); }
+  add(n = 1, o) { return this.call("add", { n }, o); }
+  next(o) { return this.call("next", {}, o); }
+  take(cost = 1, o) { return this.call("take", { ...this.defaults, cost }, o); }
+  acquire({ holder, leaseMs }, o) { return this.call("acquire", { holder, leaseMs }, o); }
+  release(holder, o) { return this.call("release", { holder }, o); }
+  merge(patch, o) { return this.call("merge", { patch }, o); }
+  // Update operators ($set, $inc, $push, ...) on the state, if it matches when.
+  apply(update, { when, answer } = {}) { return this.call("apply", { update, when }, { answer }); }
+  setAlarm(at, o) { return this.call("setAlarm", { at: at instanceof Date ? at.getTime() : at }, o); }
+}
+function singletons(db) {
   return Object.freeze({
-    counter: (name, o) => handle("counter", name, opt(o)),
-    sequence: (name, o) => handle("sequence", name, opt(o)),
-    limiter: (name, o) => handle("limiter", name, opt(o)),
-    lock: (name, o) => handle("lock", name, opt(o)),
-    room: (name, o) => handle("room", name, opt(o)),
-    object: (kind, name, o) => handle("object", name, { ...opt(o), kind }),
+    get: (kind, name) => new Singleton(db, kind, name),
+    counter: (name) => new Singleton(db, "counter", name),
+    sequence: (name) => new Singleton(db, "sequence", name),
+    limiter: (name, { capacity, perSecond }) => new Singleton(db, "limiter", name, { capacity, perSecond }),
+    lock: (name) => new Singleton(db, "lock", name),
+    room: (name) => new Singleton(db, "room", name),
   });
 }
-const DURABLE = durable(undefined);
+const SINGLETONS = singletons(undefined);
 export function makeEnv() {
-  return Object.freeze(Object.assign(Object.create(null), { DB, DATABASES, DOCS, DURABLE }));
+  return Object.freeze(Object.assign(Object.create(null), { DB, DATABASES, DOCS, TABLES, SINGLETONS }));
 }
 
 Object.assign(globalThis, { TextEncoder, TextDecoder, URL, URLSearchParams, Headers, Request, Response, setTimeout, clearTimeout, crypto, console, call, fetch, DB, DATABASES, DOCS, DbError });

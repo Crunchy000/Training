@@ -159,6 +159,10 @@ pub struct RunInfo {
 pub struct RunMeta {
     pub blocks: Vec<(Vec<u8>, u64, u32)>, // first key, offset, length
     pub bloom: Bloom,
+    /// The bytes of each tenant's entries in the run (keys and values,
+    /// tombstones' keys), by tenant, sorted. A run written before these
+    /// were kept has none.
+    pub tenants: Vec<(Vec<u8>, u64)>,
 }
 
 impl RunMeta {
@@ -174,7 +178,23 @@ impl RunMeta {
         }
         let k = get_varint(b, &mut p)?.min(30) as u32;
         let bits = get_bytes(b, &mut p)?.to_vec();
-        Some(RunMeta { blocks, bloom: Bloom { bits, k } })
+        let mut tenants = Vec::new();
+        if p < b.len() {
+            let n = get_varint(b, &mut p)? as usize;
+            for _ in 0..n.min(b.len()) {
+                let t = get_bytes(b, &mut p)?.to_vec();
+                let bytes = get_varint(b, &mut p)?;
+                tenants.push((t, bytes));
+            }
+            if !tenants.windows(2).all(|w| w[0].0 < w[1].0) {
+                return None;
+            }
+        }
+        Some(RunMeta { blocks, bloom: Bloom { bits, k }, tenants })
+    }
+    /// The bytes of `tenant`'s entries in the run.
+    pub fn tenant_bytes(&self, tenant: &[u8]) -> u64 {
+        self.tenants.binary_search_by(|(t, _)| t.as_slice().cmp(tenant)).map_or(0, |i| self.tenants[i].1)
     }
     /// The block that would hold `key`, if any.
     pub fn block_for(&self, key: &[u8]) -> Option<usize> {
@@ -186,7 +206,7 @@ impl RunMeta {
         }
     }
     pub fn mem_bytes(&self) -> usize {
-        self.bloom.bytes() + self.blocks.iter().map(|b| b.0.len() + 24).sum::<usize>()
+        self.bloom.bytes() + self.blocks.iter().map(|b| b.0.len() + 24).sum::<usize>() + self.tenants.iter().map(|t| t.0.len() + 32).sum::<usize>()
     }
 }
 
@@ -202,6 +222,7 @@ pub struct RunBuilder {
     min_key: Option<Vec<u8>>,
     max_key: Vec<u8>,
     max_seq: u64,
+    tenants: Vec<(Vec<u8>, u64)>,
 }
 
 impl RunBuilder {
@@ -217,6 +238,7 @@ impl RunBuilder {
             min_key: None,
             max_key: Vec::new(),
             max_seq: 0,
+            tenants: Vec::new(),
         }
     }
     pub fn add(&mut self, key: &[u8], seq: u64, val: &Val) {
@@ -229,6 +251,13 @@ impl RunBuilder {
         }
         self.max_key = key.to_vec();
         self.max_seq = self.max_seq.max(seq);
+        // Keys come in order, so a tenant's are side by side.
+        let t = crate::keys::tenant_of(key);
+        let b = crate::keys::stored_bytes(key, val.as_deref().map(|v| v.as_slice()));
+        match self.tenants.last_mut() {
+            Some((last, n)) if last.as_slice() == t => *n += b,
+            _ => self.tenants.push((t.to_vec(), b)),
+        }
         self.keys.push(key.to_vec());
         encode_entry(&mut self.cur, key, seq, val);
         if self.cur.len() >= self.block_size {
@@ -261,6 +290,11 @@ impl RunBuilder {
         }
         put_varint(&mut meta, bloom.k as u64);
         put_bytes(&mut meta, &bloom.bits);
+        put_varint(&mut meta, self.tenants.len() as u64);
+        for (t, n) in &self.tenants {
+            put_bytes(&mut meta, t);
+            put_varint(&mut meta, *n);
+        }
         let meta_off = self.data.len() as u64;
         let meta_len = meta.len() as u64;
         let mut body = self.data;
@@ -275,7 +309,7 @@ impl RunBuilder {
             entries: self.keys.len() as u64,
             max_seq: self.max_seq,
         };
-        (body, info, RunMeta { blocks: self.blocks, bloom })
+        (body, info, RunMeta { blocks: self.blocks, bloom, tenants: self.tenants })
     }
 }
 

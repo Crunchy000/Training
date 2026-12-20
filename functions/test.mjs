@@ -3,7 +3,7 @@
 //     and JavaScript, get the status they should, and the platform's rules
 //     hold (call= and db are enforced, batches are all or nothing, BEGIN
 //     and ATTACH are refused, databases come back from a save), and
-//     documents and durable objects (docstore.wasm, Lab's native store)
+//     tables of records, singletons and documents (docstore.wasm, Lab's native store)
 //     do what they say, kept apart from SQL.
 //  2. In headless Chromium, on the page: each lesson's requests through the
 //     browser, JSON pretty-printed, the log and the Databases tab, data kept
@@ -30,7 +30,8 @@ const report = (ok, what, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
 const EXPECT = {
   hello: [200, 200], routes: [200, 200, 404, 201, 400], calls: [200, 200, 200], counter: [200, 200, 200],
   todos: [201, 201, 200, 200, 204], batch: [200, 200, 409, 500], d1: [201, 201, 409, 200], rooms: [201, 201, 201, 200, 400],
-  docs: [201, 201, 200, 200, 409, 200], durable: [200, 201, 201, 200, 200, 200, 429], durable2: [200, 200, 200, 409, 200, 200, 200, 200, 409, 200, 200],
+  docs: [201, 201, 200, 200, 409, 200], tables: [201, 201, 200, 200, 200, 200, 404, 400],
+  singletons: [200, 201, 201, 200, 200, 200, 429], singletons2: [200, 200, 200, 409, 200, 200, 200, 200, 409, 200, 200],
 };
 const KEY = { python: "py", javascript: "js" }, FILE = { python: "app.py", javascript: "app.js" };
 
@@ -105,17 +106,31 @@ for (const lang of ["python", "javascript"]) {
     report(run([{ docs: "c", find: {}, sql: "SELECT 1" }]).code === "LAB_DOC_QUERY", "an entry is SQL or a document call, not both");
   }
   {
-    // Durable objects (Lab's preview shapes): from both languages, on one database.
-    p.deploy("durable", [
-      { name: "j", lang: "javascript", databases: ["shop"], files: { "app.js": `export default { async fetch(r, env) { const d = env.DATABASES.shop.durable; const out = { seq: await d.sequence("s").next(), room: await d.room("r").merge({ a: 1, b: 2 }) }; try { await d.counter("c").add("x"); } catch (e) { out.bad = e.code; } await d.counter("c").setAlarm(1); return Response.json(out); } };` } },
-      { name: "y", lang: "python", databases: ["shop"], files: { "app.py": `import lab_db\ndef handle(request):\n    d = lab_db.database("shop").durable\n    return {"seq": d.sequence("s").next(), "room": d.room("r").merge({"a": None}), "obj": d.object("k", "x").apply({"$set": {"n": 1}}, when={"n": {"$exists": False}}), "again": d.object("k", "x").apply({"$set": {"n": 2}}, when={"n": {"$exists": False}})}\n` } },
-      { name: "n", lang: "python", files: { "app.py": `import lab_db\ndef handle(request):\n    try:\n        lab_db.durable.counter("c").add(1)\n    except lab_db.DbError as e:\n        return {"kind": e.kind}\n` } },
+    // Singletons (Lab PR 402): from both languages, on one shared database.
+    p.deploy("singletons", [
+      { name: "j", lang: "javascript", databases: ["shop"], files: { "app.js": `export default { async fetch(r, env) { const d = env.DATABASES.shop.singletons; const out = { seq: await d.sequence("s").next(), room: await d.room("r").merge({ a: 1, b: 2 }) }; try { await d.counter("c").add("x"); } catch (e) { out.bad = e.code; } await d.counter("c").setAlarm(1); out.c = await d.counter("c").get(); return Response.json(out); } };` } },
+      { name: "y", lang: "python", databases: ["shop"], files: { "app.py": `import lab_db\ndef handle(request):\n    d = lab_db.database("shop")\n    g = d.singleton("k", "x")\n    return {"seq": d.singleton("sequence", "s").next(), "room": d.singleton("room", "r").merge({"a": None}), "obj": g.apply({"$set": {"n": 1}}, when={"n": {"$exists": False}}), "again": g.apply({"$set": {"n": 2}}, when={"n": {"$exists": False}})}\n` } },
+      { name: "n", lang: "python", files: { "app.py": `import lab_db\ndef handle(request):\n    try:\n        lab_db.counter("c").add()\n    except lab_db.DbError as e:\n        return {"kind": e.kind}\n` } },
     ]);
     const j = JSON.parse(text(ask(p, { url: "http://j.lab.test/" })));
     const y = JSON.parse(text(ask(p, { url: "http://y.lab.test/" })));
-    report(j.seq === 1 && y.seq === 2 && JSON.stringify(j.room) === '{"a":1,"b":2}' && JSON.stringify(y.room) === '{"b":2}' && j.bad === "invalid", "durable objects: a sequence and a room shared by JavaScript and Python; a bad argument is invalid", JSON.stringify([j, y]));
-    report(y.obj.applied === true && y.obj.state.n === 1 && y.again.applied === false && y.again.state.n === 1, "object.apply changes the state only when `when` matches", JSON.stringify(y));
-    report(JSON.parse(text(ask(p, { url: "http://n.lab.test/" }))).kind === "refused", "a function without a database has no durable objects");
+    report(j.seq === 1 && y.seq === 2 && JSON.stringify(j.room) === '{"a":1,"b":2}' && JSON.stringify(y.room) === '{"b":2}' && j.bad === "LAB_DOC_QUERY" && j.c.alarm === 1, "singletons: a sequence and a room shared by JavaScript and Python; a bad argument is refused; an alarm is kept", JSON.stringify([j, y]));
+    report(y.obj.applied === true && y.obj.state.n === 1 && y.again.applied === false && y.again.state.n === 1, "apply changes the state only when `when` matches", JSON.stringify(y));
+    report(JSON.parse(text(ask(p, { url: "http://n.lab.test/" }))).kind === "refused", "a function without a database has no singletons");
+  }
+  {
+    // Tables over REST (Lab PR 402), from both languages: a transaction is
+    // all or nothing, a page of a select goes on with its offset, a shared
+    // database's table is another base.
+    p.deploy("tables", [
+      { name: "w", lang: "python", databases: ["shop"], files: { "app.py": `import lab_db\ndef handle(request):\n    t = lab_db.database("shop").table("Orders")\n    made = t.create([{"Sku": "pear", "N": i} for i in range(10)])\n    try:\n        lab_db.database("shop").transaction([{"table": "Orders", "create": [{"fields": {"Sku": "x"}}]}, {"table": "Orders", "find": "rec00000000000000"}])\n    except lab_db.DbError as e:\n        bad = [e.code, e.statement]\n    return {"made": len(made), "bad": bad, "n": len(t.all()), "pages": [len(p) for p in t.iterate(page_size=4)]}\n` } },
+      { name: "r", lang: "javascript", databases: ["shop"], files: { "app.js": `export default { async fetch(r, env) { const t = env.DATABASES.shop.table("Orders"); const big = await t.select({ filter: { N: { ">=": 7 } }, sort: [{ field: "N", direction: "desc" }], fields: ["N"] }).all(); const one = await t.find(big[0].id); const u = await t.update(one.id, { N: null, Done: true }); const d = await t.destroy(one.id); let gone; try { await t.find(one.id); } catch (e) { gone = e.code; } return Response.json({ big: big.map((x) => x.fields.N), u: u.fields, d, gone }); } };` } },
+    ]);
+    const w = JSON.parse(text(ask(p, { url: "http://w.lab.test/" })));
+    report(w.made === 10 && w.bad[0] === "LAB_NOT_FOUND" && w.bad[1] === 2 && w.n === 10 && w.pages.join() === "4,4,2", "a transaction is all or nothing; select pages go on with their offset", JSON.stringify(w));
+    const rr = JSON.parse(text(ask(p, { url: "http://r.lab.test/" })));
+    report(rr.big.join() === "9,8,7" && JSON.stringify(rr.u) === '{"Done":true,"Sku":"pear"}' && rr.d.deleted === true && rr.gone === "LAB_NOT_FOUND", "a shared table read and changed from JavaScript: filter, sort, update (null empties), destroy", JSON.stringify(rr));
+    report(p.inspect()["shop"]?.tables?.Orders?.length === 9, "the Databases tab's view shows a table's records", JSON.stringify(p.inspect()).slice(0, 300));
   }
   {
     // A shared database's collection, from both languages.
@@ -216,22 +231,22 @@ for (const lang of ["python", "javascript"]) {
   await idle();
   report(/^201/.test(await page.textContent(".br-st")) && /Typed/.test(await frame().locator(".tree").textContent()), "a POST with a JSON body from the bar", await page.textContent(".br-st"));
 
-  const objects = VISIBLE.findIndex((l) => l.id === "durable2");
+  const objects = VISIBLE.findIndex((l) => l.id === "singletons2");
   await page.evaluate((k) => window.__fn.open("python", k), objects);
   await page.click("#reset-data");
   await page.waitForFunction(() => /empty again/.test(document.getElementById("status").textContent));
   await tryAt(0); await tryAt(1); await tryAt(4);
-  report(/durable object\("game", "g1"\)\.apply/.test(await page.textContent("#p-log")), "the Log shows a durable object's call", await page.textContent("#p-log"));
+  report(/singleton\/_\/game\/g1/.test(await page.textContent("#p-log")), "the Log shows a singleton's call", await page.textContent("#p-log"));
   await page.click(".ptabs [data-p='db']");
   await page.waitForTimeout(300);
   const dbf = page.frameLocator("#db-frame");
-  report(/durable objects/.test(await dbf.locator(".tree").textContent()) && /lobby/.test(await dbf.locator(".tree").textContent()), "the Databases tab shows each durable object", await dbf.locator("body").textContent());
+  report(/singletons/.test(await dbf.locator(".tree").textContent()) && /lobby/.test(await dbf.locator(".tree").textContent()), "the Databases tab shows each singleton", await dbf.locator("body").textContent());
   await page.waitForTimeout(500);
   await page.reload();
   await page.waitForFunction(() => window.__fn?.editor, null, { timeout: 30_000 });
   await page.evaluate(() => window.__fn.ready());
   await tryAt(0);
-  report((await frame().locator("pre.raw").textContent()).includes('"score": 10'), "a durable object's state is kept across a reload", await frame().locator("pre.raw").textContent());
+  report((await frame().locator("pre.raw").textContent()).includes('"score": 10'), "a singleton's state is kept across a reload", await frame().locator("pre.raw").textContent());
 }
 {
   // An edit runs, and is kept; an endless loop is stopped.

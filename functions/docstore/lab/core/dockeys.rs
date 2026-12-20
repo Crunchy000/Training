@@ -13,7 +13,10 @@
 //! (`lemma_spaces_disjoint`), nor with the tenant prefixes of two different
 //! tenants (`lemma_tenants_disjoint`). So a request whose every key passed
 //! `within(key, space(T, D))` touched nothing of any other tenant's, or of
-//! any other database of its own tenant's. Also: no index is out of bounds,
+//! any other database of its own tenant's. And `tenant_end` finds where a
+//! key's tenant name ends (`lemma_tenant_end`: exactly at the end of `T`
+//! for every key of `T`'s), so the bytes a tenant stores are counted as
+//! that tenant's and no other's. Also: no index is out of bounds,
 //! no arithmetic overflows, nothing panics, every loop ends.
 
 #![allow(unused_imports)]
@@ -294,6 +297,54 @@ pub fn within(key: &[u8], prefix: &[u8]) -> (r: bool)
         assert(key@.subrange(0, prefix@.len() as int) =~= prefix@);
     }
     true
+}
+
+/// Where a key's tenant name ends: its first zero byte (or its length).
+pub fn tenant_end(key: &[u8]) -> (r: usize)
+    ensures
+        r <= key@.len(),
+        forall|i: int| 0 <= i < r ==> key@[i] != 0u8,
+        r < key@.len() ==> key@[r as int] == 0u8,
+{
+    let mut i: usize = 0;
+    while i < key.len()
+        invariant
+            i <= key@.len(),
+            forall|j: int| 0 <= j < i ==> key@[j] != 0u8,
+        decreases key@.len() - i,
+    {
+        if key[i] == 0 {
+            return i;
+        }
+        i = i + 1;
+    }
+    i
+}
+
+/// For every key of tenant `t`'s, `tenant_end` is the end of `t`: the
+/// bytes before it are `t`.
+pub proof fn lemma_tenant_end(k: Seq<u8>, t: Seq<u8>, r: int)
+    requires
+        no_nul(t),
+        starts(k, tenant(t)),
+        0 <= r <= k.len(),
+        forall|i: int| 0 <= i < r ==> k[i] != 0u8,
+        r < k.len() ==> k[r] == 0u8,
+    ensures
+        r == t.len(),
+        k.subrange(0, r) =~= t,
+{
+    assert(k.subrange(0, tenant(t).len() as int) =~= tenant(t));
+    assert(k[t.len() as int] == tenant(t)[t.len() as int]);
+    assert(k[t.len() as int] == 0u8);
+    if r < t.len() {
+        assert(k[r] == tenant(t)[r]);
+        assert(tenant(t)[r] == t[r]);
+    }
+    assert(r == t.len());
+    assert forall|i: int| #![auto] 0 <= i < r implies k.subrange(0, r)[i] == t[i] by {
+        assert(k[i] == tenant(t)[i]);
+    }
 }
 
 } // verus!

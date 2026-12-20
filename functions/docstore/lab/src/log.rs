@@ -49,10 +49,44 @@ pub struct Opts {
     /// How long a put may stay unanswered before its commits are "unknown".
     pub put_deadline_ms: u64,
     /// At most one record put per this many ms (None: as soon as the last
-    /// put is answered).
+    /// put is answered), unless a full record waits (`group_max` or
+    /// `group_bytes`): that is put as soon as the last put is answered.
     pub min_put_gap_ms: Option<u64>,
     /// Look for another node's newer manifest this often, ms.
     pub manifest_poll_ms: u64,
+    /// The most bytes one tenant may store (keys and values, counted as an
+    /// upper bound: `Inner::usage`); a commit that writes a value while
+    /// the tenant is over is refused (`Limit`), one that only deletes is
+    /// not. None: no limit.
+    pub tenant_bytes: Option<u64>,
+    /// One tenant's share of a record: past this many transactions, or
+    /// bytes of writes, its other transactions wait for the next record
+    /// (a transaction is always taken if it is the tenant's first).
+    pub tenant_group_txns: usize,
+    pub tenant_group_bytes: usize,
+    /// The most transactions of one tenant waiting on this node to be put;
+    /// another waits up to `tenant_wait_ms` for room, then is refused
+    /// (`Busy`).
+    pub tenant_queue: usize,
+    pub tenant_wait_ms: u64,
+    /// What one transaction (one call, or one batch of calls) may do.
+    pub call: CallLimits,
+}
+
+/// Limits on one transaction: entries read (each key a get looks up and
+/// each live entry a scan returns), bytes of the values read, bytes of
+/// writes (keys and values). Past one, the call is refused (`Limit`).
+#[derive(Debug, Clone)]
+pub struct CallLimits {
+    pub read_keys: u64,
+    pub read_bytes: u64,
+    pub write_bytes: u64,
+}
+
+impl Default for CallLimits {
+    fn default() -> Self {
+        CallLimits { read_keys: 200_000, read_bytes: 64 << 20, write_bytes: 4 << 20 }
+    }
 }
 
 impl Default for Opts {
@@ -66,6 +100,12 @@ impl Default for Opts {
             put_deadline_ms: 5000,
             min_put_gap_ms: None,
             manifest_poll_ms: 5000,
+            tenant_bytes: None,
+            tenant_group_txns: 1024,
+            tenant_group_bytes: 1 << 20,
+            tenant_queue: 4096,
+            tenant_wait_ms: 5000,
+            call: CallLimits::default(),
         }
     }
 }
@@ -175,6 +215,8 @@ struct Pending {
     reads: ReadSet,
     writes: BTreeMap<Vec<u8>, Val>,
     slot: Rc<RefCell<Slot>>,
+    tenant: Vec<u8>,
+    bytes: usize,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -186,6 +228,14 @@ pub struct DbStats {
     pub records_foreign: u64,
     pub lost_races: u64,
     pub group_txns_max: u64,
+    /// Transactions left for a later record (the record full).
+    pub deferred: u64,
+    /// Records put before their gap was up, a full record waiting.
+    pub early_puts: u64,
+    /// Refused: a tenant over its storage, its queue, a call's limits.
+    pub over_quota: u64,
+    pub over_queue: u64,
+    pub over_call: u64,
 }
 
 pub struct Inner<E: Env> {
@@ -204,6 +254,17 @@ pub struct Inner<E: Env> {
     last_put_ms: Cell<Option<u64>>,
     polled_ms: Cell<Option<u64>>,
     pub stats: RefCell<DbStats>,
+    /// Each tenant's transactions in the queue, and the bytes of all of
+    /// them.
+    queued: RefCell<BTreeMap<Vec<u8>, usize>>,
+    queued_bytes: Cell<usize>,
+    /// The time and count of the last record id made here (`tables`).
+    pub id_clock: Cell<(u64, u64)>,
+    /// The bytes each tenant's writes in the memtable came to (every
+    /// write counted, so an upper bound), and each record's share of
+    /// them, to take away when a manifest covers the record.
+    mem_usage: RefCell<BTreeMap<Vec<u8>, u64>>,
+    mem_recs: RefCell<VecDeque<(u64, Vec<(Vec<u8>, u64)>)>>,
 }
 
 /// A database's log and tree, open on this node.
@@ -242,6 +303,11 @@ impl<E: Env> Db<E> {
             last_put_ms: Cell::new(None),
             polled_ms: Cell::new(None),
             stats: RefCell::new(DbStats::default()),
+            queued: RefCell::new(BTreeMap::new()),
+            queued_bytes: Cell::new(0),
+            id_clock: Cell::new((0, 0)),
+            mem_usage: RefCell::new(BTreeMap::new()),
+            mem_recs: RefCell::new(VecDeque::new()),
         });
         // A record past the tail means one is missing (or unreadable):
         // refuse rather than let the next commit fill the gap. Others may
@@ -278,7 +344,7 @@ impl<E: Env> Inner<E> {
     pub fn begin(self: &Rc<Self>, space: Option<Space>) -> Txn<E> {
         let bound = space.as_ref().map(|s| s.prefix().to_vec());
         let view = self.view();
-        Txn { db: self.clone(), space, bound, start: view.tail, view, reads: ReadSet::default(), writes: BTreeMap::new(), latest: false }
+        Txn { db: self.clone(), space, bound, start: view.tail, view, reads: ReadSet::default(), writes: BTreeMap::new(), latest: false, used: Used::default() }
     }
 
     /// A transaction on every database of `tenant` (listing them): keys
@@ -286,7 +352,15 @@ impl<E: Env> Inner<E> {
     pub fn begin_tenant(self: &Rc<Self>, tenant: &str) -> Result<Txn<E>, Error> {
         let bound = Some(crate::keys::tenant_prefix(tenant)?);
         let view = self.view();
-        Ok(Txn { db: self.clone(), space: None, bound, start: view.tail, view, reads: ReadSet::default(), writes: BTreeMap::new(), latest: false })
+        Ok(Txn { db: self.clone(), space: None, bound, start: view.tail, view, reads: ReadSet::default(), writes: BTreeMap::new(), latest: false, used: Used::default() })
+    }
+
+    /// The bytes `tenant` stores, as an upper bound: its entries in every
+    /// run (an old version or a tombstone counts until compaction drops
+    /// it) and every write of its in the memtable.
+    pub fn usage(&self, tenant: &[u8]) -> u64 {
+        let m = self.view.borrow().manifest.clone();
+        self.tree.runs_tenant_bytes(&m, tenant) + self.mem_usage.borrow().get(tenant).copied().unwrap_or(0)
     }
 
     pub fn log_key(&self, seq: u64) -> String {
@@ -353,8 +427,16 @@ impl<E: Env> Inner<E> {
         let mut keys = Vec::with_capacity(r.writes.len());
         let mut add = 0usize;
         let mut w = BTreeMap::new();
+        let mut per: Vec<(Vec<u8>, u64)> = Vec::new();
         for (k, val) in r.writes {
             add += k.len() + val.as_ref().map_or(0, |x| x.len()) + 48;
+            // The record's writes are in key order: a tenant's side by side.
+            let t = crate::keys::tenant_of(&k);
+            let b = crate::keys::stored_bytes(&k, val.as_deref().map(|v| v.as_slice()));
+            match per.last_mut() {
+                Some((last, n)) if last.as_slice() == t => *n += b,
+                _ => per.push((t.to_vec(), b)),
+            }
             keys.push(k.clone());
             w.insert(k, val);
         }
@@ -364,6 +446,13 @@ impl<E: Env> Inner<E> {
         v.tail_hash = r.hash;
         v.mem_bytes += add;
         drop(v);
+        {
+            let mut u = self.mem_usage.borrow_mut();
+            for (t, b) in &per {
+                *u.entry(t.clone()).or_insert(0) += b;
+            }
+            self.mem_recs.borrow_mut().push_back((r.seq, per));
+        }
         {
             let mut s = self.stats.borrow_mut();
             if r.node == self.opts.node {
@@ -394,9 +483,27 @@ impl<E: Env> Inner<E> {
         ring.iter().filter(|(s, _)| *s > start).any(|(_, keys)| reads.hit(keys))
     }
 
-    async fn submit(&self, start: u64, reads: ReadSet, writes: BTreeMap<Vec<u8>, Val>) -> Result<u64, Error> {
+    async fn submit(&self, start: u64, reads: ReadSet, writes: BTreeMap<Vec<u8>, Val>, tenant: Vec<u8>) -> Result<u64, Error> {
+        let bytes: usize = writes.iter().map(|(k, v)| k.len() + v.as_ref().map_or(0, |x| x.len())).sum();
+        // A tenant's queue full: wait for room (each record put takes some
+        // out), and only if none comes in time refuse.
+        let env = &*self.tree.env;
+        let t0 = env.now_ms();
+        loop {
+            let full = self.queued.borrow().get(&tenant).is_some_and(|n| *n >= self.opts.tenant_queue);
+            if !full {
+                break;
+            }
+            if env.now_ms().saturating_sub(t0) >= self.opts.tenant_wait_ms {
+                self.stats.borrow_mut().over_queue += 1;
+                return Err(Error::Busy(format!("{} of this tenant's commits already wait on this node: try again shortly", self.opts.tenant_queue)));
+            }
+            env.sleep_ms(5).await;
+        }
+        *self.queued.borrow_mut().entry(tenant.clone()).or_insert(0) += 1;
+        self.queued_bytes.set(self.queued_bytes.get() + bytes);
         let slot = Rc::new(RefCell::new(Slot::default()));
-        self.queue.borrow_mut().push_back(Pending { start, reads, writes, slot: slot.clone() });
+        self.queue.borrow_mut().push_back(Pending { start, reads, writes, slot: slot.clone(), tenant, bytes });
         loop {
             if let Some(a) = slot.borrow_mut().answer.take() {
                 return a;
@@ -425,28 +532,78 @@ impl<E: Env> Inner<E> {
         }
     }
 
+    /// A whole record's worth waits.
+    fn record_full(&self) -> bool {
+        self.queue.borrow().len() >= self.opts.group_max || self.queued_bytes.get() >= self.opts.group_bytes
+    }
+
     /// Put one group: everything queued now (up to the limits).
     async fn lead(&self) -> Result<(), Error> {
         let env = &*self.tree.env;
+        // One record a gap; but a full record waiting goes at once, so a
+        // busy node puts more often rather than letting its queue grow.
         if let (Some(gap), Some(last)) = (self.opts.min_put_gap_ms, self.last_put_ms.get()) {
             let due = last + gap;
-            let now = env.now_ms();
-            if due > now {
-                env.sleep_ms(due - now).await;
+            loop {
+                let now = env.now_ms();
+                if now >= due {
+                    break;
+                }
+                if self.record_full() {
+                    self.stats.borrow_mut().early_puts += 1;
+                    break;
+                }
+                env.sleep_ms((due - now).min(5)).await;
             }
         }
+        // Everything queued, in order, up to the record's limits, each
+        // tenant first up to its share, so one tenant's flood cannot push
+        // another's commit out of the record; then the room left goes to
+        // those past their share, in order, so one busy tenant still fills
+        // a record.
         let mut batch: Vec<Pending> = {
             let mut q = self.queue.borrow_mut();
             let mut bytes = 0;
             let mut out = Vec::new();
-            while let Some(p) = q.front() {
-                let b: usize = p.writes.iter().map(|(k, v)| k.len() + v.as_ref().map_or(0, |x| x.len())).sum();
+            let mut per: BTreeMap<Vec<u8>, (usize, usize)> = BTreeMap::new();
+            let mut later: VecDeque<Pending> = VecDeque::new();
+            while let Some(p) = q.pop_front() {
+                let b = p.bytes;
                 if !out.is_empty() && (out.len() >= self.opts.group_max || bytes + b > self.opts.group_bytes) {
+                    q.push_front(p);
                     break;
                 }
+                let share = per.entry(p.tenant.clone()).or_insert((0, 0));
+                if share.0 > 0 && (share.0 >= self.opts.tenant_group_txns || share.1 + b > self.opts.tenant_group_bytes) {
+                    later.push_back(p);
+                    continue;
+                }
+                share.0 += 1;
+                share.1 += b;
                 bytes += b;
-                if let Some(p) = q.pop_front() {
+                out.push(p);
+            }
+            let mut left = VecDeque::new();
+            for p in later {
+                if out.len() < self.opts.group_max && bytes + p.bytes <= self.opts.group_bytes {
+                    bytes += p.bytes;
                     out.push(p);
+                } else {
+                    left.push_back(p);
+                }
+            }
+            self.stats.borrow_mut().deferred += left.len() as u64;
+            while let Some(p) = left.pop_back() {
+                q.push_front(p);
+            }
+            self.queued_bytes.set(self.queued_bytes.get().saturating_sub(bytes));
+            let mut queued = self.queued.borrow_mut();
+            for p in &out {
+                if let Some(n) = queued.get_mut(&p.tenant) {
+                    *n -= 1;
+                    if *n == 0 {
+                        queued.remove(&p.tenant);
+                    }
                 }
             }
             out
@@ -647,6 +804,20 @@ impl<E: Env> Inner<E> {
         if m.flushed > v.manifest.flushed {
             let bytes = v.mem.drop_through(m.flushed);
             v.mem_bytes = bytes;
+            // The records the runs now hold no longer count from the memtable.
+            let mut recs = self.mem_recs.borrow_mut();
+            let mut u = self.mem_usage.borrow_mut();
+            while recs.front().is_some_and(|(s, _)| *s <= m.flushed) {
+                let Some((_, per)) = recs.pop_front() else { break };
+                for (t, b) in per {
+                    if let Some(n) = u.get_mut(&t) {
+                        *n = n.saturating_sub(b);
+                        if *n == 0 {
+                            u.remove(&t);
+                        }
+                    }
+                }
+            }
         }
         v.manifest = Arc::new(m);
         Ok(())
@@ -687,9 +858,51 @@ pub struct Txn<E: Env> {
     /// delete): if it ends up writing nothing, its commit still checks the
     /// log's tail, so "matched nothing" is never the answer of a stale node.
     pub latest: bool,
+    /// What it has done so far, against `Opts::call`.
+    pub used: Used,
+}
+
+/// A transaction's reads and writes so far (see `CallLimits`).
+#[derive(Debug, Clone, Default)]
+pub struct Used {
+    pub read_keys: u64,
+    pub read_bytes: u64,
+    pub write_bytes: u64,
 }
 
 impl<E: Env> Txn<E> {
+    /// The tenant whose keys it may touch (none: upkeep).
+    pub fn tenant(&self) -> &[u8] {
+        self.bound.as_deref().map_or(&[], crate::keys::tenant_of)
+    }
+
+    fn over(&self, what: &str, limit: u64) -> Error {
+        self.db.stats.borrow_mut().over_call += 1;
+        Error::Limit(format!("a call may {what} at most {limit}: split it into smaller calls"))
+    }
+
+    fn read(&mut self, keys: u64, bytes: u64) -> Result<(), Error> {
+        let c = &self.db.opts.call;
+        self.used.read_keys += keys;
+        self.used.read_bytes += bytes;
+        if self.used.read_keys > c.read_keys {
+            return Err(self.over("read entries", c.read_keys));
+        }
+        if self.used.read_bytes > c.read_bytes {
+            return Err(self.over("read bytes", c.read_bytes));
+        }
+        Ok(())
+    }
+
+    fn wrote(&mut self, bytes: u64) -> Result<(), Error> {
+        self.used.write_bytes += bytes;
+        let c = self.db.opts.call.write_bytes;
+        if self.used.write_bytes > c {
+            return Err(self.over("write bytes", c));
+        }
+        Ok(())
+    }
+
     fn check(&self, key: &[u8]) -> Result<(), Error> {
         match &self.bound {
             Some(b) if !crate::dockeys::within(key, b) => Err(Error::Invalid("a key outside the request's database".into())),
@@ -715,7 +928,9 @@ impl<E: Env> Txn<E> {
             return Ok(v.clone().map(|v| (u64::MAX, v)));
         }
         self.reads.keys.push(key.to_vec());
-        Ok(self.db.tree.get(&self.view, key).await?.and_then(|(s, v)| v.map(|v| (s, v))))
+        let r = self.db.tree.get(&self.view, key).await?.and_then(|(s, v)| v.map(|v| (s, v)));
+        self.read(1, r.as_ref().map_or(0, |(_, v)| v.len() as u64))?;
+        Ok(r)
     }
 
     pub async fn get(&mut self, key: &[u8]) -> Result<Option<Arc<Vec<u8>>>, Error> {
@@ -737,9 +952,12 @@ impl<E: Env> Txn<E> {
                 idx.push(i);
             }
         }
+        let mut bytes = 0;
         for (i, r) in idx.into_iter().zip(self.db.tree.get_many(&self.view, &need).await?) {
             out[i] = r.and_then(|(_, v)| v);
+            bytes += out[i].as_ref().map_or(0, |v| v.len() as u64);
         }
+        self.read(need.len() as u64, bytes)?;
         Ok(out)
     }
 
@@ -796,17 +1014,21 @@ impl<E: Env> Txn<E> {
             _ => hi.to_vec(),
         };
         self.reads.ranges.push((lo.to_vec(), end));
+        let bytes = out.iter().map(|(_, v)| v.len() as u64).sum();
+        self.read(out.len() as u64, bytes)?;
         Ok((out, more))
     }
 
     pub fn put(&mut self, key: Vec<u8>, val: Vec<u8>) -> Result<(), Error> {
         self.check(&key)?;
+        self.wrote((key.len() + val.len()) as u64)?;
         self.writes.insert(key, Some(Arc::new(val)));
         Ok(())
     }
 
     pub fn del(&mut self, key: Vec<u8>) -> Result<(), Error> {
         self.check(&key)?;
+        self.wrote(key.len() as u64)?;
         self.writes.insert(key, None);
         Ok(())
     }
@@ -825,7 +1047,21 @@ impl<E: Env> Txn<E> {
             }
             return Ok(self.start);
         }
-        self.db.submit(self.start, self.reads, self.writes).await
+        let tenant = self.tenant().to_vec();
+        // Over its storage, a tenant may still delete.
+        if let Some(q) = self.db.opts.tenant_bytes {
+            if self.writes.values().any(|v| v.is_some()) {
+                let add: u64 = self.writes.iter().map(|(k, v)| crate::keys::stored_bytes(k, v.as_deref().map(|v| v.as_slice()))).sum();
+                let have = self.db.usage(&tenant);
+                if have + add > q {
+                    self.db.stats.borrow_mut().over_quota += 1;
+                    return Err(Error::Quota(format!(
+                        "the tenant stores about {have} bytes, and this would take it past its {q}: deletes still go through (their space counts again once the store compacts)"
+                    )));
+                }
+            }
+        }
+        self.db.submit(self.start, self.reads, self.writes, tenant).await
     }
 
     /// Commit a read-only transaction as serializable at the log's current

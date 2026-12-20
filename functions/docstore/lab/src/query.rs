@@ -26,6 +26,8 @@ pub enum Cond {
     All(Vec<Value>),
     ElemMatch(Box<Filter>),
     Not(Vec<Cond>),
+    /// A string (or a string in an array) holding this, ignoring case.
+    Contains(String),
 }
 
 #[derive(Debug, Clone)]
@@ -90,6 +92,7 @@ fn parse_conds(v: &Value) -> Result<Vec<Cond>, Error> {
                 parse_filter(a)?
             })),
             "$not" => Cond::Not(parse_conds(a)?),
+            "$contains" => Cond::Contains(a.as_str().ok_or_else(|| bad("$contains takes a string"))?.to_lowercase()),
             _ => return Err(bad(format!("unknown operator {op}"))),
         });
     }
@@ -179,6 +182,7 @@ fn cond_matches(vals: &[&Value], c: &Cond) -> bool {
         Cond::All(xs) => !xs.is_empty() && xs.iter().all(|x| cond_matches(vals, &Cond::Eq(x.clone()))),
         Cond::ElemMatch(f) => vals.iter().any(|v| v.as_array().is_some_and(|a| a.iter().any(|e| matches(f, e)))),
         Cond::Not(cs) => !cs.iter().all(|c| cond_matches(vals, c)),
+        Cond::Contains(s) => cands.iter().any(|v| v.as_str().is_some_and(|x| x.to_lowercase().contains(s.as_str()))),
     }
 }
 
@@ -414,7 +418,18 @@ pub fn upsert_seed(f: &Filter) -> Result<Value, Error> {
 
 pub type SortSpec = Vec<(String, i32)>;
 
+/// `{path: 1 or -1, ...}`, or (to keep the order of several, which an
+/// object does not) `[[path, 1 or -1], ...]`.
 pub fn parse_sort(v: &Value) -> Result<SortSpec, Error> {
+    if let Value::Array(items) = v {
+        return items
+            .iter()
+            .map(|it| match it.as_array().map(|a| a.as_slice()) {
+                Some([Value::String(k), d]) if d.as_i64() == Some(1) || d.as_i64() == Some(-1) => Ok((k.clone(), d.as_i64().unwrap_or(1) as i32)),
+                _ => Err(bad("a sort is a list of [path, 1 or -1]")),
+            })
+            .collect();
+    }
     let m = v.as_object().ok_or_else(|| bad("a sort is an object"))?;
     m.iter()
         .map(|(k, d)| match d.as_i64() {
@@ -499,6 +514,8 @@ mod tests {
         assert!(m(json!({"tags": ["red", "blue"]}), d.clone()));
         assert!(m(json!({"tags": {"$all": ["blue", "red"]}}), d.clone()));
         assert!(m(json!({"tags": {"$size": 2}}), d.clone()));
+        assert!(m(json!({"tags": {"$contains": "RE"}}), d.clone()));
+        assert!(!m(json!({"tags": {"$contains": "green"}}), d.clone()));
         assert!(m(json!({"o.n": 3}), d.clone()));
         assert!(m(json!({"o.arr.k": 2}), d.clone()));
         assert!(m(json!({"o.arr.1.k": 2}), d.clone()));

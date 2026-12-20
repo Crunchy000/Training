@@ -1,9 +1,10 @@
-//! Durable objects on the document store: a named piece of state (a JSON
-//! value) of a tenant's database, changed only by calls that run one at a
-//! time, in order, for each name.
+//! Singletons (like Cloudflare's Durable Objects) on the document store: a
+//! named piece of state (a JSON value) of a tenant's database, changed only
+//! by calls that run one at a time, in order, for each name. The API calls
+//! them singletons (matt, 2026-12-20); the code, objects.
 //!
-//! The db task routes every call for one name to one node; there the calls
-//! queue on the object, and whoever finds it idle runs the queue: each call
+//! The db task of the node a call reaches runs it (`/singleton/...`, its
+//! `db::rest`): the calls queue on the object, and whoever finds it idle runs the queue: each call
 //! in turn on the state the one before left (a call that fails leaves the
 //! state as it was), then one transaction writes the final state. So a
 //! burst of calls on one object costs one write, and joins the node's group
@@ -473,6 +474,42 @@ pub mod kinds {
         Box::new(move |s: &mut State| {
             s.alarm = at;
             Ok(json!(at))
+        })
+    }
+
+    /// The state as it is, in turn with the other calls (it writes
+    /// nothing). {"state", "alarm"}.
+    pub fn get() -> Method {
+        Box::new(|s: &mut State| Ok(json!({ "state": s.value, "alarm": s.alarm })))
+    }
+
+    /// A call as JSON (the db task's `/singleton/...`): `{"op", ...}` with `op`
+    /// one of add {n}, next, take {capacity, perSecond, cost}, acquire
+    /// {holder, leaseMs}, release {holder}, merge {patch}, apply {update,
+    /// when}, setAlarm {at} and get.
+    pub fn from_json(c: &Value) -> Result<Method, Error> {
+        let bad = |m: &str| Error::Invalid(m.into());
+        let u = |k: &str| c.get(k).and_then(|v| v.as_u64());
+        let s = |k: &str| c.get(k).and_then(|v| v.as_str()).map(String::from);
+        Ok(match c.get("op").and_then(|v| v.as_str()).unwrap_or("") {
+            "add" => counter_add(c.get("n").map_or(Some(1), |v| v.as_i64()).ok_or_else(|| bad("add takes n, a whole number"))?),
+            "next" => sequence_next(),
+            "take" => {
+                let cap = u("capacity").filter(|n| *n > 0 && *n <= 1 << 40).ok_or_else(|| bad("take gives capacity, a number of 1 or more"))?;
+                let per = u("perSecond").filter(|n| *n <= 1 << 40).ok_or_else(|| bad("take gives perSecond, a number"))?;
+                let cost = c.get("cost").map_or(Some(1), |v| v.as_u64()).filter(|n| *n <= cap).ok_or_else(|| bad("take's cost is a number, at most its capacity"))?;
+                rate_limit(cap, per, cost)
+            }
+            "acquire" => lock_acquire(s("holder").ok_or_else(|| bad("acquire gives holder"))?, u("leaseMs").ok_or_else(|| bad("acquire gives leaseMs"))?),
+            "release" => lock_release(s("holder").ok_or_else(|| bad("release gives holder"))?),
+            "merge" => merge(c.get("patch").cloned().ok_or_else(|| bad("merge gives patch, an object"))?),
+            "apply" => apply(c.get("update").cloned().ok_or_else(|| bad("apply gives update"))?, c.get("when").filter(|w| !w.is_null()).cloned()),
+            "setAlarm" => set_alarm(match c.get("at") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(v.as_u64().ok_or_else(|| bad("setAlarm takes at, unix ms, or null"))?),
+            }),
+            "get" => get(),
+            op => return Err(Error::Invalid(format!("{op:?} is not a singleton's call (add, next, take, acquire, release, merge, apply, setAlarm, get)"))),
         })
     }
 }
