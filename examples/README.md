@@ -20,6 +20,7 @@ listed under Python and the Hono blog under JavaScript.
 | 5 | [Ticket booth](ticket-booth/) | Transactions, `increment` with `when`, never overselling | JS, Python | Yes |
 | 6 | [Paste bin](paste-bin/) | Object storage for the text, a table for the index, a put that never overwrites | JS, Python | Yes |
 | 7 | [Uptime checker](uptime-checker/) | Four functions: `call()` between them, outgoing `fetch`, a tail function that turns log lines into alerts, a shared database | JS, Python | Yes |
+| 8 | [Table explorer](table-explorer/) | HTML pages to browse any table: paging with offsets, sorting, JSON filters, editing and deleting records, the db task's error codes | JS, Python | Yes |
 
 The first ones use the low-level API: a plain handler, `fetch(request, env,
 ctx)` in JavaScript or `handle(request, env)` in Python, with no framework.

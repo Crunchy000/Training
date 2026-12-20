@@ -1,0 +1,11 @@
+# The tenant's line for the explorer. `db` gives it a database of its own
+# (Books and Authors, from /seed); `env=` is a file with ADMIN_USER,
+# ADMIN_PASSWORD and EXPLORE, the tables to list (EXPLORE=Books,Authors).
+tables tenant=20 key=KEY code=/app db env=/secrets/20/tables.env jsrt tables
+# Or in Python:
+# tables tenant=20 key=KEY code=/app db env=/secrets/20/tables.env python /app/app.py
+#
+# To look at another function's database, name it instead of `db`: the
+# blogs' with db=blog and EXPLORE=Posts,Comments in its env= file. Its
+# first database is the one env.TABLES reaches, so the code doesn't change.
+# tables tenant=20 key=KEY code=/app db=blog env=/secrets/20/tables.env jsrt tables

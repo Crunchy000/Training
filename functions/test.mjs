@@ -196,6 +196,29 @@ for (const lang of ["python", "javascript"]) {
       "the Hono and Flask blogs share one database (db=blog): posts, comments and views; a comment's HTML is escaped; a wrong password is refused", JSON.stringify({ seeded: seeded.status, said: said.status, views, wrong: wrong.status }) + said.log.map((l) => l.text).join("\n"));
   }
 
+  for (const lang of ["python", "javascript"]) {
+    // The table explorer pages through a table 20 at a time, saves a
+    // record's fields (a field taken out is emptied) and deletes it.
+    p.deploy(`explore-${lang}`, fnsOf(LESSONS.find((l) => l.id === "ex-table-explorer"), lang));
+    const T = "http://admin:lab@tables.lab.test";
+    const made = [];
+    for (let i = 0; i < 25; i++) made.push(ask(p, { method: "POST", url: `${T}/t/Things`, form: true, body: `fields=${encodeURIComponent(JSON.stringify({ N: i, Keep: "x", Drop: "y" }))}` }).headers.find(([k]) => k === "location")?.[1]);
+    const first = text(ask(p, { url: `${T}/t/Things` }));
+    const next = /href="([^"]+)">Next page/.exec(first)?.[1].replaceAll("&amp;", "&");
+    const second = next ? text(ask(p, { url: `${T}${next}` })) : "";
+    const ids = (h) => [...h.matchAll(/<code>(rec\w+)<\/code>/g)].map((m) => `/t/Things/${m[1]}`);
+    const got = [...ids(first), ...ids(second)];
+    const one = made[3];
+    const saved = ask(p, { method: "POST", url: `${T}${one}`, form: true, body: `action=save&fields=${encodeURIComponent(JSON.stringify({ N: 3, Keep: "changed" }))}` });
+    const after = text(ask(p, { url: `${T}${one}` }));
+    const bad = ask(p, { method: "POST", url: `${T}${one}`, form: true, body: "action=save&fields=%5B1%5D" });
+    const gone = ask(p, { method: "POST", url: `${T}${one}`, form: true, body: "action=delete" });
+    const missing = ask(p, { url: `${T}${one}` });
+    report(made.every(Boolean) && JSON.stringify(got) === JSON.stringify(made) && /Records 21 to 25/.test(second) && !/Next page/.test(second)
+      && saved.status === 303 && after.includes("changed") && !after.includes("Drop") && bad.status === 400 && gone.status === 303 && missing.status === 404,
+      `${lang} table explorer: pages of 20 with no record twice, a save replaces the fields, a delete, then 404`, JSON.stringify({ got, next, saved: saved.status, bad: bad.status, gone: gone.status, missing: missing.status }));
+  }
+
   // Saved tables and singletons come back; reset drops them.
   const T = LESSONS.find((l) => l.id === "tables");
   p.deploy("keep", fnsOf(T, "javascript"));
