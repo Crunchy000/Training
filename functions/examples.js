@@ -305,5 +305,179 @@ export const EXAMPLES = [
    200,
    409
   ]
+ },
+ {
+  "id": "ex-paste-bin",
+  "title": "Paste bin",
+  "group": "Examples",
+  "langs": [
+   "python",
+   "javascript"
+  ],
+  "text": "<p>Text in <b>object storage</b>, an index in a <b>table</b>: each paste's bytes are an object, <code>pastes/ID</code> (<code>env.OBJECTS.put/get/head/delete</code>, the shape of an R2 binding), and its title, size and time are a record you can list and sort. A put with <code>onlyIf: {etagDoesNotMatch: \"*\"}</code> never overwrites one paste with another. <code>obj=20</code> on the line lets each request make 20 object calls.</p>\n<p>Paste from the form (the browser follows the redirect to the text), paste JSON to the API, and list them. The Databases tab shows the records and the objects; the Log shows each object call.</p>\n<p class=\"readme\"><a href=\"https://github.com/Crunchy000/Training/tree/main/examples/paste-bin#readme\" target=\"_blank\" rel=\"noopener\">Read the walkthrough</a>: the code explained, how to deploy it on Lab, and exercises.</p>",
+  "readme": "https://github.com/Crunchy000/Training/tree/main/examples/paste-bin",
+  "fns": [
+   {
+    "name": "paste",
+    "db": true,
+    "obj": 20,
+    "py": "\"\"\"A paste bin: text goes to object storage, and a table keeps the index.\n\n  GET  /                     a form, and the latest pastes\n  POST /                     a paste from the form: 303 to it\n  POST /api/pastes           a paste: the text as the body (any type), or\n                             JSON {\"text\", \"title\"}; 201 with its id and a\n                             token to delete it with\n  GET  /api/pastes           the latest pastes (the index)\n  GET  /ID                   the text itself\n  GET  /ID/info              its record, and its object's size and ETag\n  DELETE /ID?token=TOKEN     gone, object and record\n\nWhy both: a record suits what you list, filter and sort (titles, sizes,\ntimes), and an object suits bytes, which can be megabytes. The object is\npastes/ID in the tenant's object storage; the record is in Pastes.\n\"\"\"\n\nimport html\nimport re\nimport secrets\nfrom datetime import datetime, timezone\nfrom urllib.parse import parse_qs\n\nfrom wasi_http import Response\n\nMAX = 512 * 1024   # the gateway takes requests up to 1 MiB\nID = re.compile(r\"[A-Za-z0-9]{8}\")\nABC = \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\"\n\n\ndef handle(request, env):\n    parts = [p for p in request.path.split(\"/\") if p]\n\n    if not parts and request.method == \"GET\":\n        return home(latest(env)), 200, {\"content-type\": \"text/html; charset=utf-8\"}\n    if not parts and request.method == \"POST\":\n        form = {k: v[0] for k, v in parse_qs(request.text()).items()}\n        made = make(env, form.get(\"text\", \"\"), form.get(\"title\", \"\"))\n        if \"error\" in made:\n            return made, made.pop(\"status\")\n        return Response(b\"\", 303, {\"location\": f\"/{made['id']}\"})\n\n    if parts == [\"api\", \"pastes\"]:\n        if request.method == \"GET\":\n            return {\"pastes\": [show(r) for r in latest(env)]}\n        if request.method == \"POST\":\n            if \"json\" in request.headers.get(\"content-type\", \"\"):\n                try:\n                    body = request.json() or {}\n                except ValueError:\n                    body = {}\n            else:\n                body = {\"text\": request.text()}\n            made = make(env, body.get(\"text\", \"\"), body.get(\"title\", \"\"))\n            return (made, made.pop(\"status\")) if \"error\" in made else (made, 201)\n\n    pid, what = (parts + [None, None])[:2]\n    if not ID.fullmatch(pid or \"\"):\n        return {\"error\": \"not found\"}, 404\n    record = record_of(env, pid)\n    if not record:\n        return {\"error\": f\"no paste {pid}\"}, 404\n\n    if what is None and request.method == \"GET\":\n        obj = env.OBJECTS.get(f\"pastes/{pid}\")\n        if obj is None:\n            return {\"error\": f\"paste {pid} has no text\"}, 404\n        return obj.body, 200, {\"content-type\": \"text/plain; charset=utf-8\", \"etag\": f'\"{obj.etag}\"'}\n    if what == \"info\" and request.method == \"GET\":\n        head = env.OBJECTS.head(f\"pastes/{pid}\")   # its fields, not its bytes\n        return {**show(record), \"object\": head and {\"key\": head.key, \"size\": head.size, \"etag\": head.etag, \"uploaded\": head.last_modified}}\n    if what is None and request.method == \"DELETE\":\n        if request.query.get(\"token\") != record[\"fields\"][\"DeleteToken\"]:\n            return {\"error\": \"that isn't this paste's token\"}, 403\n        env.OBJECTS.delete(f\"pastes/{pid}\")\n        env.TABLES.Pastes.delete(record[\"id\"])\n        return Response(b\"\", 204)\n    return {\"error\": \"not found\"}, 404\n\n\ndef make(env, text, title):\n    text = str(text)\n    if not text.strip():\n        return {\"error\": \"a paste needs some text\", \"status\": 400}\n    data = text.encode(\"utf-8\")\n    if len(data) > MAX:\n        return {\"error\": f\"a paste is at most {MAX // 1024} KiB\", \"status\": 413}\n    # A random id, and \"only if there's no object there yet\": if two pastes\n    # ever drew the same id, the second put answers None and draws again.\n    while True:\n        pid = random_id(8)\n        if env.OBJECTS.put(f\"pastes/{pid}\", data, content_type=\"text/plain; charset=utf-8\", if_none_match=\"*\"):\n            break\n    token = random_id(24)\n    env.TABLES.Pastes.create({\n        \"Paste\": pid, \"Title\": str(title)[:120] or first_line(text), \"Size\": len(data),\n        \"Lines\": len(text.split(\"\\n\")), \"DeleteToken\": token,\n        \"Created\": datetime.now(timezone.utc).isoformat(timespec=\"milliseconds\").replace(\"+00:00\", \"Z\"),\n    })\n    return {\"id\": pid, \"url\": f\"/{pid}\", \"size\": len(data), \"deleteToken\": token}\n\n\ndef latest(env):\n    return env.TABLES.Pastes.all(sort=[{\"field\": \"Created\", \"direction\": \"desc\"}], max_records=20,\n                                 fields=[\"Paste\", \"Title\", \"Size\", \"Lines\", \"Created\"])\n\n\ndef record_of(env, pid):\n    found = env.TABLES.Pastes.all(filter={\"Paste\": pid}, max_records=1)\n    return found[0] if found else None\n\n\ndef show(r):\n    f = r[\"fields\"]\n    return {\"id\": f[\"Paste\"], \"title\": f[\"Title\"], \"size\": f[\"Size\"], \"lines\": f[\"Lines\"], \"created\": f[\"Created\"]}\n\n\ndef first_line(text):\n    return text.strip().split(\"\\n\")[0][:60]\n\n\ndef random_id(n):\n    return \"\".join(secrets.choice(ABC) for _ in range(n))\n\n\ndef home(pastes):\n    items = \"\".join(f'<li><a href=\"/{html.escape(p[\"fields\"][\"Paste\"])}\">{html.escape(p[\"fields\"][\"Title\"])}</a> · {p[\"fields\"][\"Lines\"]} lines</li>' for p in pastes)\n    return f\"\"\"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Paste bin</title>\n<style>body{{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:0 auto;padding:1rem}}textarea{{width:100%;min-height:10rem;font:14px ui-monospace,monospace}}input{{width:100%}}form{{display:grid;gap:.5rem}}</style></head>\n<body><h1>Paste bin</h1>\n<form method=\"post\" action=\"/\"><input name=\"title\" placeholder=\"Title (optional)\"><textarea name=\"text\" placeholder=\"Paste something\" required></textarea><button>Paste</button></form>\n<h2>Latest</h2><ul>{items or \"<li>Nothing yet.</li>\"}</ul></body></html>\"\"\"\n",
+    "js": "// A paste bin: text goes to object storage, and a table keeps the index.\n//\n//   GET  /                     a form, and the latest pastes\n//   POST /                     a paste from the form: 303 to it\n//   POST /api/pastes           a paste: the text as the body (any type), or\n//                              JSON {\"text\", \"title\"}; 201 with its id and a\n//                              token to delete it with\n//   GET  /api/pastes           the latest pastes (the index)\n//   GET  /ID                   the text itself\n//   GET  /ID/info              its record, and its object's size and ETag\n//   DELETE /ID?token=TOKEN     gone, object and record\n//\n// Why both: a record suits what you list, filter and sort (titles, sizes,\n// times), and an object suits bytes, which can be megabytes. The object is\n// pastes/ID in the tenant's object storage; the record is in Pastes.\n\nconst MAX = 512 * 1024;   // the gateway takes requests up to 1 MiB\nconst json = (v, status = 200) => Response.json(v, { status });\n\nexport default {\n  async fetch(request, env) {\n    const url = new URL(request.url);\n    const parts = url.pathname.split(\"/\").filter(Boolean);\n\n    if (parts.length === 0 && request.method === \"GET\") return new Response(home(await latest(env)), { headers: { \"content-type\": \"text/html; charset=utf-8\" } });\n    if (parts.length === 0 && request.method === \"POST\") {\n      const form = await request.formData();\n      const made = await make(env, form.get(\"text\") ?? \"\", form.get(\"title\") ?? \"\");\n      return made.error ? json({ error: made.error }, made.status) : Response.redirect(new URL(`/${made.id}`, url), 303);\n    }\n\n    if (parts[0] === \"api\" && parts[1] === \"pastes\" && parts.length === 2) {\n      if (request.method === \"GET\") return json({ pastes: (await latest(env)).map(show) });\n      if (request.method === \"POST\") {\n        const type = request.headers.get(\"content-type\") ?? \"\";\n        const body = type.includes(\"json\") ? await request.json().catch(() => ({})) : { text: await request.text() };\n        const made = await make(env, body.text ?? \"\", body.title ?? \"\");\n        return made.error ? json({ error: made.error }, made.status) : json(made, 201);\n      }\n    }\n\n    const [id, what] = parts;\n    if (!/^[A-Za-z0-9]{8}$/.test(id ?? \"\")) return json({ error: \"not found\" }, 404);\n    const record = await recordOf(env, id);\n    if (!record) return json({ error: `no paste ${id}` }, 404);\n\n    if (!what && request.method === \"GET\") {\n      const object = await env.OBJECTS.get(`pastes/${id}`);\n      if (!object) return json({ error: `paste ${id} has no text` }, 404);\n      return new Response(object.body, { headers: { \"content-type\": \"text/plain; charset=utf-8\", etag: object.httpEtag } });\n    }\n    if (what === \"info\" && request.method === \"GET\") {\n      const head = await env.OBJECTS.head(`pastes/${id}`);   // its fields, not its bytes\n      return json({ ...show(record), object: head && { key: head.key, size: head.size, etag: head.etag, uploaded: head.uploaded } });\n    }\n    if (!what && request.method === \"DELETE\") {\n      if (url.searchParams.get(\"token\") !== record.fields.DeleteToken) return json({ error: \"that isn't this paste's token\" }, 403);\n      await env.OBJECTS.delete(`pastes/${id}`);\n      await env.TABLES.Pastes.destroy(record.id);\n      return new Response(null, { status: 204 });\n    }\n    return json({ error: \"not found\" }, 404);\n  },\n};\n\nasync function make(env, text, title) {\n  text = String(text);\n  if (!text.trim()) return { error: \"a paste needs some text\", status: 400 };\n  const bytes = new TextEncoder().encode(text);\n  if (bytes.length > MAX) return { error: `a paste is at most ${MAX / 1024} KiB`, status: 413 };\n  // A random id, and \"only if there's no object there yet\": if two pastes\n  // ever drew the same id, the second put answers null and draws again.\n  let id;\n  for (;;) {\n    id = randomId(8);\n    if (await env.OBJECTS.put(`pastes/${id}`, bytes, { httpMetadata: { contentType: \"text/plain; charset=utf-8\" }, onlyIf: { etagDoesNotMatch: \"*\" } })) break;\n  }\n  const token = randomId(24);\n  await env.TABLES.Pastes.create({ Paste: id, Title: String(title).slice(0, 120) || firstLine(text), Size: bytes.length, Lines: text.split(\"\\n\").length, DeleteToken: token, Created: new Date().toISOString() });\n  return { id, url: `/${id}`, size: bytes.length, deleteToken: token };\n}\n\nasync function latest(env) {\n  return env.TABLES.Pastes.select({ sort: [{ field: \"Created\", direction: \"desc\" }], maxRecords: 20, fields: [\"Paste\", \"Title\", \"Size\", \"Lines\", \"Created\"] }).all();\n}\n\nasync function recordOf(env, id) {\n  const [r] = await env.TABLES.Pastes.select({ filter: { Paste: id }, maxRecords: 1 }).firstPage();\n  return r;\n}\n\nconst show = (r) => ({ id: r.fields.Paste, title: r.fields.Title, size: r.fields.Size, lines: r.fields.Lines, created: r.fields.Created });\nconst firstLine = (text) => text.trim().split(\"\\n\")[0].slice(0, 60);\n\nfunction randomId(n) {\n  const abc = \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\";\n  return [...crypto.getRandomValues(new Uint8Array(n))].map((b) => abc[b % abc.length]).join(\"\");\n}\n\nconst esc = (s) => String(s).replace(/[&<>\"']/g, (c) => `&#${c.charCodeAt(0)};`);\nfunction home(pastes) {\n  return `<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Paste bin</title>\n<style>body{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:0 auto;padding:1rem}textarea{width:100%;min-height:10rem;font:14px ui-monospace,monospace}input{width:100%}form{display:grid;gap:.5rem}</style></head>\n<body><h1>Paste bin</h1>\n<form method=\"post\" action=\"/\"><input name=\"title\" placeholder=\"Title (optional)\"><textarea name=\"text\" placeholder=\"Paste something\" required></textarea><button>Paste</button></form>\n<h2>Latest</h2><ul>${pastes.map((p) => `<li><a href=\"/${esc(p.fields.Paste)}\">${esc(p.fields.Title)}</a> · ${p.fields.Lines} lines</li>`).join(\"\") || \"<li>Nothing yet.</li>\"}</ul></body></html>`;\n}\n"
+   }
+  ],
+  "tries": [
+   {
+    "url": "http://paste.lab.test/"
+   },
+   {
+    "method": "POST",
+    "url": "http://paste.lab.test/",
+    "form": true,
+    "body": "title=Hello&text=print%28%22hello%2C+lab%22%29%0A"
+   },
+   {
+    "method": "POST",
+    "url": "http://paste.lab.test/api/pastes",
+    "body": "{\"title\": \"Notes\", \"text\": \"one\\ntwo\\nthree\"}"
+   },
+   {
+    "method": "POST",
+    "url": "http://paste.lab.test/api/pastes",
+    "body": "{\"text\": \"   \"}"
+   },
+   {
+    "url": "http://paste.lab.test/api/pastes"
+   },
+   {
+    "url": "http://paste.lab.test/AAAAAAAA"
+   }
+  ],
+  "expect": [
+   200,
+   303,
+   201,
+   400,
+   200,
+   404
+  ],
+  "expectPage": [
+   200,
+   200,
+   201,
+   400,
+   200,
+   404
+  ]
+ },
+ {
+  "id": "ex-uptime-checker",
+  "title": "Uptime checker",
+  "group": "Examples",
+  "langs": [
+   "python",
+   "javascript"
+  ],
+  "text": "<p>Four functions working together. <b>status</b> is the public page; it <b>calls</b> <b>probe</b> (<code>call=probe</code>), which checks each site with an outgoing <b>fetch</b> (<code>fetch=10</code>) and keeps the results in a shared table (<code>db=uptime</code>). Everything probe prints goes to its <b>tail function</b>, <b>alerts</b> (<code>tail=alerts</code>), which turns each DOWN line into an alert and posts it to a webhook. <b>site</b> stands in for the sites and the webhook, since the course reaches nothing outside the lab: <code>https://example.com/</code> is down here with <code>destination-not-found</code>.</p>\n<p>Run a check, read the status and the alerts, then see that probe wants its key and that a tail takes no requests. The Log shows each call, fetch and the tail's batch.</p>\n<p class=\"readme\"><a href=\"https://github.com/Crunchy000/Training/tree/main/examples/uptime-checker#readme\" target=\"_blank\" rel=\"noopener\">Read the walkthrough</a>: the code explained, how to deploy it on Lab, and exercises.</p>",
+  "readme": "https://github.com/Crunchy000/Training/tree/main/examples/uptime-checker",
+  "fns": [
+   {
+    "name": "status",
+    "databases": [
+     "uptime"
+    ],
+    "calls": [
+     "probe"
+    ],
+    "vars": {
+     "PROBE_KEY": "dev-key",
+     "SITES": "http://site.lab.test/ok,http://site.lab.test/down,http://site.lab.test/moved,https://example.com/"
+    },
+    "py": "\"\"\"status: the public page of the uptime checker.\n\n  GET  /         each site: up or down now, its last response time, and\n                 how many of its last 20 checks were up\n  GET  /alerts   the latest alerts (the tail, alerts, writes them)\n  POST /check    check every site now: a call to probe\n\nIt reads the shared database `uptime` (db=uptime on its line) and calls\nprobe (call=probe). Lab tells a function nothing about who called it, so\nprobe wants a key, which both have in their env= files.\n\"\"\"\n\nfrom wasi_http import call\n\n\ndef handle(request, env):\n    if request.path == \"/check\" and request.method == \"POST\":\n        res = call(\"probe\", \"/run\", method=\"POST\", headers={\"authorization\": f\"Bearer {env.PROBE_KEY}\"})\n        return res.json(), res.status_code\n\n    if request.path == \"/alerts\":\n        alerts = env.TABLES.Alerts.all(sort=[{\"field\": \"At\", \"direction\": \"desc\"}], max_records=10)\n        return [a[\"fields\"] for a in alerts]\n\n    if request.path == \"/\":\n        sites = [s for s in env.get(\"SITES\", \"\").split(\",\") if s]\n        out = []\n        for site in sites:\n            last = env.TABLES.Checks.all(filter={\"Site\": site}, sort=[{\"field\": \"At\", \"direction\": \"desc\"}], max_records=20)\n            if not last:\n                out.append({\"site\": site, \"status\": \"not checked yet\"})\n                continue\n            now = last[0][\"fields\"]\n            out.append({\n                \"site\": site,\n                \"status\": \"up\" if now.get(\"Up\") else \"down\",\n                \"code\": now.get(\"Status\"),\n                \"error\": now.get(\"Error\"),\n                \"ms\": now.get(\"Ms\"),\n                \"checked\": now.get(\"At\"),\n                \"uptime\": f\"{sum(1 for c in last if c['fields'].get('Up'))} of the last {len(last)}\",\n            })\n        return {\"sites\": out, \"try\": [\"POST /check\", \"GET /alerts\"]}\n\n    return {\"error\": \"not found\"}, 404\n",
+    "js": "// status: the public page of the uptime checker.\n//\n//   GET  /         each site: up or down now, its last response time, and\n//                  how many of its last 20 checks were up\n//   GET  /alerts   the latest alerts (the tail, alerts, writes them)\n//   POST /check    check every site now: a call to probe\n//\n// It reads the shared database `uptime` (db=uptime on its line) and calls\n// probe (call=probe). Lab tells a function nothing about who called it, so\n// probe wants a key, which both have in their env= files.\n\nexport default {\n  async fetch(request, env) {\n    const url = new URL(request.url);\n\n    if (url.pathname === \"/check\" && request.method === \"POST\") {\n      const res = await call(\"probe\", \"/run\", { method: \"POST\", headers: { authorization: `Bearer ${env.PROBE_KEY}` } });\n      return Response.json(await res.json(), { status: res.status });\n    }\n\n    if (url.pathname === \"/alerts\") {\n      const alerts = await env.TABLES.Alerts.select({ sort: [{ field: \"At\", direction: \"desc\" }], maxRecords: 10 }).all();\n      return Response.json(alerts.map((a) => a.fields));\n    }\n\n    if (url.pathname === \"/\") {\n      const sites = (env.SITES ?? \"\").split(\",\").filter(Boolean);\n      const out = [];\n      for (const site of sites) {\n        const last = await env.TABLES.Checks.select({ filter: { Site: site }, sort: [{ field: \"At\", direction: \"desc\" }], maxRecords: 20 }).all();\n        if (!last.length) { out.push({ site, status: \"not checked yet\" }); continue; }\n        const now = last[0].fields;\n        out.push({\n          site,\n          status: now.Up ? \"up\" : \"down\",\n          code: now.Status ?? null,\n          error: now.Error ?? null,\n          ms: now.Ms,\n          checked: now.At,\n          uptime: `${last.filter((c) => c.fields.Up).length} of the last ${last.length}`,\n        });\n      }\n      return Response.json({ sites: out, try: [\"POST /check\", \"GET /alerts\"] });\n    }\n\n    return Response.json({ error: \"not found\" }, { status: 404 });\n  },\n};\n"
+   },
+   {
+    "name": "probe",
+    "databases": [
+     "uptime"
+    ],
+    "vars": {
+     "PROBE_KEY": "dev-key",
+     "SITES": "http://site.lab.test/ok,http://site.lab.test/down,http://site.lab.test/moved,https://example.com/"
+    },
+    "fetch": 10,
+    "tail": "alerts",
+    "py": "\"\"\"probe: checks each site in SITES (its env= file) with an outgoing\nrequest, and keeps each result in the table Checks.\n\n  POST /run   (Authorization: Bearer PROBE_KEY) check every site now\n\nfetch=10 on its line lets each request make 10 outgoing requests, and a\nredirect followed counts as one more. tail=alerts sends what it prints\nto the tail function alerts, which raises an alert for each DOWN line.\n\"\"\"\n\nimport sys\nimport time\nfrom datetime import datetime, timezone\n\nfrom wasi_http import HTTPError, fetch\n\n\ndef handle(request, env):\n    if request.headers.get(\"authorization\") != f\"Bearer {env.PROBE_KEY}\":\n        return {\"error\": \"probe takes calls from status only\"}, 401\n    sites = [s for s in env.get(\"SITES\", \"\").split(\",\") if s]\n    at = datetime.now(timezone.utc).isoformat(timespec=\"milliseconds\").replace(\"+00:00\", \"Z\")\n    results = []\n    for site in sites:\n        t0 = time.monotonic()\n        try:\n            res = fetch(site, headers={\"user-agent\": \"lab-uptime/1\"})\n            results.append({\"Site\": site, \"Up\": res.ok, \"Status\": res.status_code, \"Ms\": ms_since(t0), \"At\": at})\n        except HTTPError as e:\n            # No answer at all: e.code says why (destination-not-found,\n            # connection-refused, HTTP-request-denied past fetch=, ...).\n            results.append({\"Site\": site, \"Up\": False, \"Error\": e.code, \"Ms\": ms_since(t0), \"At\": at})\n    # One line each: the tail reads these.\n    for r in results:\n        if r[\"Up\"]:\n            print(f\"UP {r['Site']} {r['Status']} {r['Ms']}ms\")\n        else:\n            print(f\"DOWN {r['Site']} {r.get('Status') or r.get('Error')}\", file=sys.stderr)\n    # Up to 10 records in one create.\n    for i in range(0, len(results), 10):\n        env.TABLES.Checks.create(results[i:i + 10])\n    return {\"checked\": len(results), \"down\": sum(1 for r in results if not r[\"Up\"]), \"results\": results}\n\n\ndef ms_since(t0):\n    return round((time.monotonic() - t0) * 1000)\n",
+    "js": "// probe: checks each site in SITES (its env= file) with an outgoing\n// request, and keeps each result in the table Checks.\n//\n//   POST /run   (Authorization: Bearer PROBE_KEY) check every site now\n//\n// fetch=10 on its line lets each request make 10 outgoing requests, and\n// a redirect followed counts as one more. tail=alerts sends what it logs\n// to the tail function alerts, which raises an alert for each DOWN line.\n\nexport default {\n  async fetch(request, env) {\n    if (request.headers.get(\"authorization\") !== `Bearer ${env.PROBE_KEY}`) {\n      return Response.json({ error: \"probe takes calls from status only\" }, { status: 401 });\n    }\n    const sites = (env.SITES ?? \"\").split(\",\").filter(Boolean);\n    const at = new Date().toISOString();\n    const results = [];\n    for (const site of sites) {\n      const t0 = Date.now();\n      try {\n        const res = await fetch(site, { headers: { \"user-agent\": \"lab-uptime/1\" } });\n        results.push({ Site: site, Up: res.ok, Status: res.status, Ms: Date.now() - t0, At: at });\n      } catch (e) {\n        // No answer at all: e.code says why (destination-not-found,\n        // connection-refused, HTTP-request-denied past fetch=, ...).\n        results.push({ Site: site, Up: false, Error: e.code ?? String(e), Ms: Date.now() - t0, At: at });\n      }\n    }\n    // One line each: the tail reads these.\n    for (const r of results) {\n      if (r.Up) console.log(`UP ${r.Site} ${r.Status} ${r.Ms}ms`);\n      else console.error(`DOWN ${r.Site} ${r.Status ?? r.Error}`);\n    }\n    // Up to 10 records in one create.\n    for (let i = 0; i < results.length; i += 10) await env.TABLES.Checks.create(results.slice(i, i + 10));\n    return Response.json({ checked: results.length, down: results.filter((r) => !r.Up).length, results });\n  },\n};\n"
+   },
+   {
+    "name": "alerts",
+    "databases": [
+     "uptime"
+    ],
+    "vars": {
+     "ALERT_URL": "http://site.lab.test/webhook"
+    },
+    "fetch": 1,
+    "py": "\"\"\"alerts: probe's tail function. Lab's tail task posts probe's log here\nin batches (POST /tail), each line with its time and grouped by run:\n\n  {\"function\": \"probe\", \"dropped_lines\": 0, \"lost_bytes\": 0, \"events\": [\n    {\"run\": 17, \"outcome\": \"ok\", \"cpu_us\": ..., \"wall_us\": ..., \"error\": null,\n     \"logs\": [{\"time\": \"...\", \"offset\": 5120, \"core\": false, \"line\": \"DOWN https://... 503\"}]}]}\n\nFor each DOWN line, or a run that didn't end well, it keeps an alert in\nthe table Alerts and posts it to ALERT_URL (a Slack or Discord webhook,\nsay) with its own outgoing request (fetch=1). A tail can't be reached\nfrom the internet, and has no tail of its own.\n\"\"\"\n\nimport re\nfrom datetime import datetime, timezone\n\nfrom wasi_http import Response, fetch\n\nDOWN = re.compile(r\"DOWN (\\S+) (.*)\")\n\n\ndef handle(request, env):\n    batch = request.json()\n    now = datetime.now(timezone.utc).isoformat(timespec=\"milliseconds\").replace(\"+00:00\", \"Z\")\n    alerts = []\n    for ev in batch[\"events\"]:\n        for line in ev[\"logs\"]:\n            m = DOWN.fullmatch(line[\"line\"])\n            if m:\n                alerts.append({\"Site\": m[1], \"Problem\": m[2], \"At\": line[\"time\"], \"Run\": ev[\"run\"]})\n        if ev.get(\"outcome\") not in (None, \"ok\"):\n            alerts.append({\"Site\": \"(probe itself)\", \"Problem\": f\"the run ended: {ev['outcome']} {ev.get('error') or ''}\".strip(), \"At\": now, \"Run\": ev[\"run\"]})\n    if batch.get(\"dropped_lines\"):\n        alerts.append({\"Site\": \"(probe's log)\", \"Problem\": f\"{batch['dropped_lines']} lines dropped\", \"At\": now})\n    if not alerts:\n        return Response(b\"\", 204)\n\n    for i in range(0, len(alerts), 10):\n        env.TABLES.Alerts.create(alerts[i:i + 10])\n    if env.get(\"ALERT_URL\"):\n        text = \"\\n\".join(f\"{a['Site']} is down: {a['Problem']}\" for a in alerts)\n        res = fetch(env.ALERT_URL, method=\"POST\", body={\"text\": text})\n        # Anything but a 2xx and Lab counts the batch as dropped, and backs off.\n        if not res.ok:\n            return f\"the webhook answered {res.status_code}\", 502\n    return Response(b\"\", 204)\n",
+    "js": "// alerts: probe's tail function. Lab's tail task posts probe's log here\n// in batches (POST /tail), each line with its time and grouped by run:\n//\n//   {\"function\": \"probe\", \"dropped_lines\": 0, \"lost_bytes\": 0, \"events\": [\n//     {\"run\": 17, \"outcome\": \"ok\", \"cpu_us\": ..., \"wall_us\": ..., \"error\": null,\n//      \"logs\": [{\"time\": \"...\", \"offset\": 5120, \"core\": false, \"line\": \"DOWN https://... 503\"}]}]}\n//\n// For each DOWN line, or a run that didn't end well, it keeps an alert in\n// the table Alerts and posts it to ALERT_URL (a Slack or Discord webhook,\n// say) with its own outgoing request (fetch=1). A tail can't be reached\n// from the internet, and has no tail of its own.\n\nexport default {\n  async fetch(request, env) {\n    const batch = await request.json();\n    const alerts = [];\n    for (const ev of batch.events) {\n      for (const l of ev.logs) {\n        const m = /^DOWN (\\S+) (.*)$/.exec(l.line);\n        if (m) alerts.push({ Site: m[1], Problem: m[2], At: l.time, Run: ev.run });\n      }\n      if (ev.outcome && ev.outcome !== \"ok\") alerts.push({ Site: \"(probe itself)\", Problem: `the run ended: ${ev.outcome} ${ev.error ?? \"\"}`.trim(), At: new Date().toISOString(), Run: ev.run });\n    }\n    if (batch.dropped_lines) alerts.push({ Site: \"(probe's log)\", Problem: `${batch.dropped_lines} lines dropped`, At: new Date().toISOString() });\n    if (!alerts.length) return new Response(null, { status: 204 });\n\n    for (let i = 0; i < alerts.length; i += 10) await env.TABLES.Alerts.create(alerts.slice(i, i + 10));\n    if (env.ALERT_URL) {\n      const text = alerts.map((a) => `${a.Site} is down: ${a.Problem}`).join(\"\\n\");\n      const res = await fetch(env.ALERT_URL, { method: \"POST\", headers: { \"content-type\": \"application/json\" }, body: JSON.stringify({ text }) });\n      // Anything but a 2xx and Lab counts the batch as dropped, and backs off.\n      if (!res.ok) return new Response(`the webhook answered ${res.status}`, { status: 502 });\n    }\n    return new Response(null, { status: 204 });\n  },\n};\n"
+   },
+   {
+    "name": "site",
+    "py": "\"\"\"site: a stand-in for the sites you'd watch, and for a chat webhook, so\nthe example runs where the internet can't be reached (the course page).\nOn Lab, point SITES and ALERT_URL at real ones instead.\n\n  GET  /ok         200\n  GET  /down       503\n  GET  /moved      301 to /ok (fetch follows it)\n  POST /webhook    an alert: printed to the log, 204\n\"\"\"\n\nfrom wasi_http import Response\n\n\ndef handle(request):\n    if request.path == \"/ok\":\n        return \"ok\\n\"\n    if request.path == \"/down\":\n        return \"down for maintenance\\n\", 503\n    if request.path == \"/moved\":\n        return Response(b\"\", 301, {\"location\": \"/ok\"})\n    if request.path == \"/webhook\" and request.method == \"POST\":\n        print(\"webhook:\", request.json()[\"text\"])\n        return Response(b\"\", 204)\n    return \"not found\\n\", 404\n",
+    "js": "// site: a stand-in for the sites you'd watch, and for a chat webhook,\n// so the example runs where the internet can't be reached (the course\n// page). On Lab, point SITES and ALERT_URL at real ones instead.\n//\n//   GET  /ok         200\n//   GET  /down       503\n//   GET  /moved      301 to /ok (fetch follows it)\n//   POST /webhook    an alert: printed to the log, 204\n\nexport default {\n  async fetch(request) {\n    const { pathname } = new URL(request.url);\n    if (pathname === \"/ok\") return new Response(\"ok\\n\");\n    if (pathname === \"/down\") return new Response(\"down for maintenance\\n\", { status: 503 });\n    if (pathname === \"/moved\") return Response.redirect(new URL(\"/ok\", request.url), 301);\n    if (pathname === \"/webhook\" && request.method === \"POST\") {\n      console.log(\"webhook:\", (await request.json()).text);\n      return new Response(null, { status: 204 });\n    }\n    return new Response(\"not found\\n\", { status: 404 });\n  },\n};\n"
+   }
+  ],
+  "tries": [
+   {
+    "method": "POST",
+    "url": "http://status.lab.test/check",
+    "body": ""
+   },
+   {
+    "url": "http://status.lab.test/"
+   },
+   {
+    "url": "http://status.lab.test/alerts"
+   },
+   {
+    "method": "POST",
+    "url": "http://status.lab.test/check",
+    "body": ""
+   },
+   {
+    "url": "http://status.lab.test/"
+   },
+   {
+    "method": "POST",
+    "url": "http://probe.lab.test/run",
+    "body": ""
+   },
+   {
+    "url": "http://alerts.lab.test/"
+   },
+   {
+    "url": "http://site.lab.test/moved"
+   }
+  ],
+  "expect": [
+   200,
+   200,
+   200,
+   200,
+   200,
+   401,
+   404,
+   301
+  ],
+  "expectPage": [
+   200,
+   200,
+   200,
+   200,
+   200,
+   401,
+   404,
+   200
+  ]
  }
 ];

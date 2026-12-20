@@ -499,9 +499,9 @@ def _exchange(wire, timeout, callee=None, opener=None):
     """Write `wire` to the platform's device for it (a call, or `opener`'s:
     lab_db's) and read its whole answer. (On Lab this is a link to a
     machine service; in the course's simulation, a device file.)"""
-    if opener is None and callee is None:
-        raise HTTPError("HTTP-request-denied", "the course's functions make no outgoing requests (fetch): use call() for another function")
-    dev = getattr(opener, "device", "/dev/lab/call")
+    # An outgoing request (fetch, send) goes to the course's egress device;
+    # a call to /dev/lab/call; lab_db's and lab_objects' to their own.
+    dev = getattr(opener, "device", "/dev/lab/call" if callee is not None else "/dev/lab/fetch")
     with open(dev, "wb") as f:
         f.write(wire)
     with open(dev, "rb") as f:

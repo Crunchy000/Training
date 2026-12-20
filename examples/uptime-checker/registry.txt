@@ -1,0 +1,18 @@
+# The uptime checker's four lines (JavaScript; for Python, end each line
+# with `python /app/app.py` instead of `jsrt NAME`). They share the
+# database `uptime` (db=uptime): the tables Checks and Alerts.
+#
+# status: the public page; may call probe.
+status  tenant=20 key=KEY code=/app db=uptime call=probe env=/secrets/20/uptime.env jsrt status
+# probe: 10 outgoing requests a request; its log goes to alerts.
+probe   tenant=20 key=KEY code=/app db=uptime fetch=10 tail=alerts env=/secrets/20/uptime.env jsrt probe
+# alerts: probe's tail; one outgoing request, for the webhook.
+alerts  tenant=20 key=KEY code=/app db=uptime fetch=1 env=/secrets/20/alerts.env jsrt alerts
+#
+# uptime.env:  PROBE_KEY=<a long random string>
+#              SITES=https://example.com/,https://your.site/health
+# alerts.env:  ALERT_URL=https://hooks.slack.com/services/...
+#
+# The node runs the tail task, which posts each tailed function's log:
+#   tail [batch_kib=64] [flush_ms=1000] abi=cap role=logship link=@rt
+# (site is only for the course page: you don't deploy it.)

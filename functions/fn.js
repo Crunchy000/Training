@@ -79,7 +79,7 @@ function functions() {
   const L = LANGS[lang];
   // An example's function may have more files than app.py / app.js (a
   // framework, vendored): they are deployed beside it, as they are.
-  return LESSONS[at].fns.map((f, i) => ({ name: f.name, lang, db: !!f.db, databases: f.databases ?? [], calls: f.calls ?? [], vars: f.vars ?? {}, files: { ...(f[`${L.key}Files`] ?? {}), [L.file]: srcOf(lang, at, i) } }));
+  return LESSONS[at].fns.map((f, i) => ({ name: f.name, lang, db: !!f.db, databases: f.databases ?? [], calls: f.calls ?? [], vars: f.vars ?? {}, fetch: f.fetch ?? 0, obj: f.obj ?? 0, tail: f.tail ?? null, files: { ...(f[`${L.key}Files`] ?? {}), [L.file]: srcOf(lang, at, i) } }));
 }
 async function deploy() {
   if (!worker) start();
@@ -125,7 +125,9 @@ function logRequest(req, r, log, trace) {
   const lines = [`<p class="req">${esc(req.method)} ${esc(u.host + u.pathname + u.search)} ${r ? `<span class="s${String(r.status)[0]}">${r.status}</span> <span class="muted">${r.ms} ms</span>` : ""}</p>`];
   // The calls and database calls, then what was printed (each tagged by function).
   for (const t of trace) {
-    if (t.kind === "call") lines.push(t.error ? `<p class="bad"><span class="fnn">${esc(t.fn)}</span> call ${esc(t.to)}: ${esc(t.error)}</p>` : `<p class="call"><span class="fnn">${esc(t.fn)}</span> → call ${esc(t.to)} ${esc(t.method)} ${esc(t.path)} <span class="s${String(t.status)[0]}">${t.status}</span> <span class="muted">${t.ms} ms</span></p>`);
+    if (t.kind === "fetch" || t.kind === "tail") lines.push(t.error ? `<p class="bad"><span class="fnn">${esc(t.fn)}</span> ${t.kind} ${esc(t.to)}: ${esc(t.error)}</p>` : `<p class="call"><span class="fnn">${esc(t.fn)}</span> → ${t.kind === "tail" ? `its log to its tail, ${esc(t.to)}` : "fetch"} ${esc(t.method)} ${esc(t.kind === "tail" ? t.path : `http://${t.to}${t.path}`)} <span class="s${String(t.status)[0]}">${t.status}</span> <span class="muted">${t.note ? esc(t.note) + " · " : ""}${t.ms} ms</span></p>`);
+    else if (t.kind === "obj") lines.push(`<p class="sql"><span class="fnn">${esc(t.fn)}</span> objects ${esc((() => { try { return decodeURIComponent(t.what); } catch { return t.what; } })())} ${t.error ? `<span class="bad">✗ ${esc(t.error)}</span>` : `<span class="s${String(t.status)[0]}">${t.status}</span>${t.note ? ` <span class="muted">${esc(t.note)}</span>` : ""}`}</p>`);
+    else if (t.kind === "call") lines.push(t.error ? `<p class="bad"><span class="fnn">${esc(t.fn)}</span> call ${esc(t.to)}: ${esc(t.error)}</p>` : `<p class="call"><span class="fnn">${esc(t.fn)}</span> → call ${esc(t.to)} ${esc(t.method)} ${esc(t.path)} <span class="s${String(t.status)[0]}">${t.status}</span> <span class="muted">${t.ms} ms</span></p>`);
     else {
       // A table's or a singleton's call on the db link: METHOD /v0/..., its body, its answer.
       const tgt = (() => { try { return decodeURIComponent(t.what); } catch { return t.what; } })();
@@ -148,7 +150,7 @@ async function showDatabases() {
     await deploy();
     const v = await send({ op: "inspect" });
     const empty = !Object.keys(v).length;
-    $("db-frame").srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${CSP}">` + (empty ? `<p style="font:14px system-ui;margin:1rem;color:#57606a">This lesson's functions have no database.</p>` : jsonPage(v, JSON.stringify(v, null, 2)));
+    $("db-frame").srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${CSP}">` + (empty ? `<p style="font:14px system-ui;margin:1rem;color:#57606a">This lesson's functions have no database or objects.</p>` : jsonPage(v, JSON.stringify(v, null, 2)));
   } catch (e) { $("db-frame").srcdoc = `<p>${esc(e.message)}</p>`; }
 }
 
@@ -160,6 +162,9 @@ function showFn(i, save = true) {
   for (const b of $("fn-tabs").children) b.setAttribute("aria-selected", String(+b.dataset.i === i));
   const parts = [f.name, `tenant=${tenant()}`, lang === "python" ? "python" : "jsrt"];
   if (f.calls?.length) parts.push(`call=${f.calls.join(",")}`);
+  if (f.fetch) parts.push(`fetch=${f.fetch}`);
+  if (f.obj) parts.push(`obj=${f.obj}`);
+  if (f.tail) parts.push(`tail=${f.tail}`);
   if (f.vars) parts.push(`env=${f.name}.env`);
   if (f.db) parts.push("db");
   if (f.databases?.length) parts.push(`db=${f.databases.join(",")}`);

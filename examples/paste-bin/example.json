@@ -1,0 +1,17 @@
+{
+  "id": "ex-paste-bin",
+  "order": 6,
+  "title": "Paste bin",
+  "summary": "<p>Text in <b>object storage</b>, an index in a <b>table</b>: each paste's bytes are an object, <code>pastes/ID</code> (<code>env.OBJECTS.put/get/head/delete</code>, the shape of an R2 binding), and its title, size and time are a record you can list and sort. A put with <code>onlyIf: {etagDoesNotMatch: \"*\"}</code> never overwrites one paste with another. <code>obj=20</code> on the line lets each request make 20 object calls.</p>\n<p>Paste from the form (the browser follows the redirect to the text), paste JSON to the API, and list them. The Databases tab shows the records and the objects; the Log shows each object call.</p>",
+  "fns": [{ "name": "paste", "db": true, "obj": 20 }],
+  "tries": [
+    { "url": "http://paste.lab.test/" },
+    { "method": "POST", "url": "http://paste.lab.test/", "form": true, "body": "title=Hello&text=print%28%22hello%2C+lab%22%29%0A" },
+    { "method": "POST", "url": "http://paste.lab.test/api/pastes", "body": "{\"title\": \"Notes\", \"text\": \"one\\ntwo\\nthree\"}" },
+    { "method": "POST", "url": "http://paste.lab.test/api/pastes", "body": "{\"text\": \"   \"}" },
+    { "url": "http://paste.lab.test/api/pastes" },
+    { "url": "http://paste.lab.test/AAAAAAAA" }
+  ],
+  "expect": [200, 303, 201, 400, 200, 404],
+  "expectPage": [200, 200, 201, 400, 200, 404]
+}

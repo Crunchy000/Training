@@ -2,12 +2,14 @@
 // functions course's QuickJS: in the shape of Lab's jsrt prelude
 // (core/guest/linux/jsrt/src/prelude.js) and of a Cloudflare Worker's:
 // Headers, Request, Response, URL, URLSearchParams, TextEncoder,
-// TextDecoder, setTimeout, crypto.randomUUID; `call` for the tenant's
-// other functions; env.TABLES, env.SINGLETONS, env.DB and env.DATABASES
-// for its databases' tables of records and singletons.
+// TextDecoder, setTimeout, crypto.randomUUID and crypto.subtle.digest;
+// `call` for the tenant's other functions, `fetch` for outgoing requests;
+// env.TABLES, env.SINGLETONS, env.DB and env.DATABASES for its databases'
+// tables of records and singletons, env.OBJECTS for its object storage.
 //
 // What a binding asks of the platform is written to a device file
-// (/dev/lab/db, /dev/lab/call) and the answer read back, at once.
+// (/dev/lab/db, /dev/lab/call, /dev/lab/fetch, /dev/lab/obj) and the
+// answer read back, at once.
 /* global std, os */
 
 // ---- text ----------------------------------------------------------------
@@ -295,9 +297,135 @@ async function call(name, input = "/", init) {
   res.url = target;
   return res;
 }
-async function fetch() {
-  throw new TypeError("fetch: the course's functions make no outgoing requests: use call() for another function");
+// fetch(input, init): an outgoing request, from a function whose line says
+// fetch=N (CAPABI.md, "Outgoing requests"), through the course's egress
+// device. Redirects are followed as the Fetch spec says (each one counts
+// against fetch=); redirect: "manual" and "error" work. A refusal is a
+// TypeError with `code`, wasi:http's error name. The course's internet is
+// the tenant's own functions, at http://NAME.lab.test/.
+async function fetch(input, init = {}) {
+  const req = new Request(input, init);
+  const mode = init.redirect ?? "follow";
+  let url = req.url, method = req.method, body = req._bytes, headers = new Headers(req.headers);
+  for (let hop = 0; hop <= 20; hop++) {
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") { const e = new TypeError(`fetch: ${url}: not an http or https URL`); e.code = "HTTP-request-URI-invalid"; throw e; }
+    let r;
+    try { r = down(exchange("/dev/lab/fetch", wire(method, u.href, headers, body))); } catch (e) { const x = new TypeError(`fetch: ${e.message}`); x.code = e.code; throw x; }
+    const loc = r.headers.find(([k]) => k.toLowerCase() === "location")?.[1];
+    if ([301, 302, 303, 307, 308].includes(r.status) && loc && mode !== "manual") {
+      if (mode === "error") { const e = new TypeError("fetch: redirected, and redirect is 'error'"); e.code = "HTTP-request-denied"; throw e; }
+      const next = new URL(loc, url);
+      if (next.origin !== u.origin) headers.delete("authorization");
+      if ((r.status === 303 && method !== "HEAD") || ((r.status === 301 || r.status === 302) && method === "POST")) { method = "GET"; body = null; headers.delete("content-type"); }
+      url = next.href;
+      continue;
+    }
+    const res = new Response(r.body.length ? r.body : null, { status: r.status, headers: r.headers.filter(([k]) => k.toLowerCase() !== "content-length") });
+    res.url = url;
+    res.redirected = hop > 0;
+    return res;
+  }
+  const e = new TypeError("fetch: more than 20 redirects");
+  e.code = "loop-detected";
+  throw e;
 }
+
+// ---- OBJECTS: the tenant's object storage (Lab's jsrt prelude, main
+// e3de38f, its transport the page's), in the shape of an R2 binding: each
+// method one object call to the objects task, which keeps every key
+// beneath this tenant's own prefix. The line must say obj=N.
+const keyPath = (key) => {
+  if (typeof key !== "string" || key.length === 0) throw new TypeError("objects: a key is a non-empty string");
+  return "/" + key.split("/").map(encodeURIComponent).join("/");
+};
+async function objCall(method, target, hs, bytes) {
+  return down(exchange("/dev/lab/obj", wire(method, target, hs, bytes)));
+}
+const field = (r, k) => { const p = r.headers.find((x) => x[0].toLowerCase() === k); return p ? p[1] : undefined; };
+function objFailed(what, r) {
+  const e = new Error(`objects: ${what}: ${r.status} ${dec.decode(r.body)}`);
+  e.status = r.status;
+  return e;
+}
+function objectOf(key, r, body) {
+  const httpEtag = field(r, "etag") || "";
+  const lm = field(r, "last-modified");
+  const o = {
+    key,
+    size: Number(field(r, "size") || 0),
+    etag: httpEtag.replace(/^"|"$/g, ""),
+    httpEtag,
+    uploaded: lm ? new Date(lm) : new Date(),
+    httpMetadata: field(r, "content-type") ? { contentType: field(r, "content-type") } : {},
+  };
+  if (body !== undefined) {
+    const bytes = body;
+    Object.assign(o, {
+      bodyUsed: false,
+      body: bytes,
+      async bytes() { return bytes.slice(); },
+      async arrayBuffer() { return bytes.slice().buffer; },
+      async text() { return dec.decode(bytes); },
+      async json() { return JSON.parse(dec.decode(bytes)); },
+    });
+  }
+  return o;
+}
+const OBJECTS = Object.freeze({
+  async get(key) {
+    const r = await objCall("GET", keyPath(key), [], null);
+    if (r.status === 404) return null;
+    if (r.status !== 200) throw objFailed("get", r);
+    return objectOf(key, r, r.body);
+  },
+  async head(key) {
+    const r = await objCall("HEAD", keyPath(key), [], null);
+    if (r.status === 404) return null;
+    if (r.status !== 200) throw objFailed("head", r);
+    return objectOf(key, r);
+  },
+  async put(key, value, opts = {}) {
+    if (value !== null && value !== undefined && typeof value !== "string" && !(value instanceof ArrayBuffer) && !ArrayBuffer.isView(value)) throw new TypeError("objects: put takes a string, an ArrayBuffer or a typed array");
+    const bytes = toBytes(value);
+    const hs = [];
+    const ct = (opts.httpMetadata && opts.httpMetadata.contentType) || opts.contentType || (typeof value === "string" ? "text/plain;charset=UTF-8" : undefined);
+    if (ct) hs.push(["content-type", ct]);
+    const only = opts.onlyIf || {};
+    if (only.etagMatches !== undefined) hs.push(["if-match", `"${String(only.etagMatches).replace(/^"|"$/g, "")}"`]);
+    else if (only.etagDoesNotMatch === "*") hs.push(["if-none-match", "*"]);
+    const r = await objCall("PUT", keyPath(key), hs, bytes);
+    if (r.status === 412) return null;
+    if (r.status !== 200) throw objFailed("put", r);
+    const o = objectOf(key, r);
+    if (ct) o.httpMetadata = { contentType: ct };
+    o.size = bytes.length;
+    return o;
+  },
+  async delete(keys) {
+    for (const k of Array.isArray(keys) ? keys : [keys]) {
+      const r = await objCall("DELETE", keyPath(k), [], null);
+      if (r.status !== 204) throw objFailed("delete", r);
+    }
+  },
+  async list(opts = {}) {
+    const q = [];
+    if (opts.prefix) q.push(`prefix=${encodeURIComponent(opts.prefix)}`);
+    if (opts.cursor) q.push(`after=${encodeURIComponent(opts.cursor)}`);
+    if (opts.limit !== undefined) q.push(`limit=${Math.trunc(opts.limit)}`);
+    if (opts.delimiter !== undefined) q.push(`delimiter=${encodeURIComponent(opts.delimiter)}`);
+    const r = await objCall("GET", "/?" + q.join("&"), [], null);
+    if (r.status !== 200) throw objFailed("list", r);
+    const l = JSON.parse(dec.decode(r.body));
+    const out = {
+      objects: l.objects.map((o) => ({ key: o.key, size: o.size, etag: o.etag.replace(/^"|"$/g, ""), httpEtag: o.etag, uploaded: new Date(o.uploaded), httpMetadata: {} })),
+      delimitedPrefixes: l.prefixes,
+      truncated: l.truncated,
+    };
+    if (l.truncated) out.cursor = l.cursor;
+    return out;
+  },
+});
 
 // ---- DB: the function's databases (Lab's jsrt prelude, main 116e78e, its
 // transport the page's): tables of records and singletons.
@@ -521,9 +649,9 @@ const console = {
 export function makeEnv() {
   const vars = {};
   for (const k of (std.getenv("LAB_VARS") ?? "").split(",")) if (k) vars[k] = std.getenv(k) ?? "";
-  return Object.freeze(Object.assign(Object.create(null), vars, { DB, DATABASES, TABLES, SINGLETONS }));
+  return Object.freeze(Object.assign(Object.create(null), vars, { OBJECTS, DB, DATABASES, TABLES, SINGLETONS }));
 }
 
-Object.assign(globalThis, { TextEncoder, TextDecoder, URL, URLSearchParams, Headers, Request, Response, setTimeout, clearTimeout, crypto, console, call, fetch, DB, DATABASES, DbError });
+Object.assign(globalThis, { TextEncoder, TextDecoder, URL, URLSearchParams, Headers, Request, Response, setTimeout, clearTimeout, crypto, console, call, fetch, OBJECTS, DB, DATABASES, DbError });
 export const env = makeEnv();
 export { b64, unb64, dec };

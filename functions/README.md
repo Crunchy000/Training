@@ -48,13 +48,15 @@ tab shows each table's records and each singleton's state.
 * What a function asks of the platform it writes to a device file and reads
   the answer back: `/dev/lab/db` (the db link: a table's or a singleton's
   REST call, answered as Lab's db task answers), `/dev/lab/call` (an HTTP request for another function, run in
-  the same worker), `/dev/lab/respond`.
-* `lib/wasi_http.py` and `lib/lab_db.py` are Lab's own, with only their
-  transport changed (a Python handler may be `handle(request, env)`, with
-  `env.TABLES`, `env.DB`, `env.SINGLETONS` and `env.DATABASES` as JS's); `lib/prelude.js` gives JavaScript the same bindings in
-  the shape of Lab's jsrt prelude and a Cloudflare Worker's (`env.TABLES`,
-  `env.SINGLETONS`, `env.DATABASES.NAME`, `call`, `Request`, `Response`,
-  `URL`, ...).
+  the same worker), `/dev/lab/fetch`, `/dev/lab/obj` (below), `/dev/lab/respond`.
+* `lib/wasi_http.py`, `lib/lab_db.py` and `lib/lab_objects.py` are Lab's
+  own, with only their transport changed (a Python handler may be
+  `handle(request, env)`, with `env.TABLES`, `env.DB`, `env.SINGLETONS`,
+  `env.DATABASES` and `env.OBJECTS` as JS's). `lib/prelude.js` gives
+  JavaScript the same bindings in the shape of Lab's jsrt prelude and a
+  Cloudflare Worker's (`env.TABLES`, `env.SINGLETONS`,
+  `env.DATABASES.NAME`, `env.OBJECTS`, `call`, `fetch`, `Request`,
+  `Response`, `URL`, ...).
 * Tables and singletons are kept in Lab's native document store:
   `docstore/lab/` is Lab's `core/guest/linux/docstore` crate, its source
   unchanged, with the db task's `rest.rs`, `native.rs`, `wire.rs` and
@@ -77,9 +79,18 @@ tab shows each table's records and each singleton's state.
   Hono blog's `hono.js`). `http://USER:PASSWORD@NAME.lab.test/` sends
   Basic credentials, as curl's `-u` does. `crypto.subtle.digest` has
   SHA-256, which Hono's `basicAuth` uses.
-* Outgoing `fetch` and object storage are not simulated. A request for an
-  address outside `*.lab.test` (where a redirect leads) gets a page saying
-  where it would have gone.
+* Outgoing requests, object storage and tail functions, as Lab has them
+  (CAPABI.md: "Outgoing requests", "Object storage"; README: "Tail
+  functions"), for the examples: `fetch` (`fetch=N` on the line) through
+  `/dev/lab/fetch`, where the course's internet is the tenant's own
+  functions at `http://NAME.lab.test/` and anything else is
+  `destination-not-found`; `env.OBJECTS` / `lab_objects` (`obj=N`) through
+  `/dev/lab/obj`, the tenant's objects kept with the databases in
+  IndexedDB; and `tail=NAME`, the function's log posted to its tail as a
+  batch (`POST /tail`) after each request, where Lab waits up to a second.
+  A tail takes no requests from the browser, as Lab's gateway gives none.
+* A request from the browser for an address outside `*.lab.test` (where
+  a redirect leads) gets a page saying where it would have gone.
 
 `node functions/test.mjs _site` (after `docstore/build.sh` and `./site.sh`, with Playwright)
 checks every lesson's requests in Node and in Chromium.

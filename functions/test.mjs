@@ -124,6 +124,46 @@ for (const lang of ["python", "javascript"]) {
     const after = JSON.parse(text(ask(p, { url: "http://short.lab.test/api/links/training" })));
     report(made[1].slug === "1" && after.clicks === 1 && ask(p, S.tries[4]).headers.some(([k, v]) => k === "location" && v === "https://crunchy000.github.io/Training/"), `${lang} link shortener: a made-up slug, a redirect to the link, a click counted`, JSON.stringify([made, after]));
   }
+  for (const lang of ["python", "javascript"]) {
+    // The paste bin: a paste's text read back, its info, a delete with its token only.
+    const P = LESSONS.find((l) => l.id === "ex-paste-bin");
+    p.deploy(`paste-${lang}`, fnsOf(P, lang));
+    const made = JSON.parse(text(ask(p, { method: "POST", url: "http://paste.lab.test/api/pastes", body: JSON.stringify({ title: "t", text: "one\ntwo" }) })));
+    const got = text(ask(p, { url: `http://paste.lab.test/${made.id}` }));
+    const info = JSON.parse(text(ask(p, { url: `http://paste.lab.test/${made.id}/info` })));
+    const bad = ask(p, { method: "DELETE", url: `http://paste.lab.test/${made.id}?token=nope` }).status;
+    const del = ask(p, { method: "DELETE", url: `http://paste.lab.test/${made.id}?token=${made.deleteToken}` }).status;
+    const after = ask(p, { url: `http://paste.lab.test/${made.id}` }).status;
+    const objs = p.inspect()["object storage"] ?? {};
+    report(got === "one\ntwo" && info.object.size === 7 && info.lines === 2 && bad === 403 && del === 204 && after === 404 && !Object.keys(objs).includes(`pastes/${made.id}`), `${lang} paste bin: the text back from object storage, its info, deleted only with its token`, JSON.stringify([made, got, info, bad, del, after, objs]));
+
+    // The uptime checker: a check's chain, from status through probe and fetch to the tail and its webhook.
+    const U = LESSONS.find((l) => l.id === "ex-uptime-checker");
+    p.deploy(`uptime-${lang}`, fnsOf(U, lang));
+    const r = ask(p, U.tries[0]);
+    const kinds = r.trace.map((x) => `${x.kind}:${x.to ?? ""}`);
+    const alerts = JSON.parse(text(ask(p, { url: "http://status.lab.test/alerts" })));
+    report(kinds.includes("call:probe") && kinds.filter((k) => k === "fetch:site.lab.test").length >= 4 && r.trace.some((x) => x.kind === "fetch" && x.to === "example.com" && x.error) && kinds.includes("tail:alerts") && r.log.some((l) => l.fn === "site" && /webhook: http:\/\/site.lab.test\/down is down: 503/.test(l.text)) && alerts.length === 2,
+      `${lang} uptime checker: status calls probe, probe fetches (a redirect followed; outside the lab refused), its log goes to its tail, the tail posts to the webhook`, JSON.stringify([kinds, alerts, r.log.map((l) => l.text)]));
+  }
+  {
+    // The platform's rules for fetch, objects and tails, as Lab's.
+    p.deploy("rules2", [
+      { name: "f", lang: "javascript", files: { "app.js": `export default { async fetch(r, env) { const out = {}; try { await fetch("http://g.lab.test/"); } catch (e) { out.nofetch = e.code; } try { await env.OBJECTS.get("x"); } catch (e) { out.noobj = e.status; } return Response.json(out); } };` } },
+      { name: "g", lang: "javascript", fetch: 2, obj: 3, files: { "app.js": `export default { async fetch(r, env) { const out = {}; out.a = (await fetch("http://h.lab.test/")).status; out.b = (await fetch("http://h.lab.test/")).status; try { await fetch("http://h.lab.test/"); } catch (e) { out.third = e.code; } out.put = !!(await env.OBJECTS.put("k/1", "v")); out.again = await env.OBJECTS.put("k/1", "w", { onlyIf: { etagDoesNotMatch: "*" } }); out.list = (await env.OBJECTS.list({ prefix: "k/" })).objects.map((o) => o.key); try { await env.OBJECTS.head("k/1"); } catch (e) { out.fourth = e.status; } return Response.json(out); } };` } },
+      { name: "h", lang: "python", files: { "app.py": "def handle(request):\n    return 'h'\n" } },
+    ]);
+    const f = JSON.parse(text(ask(p, { url: "http://f.lab.test/" })));
+    const g = JSON.parse(text(ask(p, { url: "http://g.lab.test/" })));
+    report(f.nofetch === "HTTP-request-denied" && f.noobj === 403 && g.a === 200 && g.b === 200 && g.third === "HTTP-request-denied" && g.put === true && g.again === null && g.list.join() === "k/1" && g.fourth === 429, "fetch= and obj= are enforced, counted per request; a put with etagDoesNotMatch * never overwrites", JSON.stringify([f, g]));
+    p.deploy("rules3", [{ name: "o", lang: "python", obj: 5, files: { "app.py": "import lab_objects as o\ndef handle(request):\n    return {'keys': [x.key for x in o.list().objects]}\n" } }]);
+    report(JSON.parse(text(ask(p, { url: "http://o.lab.test/" }))).keys.length === 0, "another tenant sees none of a tenant's objects");
+    let threw = 0;
+    for (const bad of [[{ name: "a", tail: "b" }, { name: "b", tail: "a" }], [{ name: "a", tail: "a" }], [{ name: "a", tail: "b" }, { name: "b" }, { name: "c", calls: ["b"] }]]) {
+      try { p.deploy("bad", bad.map((x) => ({ lang: "python", files: { "app.py": "" }, ...x }))); } catch { threw++; }
+    }
+    report(threw === 3, "a tail with a tail, a function its own tail, and a call= naming a tail are refused", String(threw));
+  }
   {
     // A refund's transaction (the booth's): a delete of a ticket already gone fails it whole.
     p.deploy("refund", [{ name: "r", lang: "javascript", db: true, files: { "app.js": `export default { async fetch(q, env) { const e = await env.TABLES.Events.create({ Left: 0 }); const t = await env.TABLES.Tickets.create({ Buyer: "ada" }); const refund = () => env.DB.transaction([{ table: "Tickets", delete: [t.id] }, { table: "Events", update: [{ id: e.id, increment: { Left: 1 } }] }]); await refund(); let code; try { await refund(); } catch (x) { code = x.code; } return Response.json({ code, left: (await env.TABLES.Events.find(e.id)).fields.Left }); } };` } }]);

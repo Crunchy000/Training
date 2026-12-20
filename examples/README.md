@@ -17,8 +17,8 @@ Most of them also run in the browser, as lessons of the
 | 3 | [Blog on Hono](blog-hono/) | A real app with a framework: routes, HTML templates, middleware, forms, an admin area behind Basic auth | JS | Yes |
 | 4 | Blog on Flask | The same blog in Python, through the WSGI adapter | Python | After Flask lands on Lab |
 | 5 | [Ticket booth](ticket-booth/) | Transactions, `increment` with `when`, never overselling | JS, Python | Yes |
-| 6 | Paste bin | Object storage for bodies, a table for the index | JS, Python | Planned |
-| 7 | Uptime checker | `fetch`, `call()` between functions, a tail function | JS, Python | Planned |
+| 6 | [Paste bin](paste-bin/) | Object storage for the text, a table for the index, a put that never overwrites | JS, Python | Yes |
+| 7 | [Uptime checker](uptime-checker/) | Four functions: `call()` between them, outgoing `fetch`, a tail function that turns log lines into alerts, a shared database | JS, Python | Yes |
 
 The first ones use the low-level API: a plain handler, `fetch(request, env,
 ctx)` in JavaScript or `handle(request, env)` in Python, with no framework.
@@ -30,6 +30,9 @@ In both languages `env` has the same bindings:
 | Several calls, all or nothing | `env.DB.transaction([...])` | `env.DB.transaction([...])` |
 | Singletons | `env.SINGLETONS.counter("hits")` | `env.SINGLETONS.counter("hits")` |
 | A shared database the line names | `env.DATABASES.blog` | `env.DATABASES.blog` |
+| The tenant's object storage | `env.OBJECTS.put(key, value)` | `env.OBJECTS.put(key, value)` |
+| Another function (`call=`) | `call("probe", "/run")` | `wasi_http.call("probe", "/run")` |
+| An outgoing request (`fetch=`) | `fetch(url)` | `wasi_http.fetch(url)` |
 | Its environment (`env=` file) | `env.GREETING` | `env.GREETING` |
 
 Lab's own docs are the reference: `core/DOCSTORE.md` in the Lab repository

@@ -1,0 +1,7 @@
+# The tenant's line for the paste bin (one of these, for the language you
+# deploy). `db` gives it its own database (the table Pastes); `obj=20` lets
+# each request make up to 20 calls on the tenant's object storage, which
+# every function of tenant 20 shares (the node's objects task keeps it in
+# s3://BUCKET/PREFIX/20/).
+paste tenant=20 key=KEY code=/app db obj=20 jsrt paste
+paste tenant=20 key=KEY code=/app db obj=20 python /app/app.py

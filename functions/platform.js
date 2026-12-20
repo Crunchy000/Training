@@ -11,7 +11,14 @@
 //
 //   /dev/lab/db       the db link: tables' and singletons' REST calls (lab_db / env.TABLES)
 //   /dev/lab/call     an HTTP request for another function (call())
+//   /dev/lab/fetch    an outgoing request (fetch()): the course's internet
+//                     is the tenant's own functions, at http://NAME.lab.test/
+//   /dev/lab/obj      an object call (env.OBJECTS / lab_objects): the
+//                     tenant's object storage, kept as the store's bucket is
 //   /dev/lab/respond  the function's response
+//
+// A function whose line names a tail (`tail`) has its log posted to that
+// function after each request, as Lab's tail task posts it in batches.
 //
 // The answers are the wire answers Lab's db task and egress task give, so
 // the runtime libraries (lib/) are Lab's own, with only their transport
@@ -25,7 +32,7 @@
 import { WASI, File, Directory, OpenFile, PreopenDirectory, ConsoleStdout } from "../kubernetes/wasi-shim.js";
 
 const enc = new TextEncoder(), dec = new TextDecoder();
-export const LIMITS = { calls: 32, dbCalls: 32, batch: 100, depth: 8, body: 1 << 20 };
+export const LIMITS = { calls: 32, dbCalls: 32, batch: 100, depth: 8, body: 1 << 20, object: 8 << 20 };
 const NAME = /^[a-z0-9-]{1,64}$/;
 const OFLAGS_TRUNC = 8;
 
@@ -91,9 +98,12 @@ export function docstoreRunner(mod, saved) {
 // qjs, docstore }: docstore.wasm, Lab's native document store); `lib` the
 // runtime's files ({ "path": text } under /lab); `saved` what was kept
 // from before ({ STORE: the store's bucket }).
-export const STORE = "docstore";
+export const STORE = "docstore", OBJECTS = "objects";
 export function makePlatform({ programs, lib, saved = {} }) {
   const store = programs.docstore ? docstoreRunner(programs.docstore, saved[STORE]) : null;
+  // Object storage: "TENANT/KEY" -> { body (base64), type, etag, uploaded }.
+  const objects = new Map(saved[OBJECTS] ? Object.entries(JSON.parse(dec.decode(saved[OBJECTS]))) : []);
+  const dumpObjects = () => enc.encode(JSON.stringify(Object.fromEntries(objects)));
   const libTree = () => {
     const root = new Map();
     for (const [p, text] of Object.entries(lib)) {
@@ -104,7 +114,7 @@ export function makePlatform({ programs, lib, saved = {} }) {
     }
     return new Directory(root);
   };
-  let tenant = "default", fns = new Map();
+  let tenant = "default", fns = new Map(), tails = new Set();
 
   // A function's databases: [label, key], its first first.
   function databasesOf(fn) {
@@ -116,6 +126,9 @@ export function makePlatform({ programs, lib, saved = {} }) {
   function lineOf(fn) {
     const parts = [fn.name, `tenant=${tenant}`, fn.lang === "python" ? "python" : "jsrt"];
     if (fn.calls?.length) parts.push(`call=${fn.calls.join(",")}`);
+    if (fn.fetch) parts.push(`fetch=${fn.fetch}`);
+    if (fn.obj) parts.push(`obj=${fn.obj}`);
+    if (fn.tail) parts.push(`tail=${fn.tail}`);
     if (fn.vars && Object.keys(fn.vars).length) parts.push(`env=${fn.name}.env`);
     if (fn.db && fn.databases?.length) parts.push("db", `db=${fn.databases.join(",")}`);
     else if (fn.db) parts.push("db");
@@ -127,13 +140,16 @@ export function makePlatform({ programs, lib, saved = {} }) {
   // ({ status, headers, body }), with what it logged and did added to `ctx`.
   function run(fn, req, ctx) {
     const t0 = performance.now();
-    const counts = { calls: 0, db: 0 };
+    const counts = { calls: 0, db: 0, fetch: 0, obj: 0 };
     let response = null;
-    // Lines as they come, each with its function's name (as a log tail).
+    // Lines as they come, each with its function's name (as a log tail),
+    // and this run's own, with their times, for its tail.
+    const lines = [];
+    const push = (stream, text) => { ctx.log.push({ fn: fn.name, stream, text }); lines.push({ time: new Date().toISOString(), line: text }); };
     const log = (stream) => {
       let rest = "";
-      const f = (d) => { rest += dec.decode(d, { stream: true }); const lines = rest.split("\n"); rest = lines.pop(); for (const l of lines) ctx.log.push({ fn: fn.name, stream, text: l }); };
-      f.flush = () => { if (rest) ctx.log.push({ fn: fn.name, stream, text: rest }); rest = ""; };
+      const f = (d) => { rest += dec.decode(d, { stream: true }); const ls = rest.split("\n"); rest = ls.pop(); for (const l of ls) push(stream, l); };
+      f.flush = () => { if (rest) push(stream, rest); rest = ""; };
       return f;
     };
     const out = log("out"), err = log("err");
@@ -141,6 +157,8 @@ export function makePlatform({ programs, lib, saved = {} }) {
       ["respond", new Device((bytes) => { try { response = JSON.parse(dec.decode(bytes)); } catch { response = null; } return new Uint8Array(); })],
       ["db", new Device((bytes) => dbDevice(fn, bytes, counts, ctx))],
       ["call", new Device((bytes) => callDevice(fn, bytes, counts, ctx))],
+      ["fetch", new Device((bytes) => fetchDevice(fn, bytes, counts, ctx))],
+      ["obj", new Device((bytes) => objDevice(fn, bytes, counts, ctx))],
     ]);
     const app = new Map(Object.entries(fn.files).map(([k, v]) => [k, new File(enc.encode(v))]));
     const root = new Map([["app", new Directory(app)], ["lab", libTree()], ["dev", new Directory(new Map([["lab", new Directory(devices)]]))], ["tmp", new Directory(new Map())]]);
@@ -161,6 +179,8 @@ export function makePlatform({ programs, lib, saved = {} }) {
     }
     out.flush(); err.flush();
     const ms = Math.round(performance.now() - t0);
+    // How the run ended, for a tail: as the core's "[core] end OUTCOME" line says.
+    if (fn.tail) ctx.runs.push({ fn: fn.name, outcome: code === 0 ? "ok" : code === 134 ? "crash" : "exit", wall_us: ms * 1000, lines });
     if (!response) {
       if (code === 0) ctx.log.push({ fn: fn.name, stream: "err", text: `${fn.name}: the function ended without a response` });
       return { status: 500, headers: [["content-type", "text/plain; charset=utf-8"]], body: enc.encode("Internal Server Error\n"), ms };
@@ -204,6 +224,107 @@ export function makePlatform({ programs, lib, saved = {} }) {
     return jsonAnswer(r.body ?? { error: r.error, kind: "sql", code: r.code }, r.status ?? 400);
   }
 
+  // /dev/lab/fetch: "METHOD URL HTTP/1.1", headers, body, as Lab's egress
+  // task takes it (fetch= on the line, a count per request). The course
+  // reaches no other site, so its internet is the tenant's functions at
+  // http://NAME.lab.test/ (a tail's isn't public).
+  function fetchDevice(fn, bytes, counts, ctx) {
+    const t0 = performance.now();
+    const refuse = (code, why, to = "?") => { ctx.trace.push({ fn: fn.name, kind: "fetch", to, error: why }); return enc.encode(`LAB-ERR ${code} ${why}\r\n`); };
+    let m;
+    try { m = parseWire(bytes); } catch (e) { return refuse("HTTP-request-denied", e.message); }
+    const [method, target] = m.line.split(" ");
+    let u;
+    try { u = new URL(target); } catch { return refuse("HTTP-request-URI-invalid", `${target}: not a URL`); }
+    if (!fn.fetch) return refuse("HTTP-request-denied", "this function may make no outgoing requests (no fetch= on its tenant's line)", u.host);
+    if (++counts.fetch > fn.fetch) return refuse("HTTP-request-denied", `too many subrequests: this request has made all its tenant allows (fetch=${fn.fetch})`, u.host);
+    const name = u.hostname.endsWith(".lab.test") ? u.hostname.slice(0, -".lab.test".length) : null;
+    const callee = name && fns.get(name);
+    if (!callee || tails.has(name)) return refuse("destination-not-found", `${u.host}: the course's internet is this lesson's functions, at http://NAME.lab.test/`, u.host);
+    if (ctx.depth + 1 >= LIMITS.depth) return refuse("loop-detected", `a chain of more than ${LIMITS.depth} requests`, u.host);
+    const at = ctx.trace.length;
+    ctx.trace.push(null);
+    ctx.depth++;
+    const r = run(callee, { method, path: u.pathname + u.search, url: u.href, headers: [["host", u.host], ...m.headers.filter(([k]) => k !== "content-length" && k !== "host")], body: m.body }, ctx);
+    ctx.depth--;
+    ctx.trace[at] = { fn: fn.name, kind: "fetch", to: u.host, method, path: u.pathname + u.search, status: r.status, ms: Math.round(performance.now() - t0) };
+    return wireResponse(r.status, r.headers, r.body);
+  }
+
+  // /dev/lab/obj: one object call, as Lab's objects task takes it (obj= on
+  // the line): GET, HEAD, PUT (If-Match, If-None-Match: *) and DELETE
+  // /KEY, and GET /?prefix=&after=&limit=&delimiter= for a listing. Every
+  // function of the tenant shares its objects; no other tenant sees them.
+  function objDevice(fn, bytes, counts, ctx) {
+    const answer = (status, fields = [], body = new Uint8Array(), note) => {
+      ctx.trace.push({ fn: fn.name, kind: "obj", what: `${method} ${target}`, status, note, error: status >= 400 && status !== 404 && status !== 412 ? dec.decode(body) : undefined });
+      return wireResponse(status, fields, body);
+    };
+    let m, method = "?", target = "?";
+    try { m = parseWire(bytes); [method, target] = m.line.split(" "); } catch (e) { return answer(400, [], enc.encode(e.message)); }
+    if (!fn.obj) return answer(403, [], enc.encode("this function may not use object storage (no obj= on its tenant's line)"));
+    if (++counts.obj > fn.obj) return answer(429, [], enc.encode(`too many object calls: this request has made all its tenant allows (obj=${fn.obj})`));
+    const q = target.indexOf("?"), path = q < 0 ? target : target.slice(0, q);
+    const header = (k) => m.headers.find(([h]) => h === k)?.[1];
+    if (path === "/" && method === "GET") {
+      const p = new URLSearchParams(q < 0 ? "" : target.slice(q + 1));
+      const prefix = p.get("prefix") ?? "", after = p.get("after") ?? "", delim = p.get("delimiter"), limit = Math.min(Math.max(+(p.get("limit") ?? 1000) || 1000, 1), 1000);
+      const mine = [...objects.keys()].filter((k) => k.startsWith(`${tenant}/`)).map((k) => k.slice(tenant.length + 1)).filter((k) => k.startsWith(prefix) && k > after).sort();
+      const out = { objects: [], prefixes: [], truncated: false };
+      for (const k of mine) {
+        if (out.objects.length + out.prefixes.length >= limit) { out.truncated = true; break; }
+        const rest = k.slice(prefix.length), d = delim ? rest.indexOf(delim) : -1;
+        if (d >= 0) { const pre = prefix + rest.slice(0, d + delim.length); if (!out.prefixes.includes(pre)) out.prefixes.push(pre); out.cursor = k; continue; }
+        const o = objects.get(`${tenant}/${k}`);
+        out.objects.push({ key: k, size: atob(o.body).length, etag: `"${o.etag}"`, uploaded: o.uploaded });
+        out.cursor = k;
+      }
+      if (!out.truncated) delete out.cursor;
+      return answer(200, [["content-type", "application/json"]], enc.encode(JSON.stringify(out)), `${out.objects.length} objects`);
+    }
+    let key;
+    try { key = path.slice(1).split("/").map(decodeURIComponent).join("/"); } catch { return answer(400, [], enc.encode("a key is UTF-8")); }
+    if (!key || key.length > 1024 || /[\x00-\x1f\x7f\\]/.test(key) || key.split("/").slice(0, key.endsWith("/") ? -1 : undefined).some((s) => s === "" || s === "." || s === "..")) return answer(400, [], enc.encode(`${key}: a key is 1 to 1024 bytes, no control character or \\, and no empty, . or .. part`));
+    const id = `${tenant}/${key}`, o = objects.get(id);
+    const fields = (x) => [["etag", `"${x.etag}"`], ["size", String(atob(x.body).length)], ...(x.type ? [["content-type", x.type]] : []), ["last-modified", new Date(x.uploaded).toUTCString()]];
+    if (method === "GET" || method === "HEAD") return o ? answer(200, fields(o), method === "GET" ? unb64(o.body) : new Uint8Array()) : answer(404);
+    if (method === "DELETE") { if (objects.delete(id)) ctx.dirty.add(OBJECTS); return answer(204); }
+    if (method === "PUT") {
+      if (m.body.length > LIMITS.object) return answer(413, [], enc.encode(`an object is at most ${LIMITS.object >> 20} MiB`));
+      const im = header("if-match"), inm = header("if-none-match");
+      if ((inm === "*" && o) || (im !== undefined && (!o || im.replace(/"/g, "") !== o.etag))) return answer(412);
+      // An ETag of its bytes, as S3's is (MD5 there; a hash of our own here).
+      let h = 0x811c9dc5;
+      for (const b of m.body) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+      const x = { body: b64(m.body), type: header("content-type"), etag: `${h.toString(16).padStart(8, "0")}${m.body.length.toString(16)}`, uploaded: new Date().toISOString() };
+      objects.set(id, x);
+      ctx.dirty.add(OBJECTS);
+      return answer(200, fields(x).filter(([k]) => k !== "content-type"), new Uint8Array(), `${m.body.length} bytes`);
+    }
+    return answer(405);
+  }
+
+  // A tailed function's log, posted to its tail after each request, as
+  // Lab's tail task posts a batch: POST /tail, X-Lab-Tail: the function,
+  // its lines grouped by run (core/README.md, "Tail functions"). On Lab a
+  // batch goes once its first line has waited flush_ms (1 s), or 64 KiB.
+  function deliverTails(ctx) {
+    const by = new Map();
+    for (const r of ctx.runs) { if (!by.has(r.fn)) by.set(r.fn, []); by.get(r.fn).push(r); }
+    for (const [name, runs] of by) {
+      const f = fns.get(name), tail = fns.get(f.tail);
+      if (!tail) continue;
+      const events = runs.map((r) => ({ run: ++runSeq, outcome: r.outcome, cpu_us: r.wall_us, wall_us: r.wall_us, error: null, logs: r.lines.map((l) => { const o = { time: l.time, offset: offsets.get(name) ?? 0, core: false, line: l.line }; offsets.set(name, o.offset + enc.encode(l.line).length + 1); return o; }) }));
+      const body = enc.encode(JSON.stringify({ function: name, dropped_lines: 0, lost_bytes: 0, events }));
+      const t0 = performance.now(), at = ctx.trace.length;
+      ctx.trace.push(null);
+      const r = run(tail, { method: "POST", path: "/tail", url: `http://${tail.name}.lab.test/tail`, headers: [["host", `${tail.name}.lab.test`], ["content-type", "application/json"], ["x-lab-tail", name], ["content-length", String(body.length)]], body }, ctx);
+      ctx.trace[at] = { fn: name, kind: "tail", to: tail.name, method: "POST", path: "/tail", status: r.status, ms: Math.round(performance.now() - t0), note: `${events.reduce((a, e) => a + e.logs.length, 0)} lines` };
+    }
+  }
+  let runSeq = 0;
+  const offsets = new Map();
+
   // /dev/lab/call: "METHOD http://NAME/path HTTP/1.1", headers, body.
   function callDevice(fn, bytes, counts, ctx) {
     const refuse = (code, why, to = "?") => { ctx.trace.push({ fn: fn.name, kind: "call", to, error: why }); return enc.encode(`LAB-ERR ${code} ${why}\r\n`); };
@@ -231,11 +352,15 @@ export function makePlatform({ programs, lib, saved = {} }) {
     deploy(name, list) {
       tenant = name;
       fns = new Map(list.map((f) => [f.name, f]));
+      // As Lab's boot checks: a tail is another function of the tenant, with no tail of its own.
+      tails = new Set(list.filter((f) => f.tail).map((f) => f.tail));
+      for (const f of list) if (f.tail && (!fns.has(f.tail) || f.tail === f.name || fns.get(f.tail).tail)) throw new Error(`${f.name}: tail=${f.tail} must name another of the tenant's functions, one with no tail of its own`);
+      for (const f of list) for (const c of f.calls ?? []) if (tails.has(c)) throw new Error(`${f.name}: call=${c} names a tail function, which takes no calls`);
       return list.map((f) => ({ name: f.name, line: lineOf(f) }));
     },
     // A request from the browser: { method, url, headers: [[k, v]], body }.
     request({ method = "GET", url, headers = [], body = new Uint8Array() }) {
-      const ctx = { log: [], trace: [], dirty: new Set(), depth: 0 };
+      const ctx = { log: [], trace: [], dirty: new Set(), depth: 0, runs: [] };
       const u = new URL(url);
       const name = u.hostname.endsWith(".lab.test") ? u.hostname.slice(0, -".lab.test".length) : null;
       const fn = name && fns.get(name);
@@ -245,6 +370,9 @@ export function makePlatform({ programs, lib, saved = {} }) {
         // course reaches no other site, so it says where it would have gone.
         const esc = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
         r = { status: 200, headers: [["content-type", "text/html; charset=utf-8"]], body: enc.encode(`<!doctype html><title>Outside the lab</title><body style="font:15px/1.5 system-ui,sans-serif;margin:2rem;color:#333"><h2 style="margin:0 0 .5rem">Outside the lab</h2><p>This browser only reaches the lesson's functions. On the internet it would now open <a href="${esc(u.href)}">${esc(u.href)}</a>.</p>`), ms: 0 };
+      } else if (fn && tails.has(name)) {
+        // The gateway reaches no tail: only the tail task does.
+        r = { status: 404, headers: [["content-type", "application/json"]], body: enc.encode(JSON.stringify({ error: `${name} is a tail function: it takes its functions' logs, not requests` })), ms: 0 };
       } else if (!fn) {
         const known = [...fns.keys()].map((n) => `http://${n}.lab.test/`);
         r = { status: 404, headers: [["content-type", "application/json"]], body: enc.encode(JSON.stringify({ error: `no function at ${u.host}`, functions: known })), ms: 0 };
@@ -255,8 +383,10 @@ export function makePlatform({ programs, lib, saved = {} }) {
         u.username = ""; u.password = "";
         r = run(fn, { method: method.toUpperCase(), path: u.pathname + u.search, url: u.href, headers: [["host", u.host], ...hs, ...(body.length ? [["content-length", String(body.length)]] : [])], body }, ctx);
       }
+      if (ctx.runs.length) deliverTails(ctx);
       const save = {};
-      if (ctx.dirty.size) save[STORE] = store.dump();
+      if (ctx.dirty.has(STORE)) save[STORE] = store.dump();
+      if (ctx.dirty.has(OBJECTS)) save[OBJECTS] = dumpObjects();
       return { ...r, log: ctx.log, trace: ctx.trace, save };
     },
     // Every database of the tenant: { label: { tables: { name: [record,
@@ -284,6 +414,9 @@ export function makePlatform({ programs, lib, saved = {} }) {
         }
         out[label] = v;
       }
+      // The tenant's object storage, if any function has obj= and it holds anything.
+      const mine = [...objects.entries()].filter(([k]) => k.startsWith(`${tenant}/`));
+      if (mine.length) out["object storage"] = Object.fromEntries(mine.map(([k, o]) => [k.slice(tenant.length + 1), { size: atob(o.body).length, type: o.type ?? null, etag: o.etag, uploaded: o.uploaded }]));
       return out;
     },
     // Forget the tenant's databases: { gone: keys to delete, save: { key: bytes } to keep }.
@@ -295,6 +428,8 @@ export function makePlatform({ programs, lib, saved = {} }) {
         for (const d of store.call({ op: "databases" }).databases ?? []) if (d.startsWith(`${tenant}/`)) store.call({ op: "drop", db: d });
         save[STORE] = store.dump();
       }
+      for (const k of [...objects.keys()]) if (k.startsWith(`${tenant}/`)) objects.delete(k);
+      save[OBJECTS] = dumpObjects();
       return { gone, save };
     },
   };
