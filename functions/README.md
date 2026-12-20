@@ -1,21 +1,29 @@
-# Functions, durable objects and D1
+# Functions, documents and durable objects
 
 **Live:** <https://crunchy000.github.io/Training/functions/>
 
 A course on Lab's functions platform (Lab's `core/CAPABI.md`: "Calls
-between functions", "Databases"), simulated in the browser. Nine lessons,
-each in Python and in JavaScript:
+between functions", "Databases"), simulated in the browser. Six lessons, each in Python and in JavaScript:
 
 1. A function: `handle(request)` / `fetch(request, env, ctx)`
 2. Routes, methods and status codes
 3. Calling another function: `call(...)` and `call=` on the tenant line
-4. A durable object: the function's own database (`db`)
-5. A to-do list API on it (`prepare`, `bind`, `all`, `first`, `run`, `meta`)
-6. Batches: all or nothing (`batch`, `DbError`, no `BEGIN`)
-7. D1: databases shared by functions (`db=NAME`, `exec` migrations)
-8. One object per name: chat rooms (a function that owns the state)
-9. Documents: JSON with no schema (`env.DOCS`, `collection`: MongoDB's
-   filters and updates, `_id`, indexes, in the same databases)
+4. Documents: JSON with no schema (`env.DOCS`, `collection`: MongoDB's
+   filters and updates, `_id`, indexes)
+5. SQL over documents (prototype): `lab_db.docs_sql` / `env.DOCS.sql`, a
+   read-only SELECT on one collection, as Atlas SQL (`docsql.js`)
+6. Durable objects on documents (prototype): `do=NS:CLASS`, a stub per
+   name whose calls run one at a time, its state one document (`lab_do.py`,
+   `env.NS.get(name)`)
+
+The SQLite lessons (a function's own database, a to-do API, batches, shared
+D1-style databases, chat rooms) are set aside: `hidden: true` in
+`lessons.js` keeps them, and their checks still run in Node; delete that
+line to bring one back.
+
+The two prototypes follow the shapes proposed for Lab (SQL over documents
+like Atlas SQL; durable objects whose state is a document); they are not on
+Lab yet, so their names may change to match it.
 
 Requests go through a browser (the Kubernetes course's, `../kubernetes/web/kube/browser.js`)
 with a method and a body for APIs; JSON answers are pretty-printed and fold,

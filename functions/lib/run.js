@@ -6,9 +6,38 @@
 // response from the device /dev/lab/respond. A handler that throws is a
 // 500, with the error in the log.
 /* global std */
-import { env, b64, unb64 } from "/lab/prelude.js";
+import { makeEnv, b64, unb64, DurableObjectState } from "/lab/prelude.js";
 
 const r = JSON.parse(std.in.readAsString());
+const env = makeEnv(r.objects ?? []);
+function respond(res) {
+  const f = std.open("/dev/lab/respond", "w");
+  f.puts(JSON.stringify({ status: res.status, headers: [...res.headers], body: b64(res.body ?? new Uint8Array()) }));
+  f.close();
+}
+
+// A durable object's method (a PROTOTYPE): the class named on the line,
+// made with the object's state, and the method called; its result goes
+// back to the caller as JSON.
+if (r.rpc) {
+  const { cls, name, method, args, db } = r.rpc;
+  let out;
+  try {
+    const mod = await import("/app/app.js");
+    const C = mod[cls];
+    if (typeof C !== "function") throw new TypeError(`app.js exports no class ${cls} (do=...:${cls} on the line)`);
+    const obj = new C(new DurableObjectState(name, db), env);
+    if (method === "constructor" || method.startsWith("_") || typeof obj[method] !== "function") throw new TypeError(`${cls} has no method ${method}`);
+    const v = await obj[method](...args);
+    out = { result: v === undefined ? null : JSON.parse(JSON.stringify(v)) };
+  } catch (e) {
+    console.error(`Uncaught ${e?.name ?? "Error"}: ${e?.message ?? e}`);
+    out = { error: `${e?.name ?? "Error"}: ${e?.message ?? e}`, code: e?.code ?? "LAB_DO_FAILED" };
+  }
+  respond(new Response(JSON.stringify(out), { status: out.error ? 500 : 200 }));
+  std.exit(0);
+}
+
 const request = new Request(`http://${r.headers.find(([k]) => k === "host")?.[1] ?? "localhost"}${r.path}`, {
   method: r.method,
   headers: r.headers,
@@ -16,12 +45,6 @@ const request = new Request(`http://${r.headers.find(([k]) => k === "host")?.[1]
 });
 const waits = [];
 const ctx = { waitUntil(p) { waits.push(p); }, passThroughOnException() {} };
-
-function respond(res) {
-  const f = std.open("/dev/lab/respond", "w");
-  f.puts(JSON.stringify({ status: res.status, headers: [...res.headers], body: b64(res.body ?? new Uint8Array()) }));
-  f.close();
-}
 
 let res;
 try {

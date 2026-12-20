@@ -18,6 +18,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const site = resolve(process.argv[2] ?? "_site");
 const require = createRequire(join(here, "../kubernetes/package.json"));
 const { LESSONS } = await import(pathToFileURL(join(site, "functions/lessons.js")));
+const VISIBLE = LESSONS.filter((l) => !l.hidden);   // the page's lessons (hidden ones are checked in Node only)
 const { makePlatform, runBatch, docsRunner } = await import(pathToFileURL(join(site, "functions/platform.js")));
 const enc = new TextEncoder(), dec = new TextDecoder();
 
@@ -28,7 +29,7 @@ const report = (ok, what, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
 const EXPECT = {
   hello: [200, 200], routes: [200, 200, 404, 201, 400], calls: [200, 200, 200], counter: [200, 200, 200],
   todos: [201, 201, 200, 200, 204], batch: [200, 200, 409, 500], d1: [201, 201, 409, 200], rooms: [201, 201, 201, 200, 400],
-  docs: [201, 201, 200, 200, 409, 200],
+  docs: [201, 201, 200, 200, 409, 200], docsql: [200, 200, 200, 200, 200, 400, 400], objects: [200, 200, 200, 200, 200, 200],
 };
 const KEY = { python: "py", javascript: "js" }, FILE = { python: "app.py", javascript: "app.js" };
 
@@ -100,6 +101,18 @@ for (const lang of ["python", "javascript"]) {
     report(runBatch(d, [{ docs: "c", find: {}, sql: "SELECT 1" }], docs).code === "LAB_DOC_QUERY", "an entry is SQL or a document call, not both");
   }
   {
+    // SQL over documents, and durable objects (prototypes).
+    p.deploy("protos", [
+      { name: "q", lang: "javascript", db: true, files: { "app.js": `export default { async fetch(r, env) { await env.DOCS.c.insertMany([{ _id: "a", n: 1, t: ["x", "y"] }, { _id: "b", n: 2, t: ["y"] }]); return Response.json({ all: await env.DOCS.sql("SELECT * FROM c ORDER BY n"), y: await env.DOCS.sql("SELECT COUNT(*) AS k FROM c, UNNEST(t) AS e WHERE e = ?", "y"), show: await env.DOCS.sql("SHOW COLLECTIONS") }); } };` } },
+      { name: "o", lang: "python", objects: { BOX: "Box" }, files: { "app.py": `import lab_do\nclass Box(lab_do.DurableObject):\n    def loop(self):\n        return BOX.get(self.state.id).loop()\nBOX = lab_do.namespace("BOX")\nOTHER = lab_do.namespace("OTHER")\ndef handle(request):\n    out = {}\n    for k, f in [("busy", lambda: BOX.get("x").loop()), ("unbound", lambda: OTHER.get("x").loop()), ("nomethod", lambda: BOX.get("x").nope())]:\n        try:\n            f()\n        except lab_do.ObjectError as e:\n            out[k] = e.code\n    return out\n` } },
+    ]);
+    const qr = JSON.parse(text(ask(p, { url: "http://q.lab.test/" })));
+    report(qr.all?.[0]?._id === "a" && qr.all[1].t.length === 1 && qr.y?.[0]?.k === 2 && qr.show?.[0]?.collection === "c", "SQL over documents: SELECT * gives documents, UNNEST a row for each element, SHOW COLLECTIONS", JSON.stringify(qr));
+    const orr = ask(p, { url: "http://o.lab.test/" });
+    const oj = JSON.parse(text(orr));
+    report(oj.unbound === "LAB_DO" && oj.nomethod === "LAB_DO_FAILED" && oj.busy === "LAB_DO_BUSY" && orr.trace.some((t) => t.kind === "do" && /one at a time/.test(t.error ?? "")), "durable objects: a call to itself waits on itself and is refused; an unbound namespace and a missing method fail", JSON.stringify(oj) + JSON.stringify(orr.trace.filter((t) => t.kind === "do")));
+  }
+  {
     // A shared database's collection, from both languages.
     p.deploy("docs-shared", [
       { name: "w", lang: "python", databases: ["shop"], files: { "app.py": `import lab_db as db\ndef handle(request):\n    db.database("shop").collection("orders").insert_one({"sku": "pear", "n": 2})\n    return {"ok": True}\n` } },
@@ -154,8 +167,8 @@ async function tryAt(k) {
   return page.textContent(".br-st");
 }
 for (const lang of ["python", "javascript"]) {
-  for (let i = 0; i < LESSONS.length; i++) {
-    const L = LESSONS[i];
+  for (let i = 0; i < VISIBLE.length; i++) {
+    const L = VISIBLE[i];
     await page.evaluate(([l, k]) => window.__fn.open(l, k), [lang, i]);
     await page.click(".ptabs [data-p='log']");
     const got = [];
@@ -186,20 +199,22 @@ for (const lang of ["python", "javascript"]) {
   await idle();
   report(/^201/.test(await page.textContent(".br-st")) && /Typed/.test(await frame().locator(".tree").textContent()), "a POST with a JSON body from the bar", await page.textContent(".br-st"));
 
-  await page.evaluate(() => window.__fn.open("python", 3));
+  const objects = VISIBLE.findIndex((l) => l.id === "objects");
+  await page.evaluate((k) => window.__fn.open("python", k), objects);
   await page.click("#reset-data");
   await page.waitForFunction(() => /empty again/.test(document.getElementById("status").textContent));
-  await tryAt(0); await tryAt(0);
+  await tryAt(0); await tryAt(2);
+  report(/→ POSTS\.get\("hello"\)\.like\("grace"\)/.test(await page.textContent("#p-log")), "the Log shows a durable object's call", await page.textContent("#p-log"));
   await page.click(".ptabs [data-p='db']");
   await page.waitForTimeout(300);
   const dbf = page.frameLocator("#db-frame");
-  report(/visits/.test(await dbf.locator(".tree").textContent()), "the Databases tab shows the function's tables", await dbf.locator("body").textContent());
+  report(/POSTS \(durable objects\)/.test(await dbf.locator(".tree").textContent()) && /grace/.test(await dbf.locator(".tree").textContent()), "the Databases tab shows each object's document", await dbf.locator("body").textContent());
   await page.waitForTimeout(500);
   await page.reload();
   await page.waitForFunction(() => window.__fn?.editor, null, { timeout: 30_000 });
   await page.evaluate(() => window.__fn.ready());
-  await tryAt(0);
-  report(/"visits"/.test(await frame().locator(".tree").textContent()) && (await frame().locator("pre.raw").textContent()).includes('"visits": 3'), "a function's database is kept across a reload", await frame().locator("pre.raw").textContent());
+  await tryAt(4);
+  report((await frame().locator("pre.raw").textContent()).includes('"likes": 2'), "a durable object's state is kept across a reload", await frame().locator("pre.raw").textContent());
 }
 {
   // An edit runs, and is kept; an endless loop is stopped.

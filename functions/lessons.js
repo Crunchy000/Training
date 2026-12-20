@@ -2,7 +2,9 @@
 // functions, in Python and in JavaScript, with requests to try in the
 // browser. `fns[].db` is `db` on the function's tenant line (its own
 // database: a durable object), `databases` is `db=NAME,...` (shared ones,
-// as D1's are), `calls` is `call=NAME,...`.
+// as D1's are), `calls` is `call=NAME,...`, `objects` is `do=NS:CLASS,...`
+// (durable objects, a prototype). A lesson with `hidden` is kept but not
+// shown.
 export const LESSONS = [
   {
     id: "hello",
@@ -207,6 +209,7 @@ export default {
   },
   {
     id: "counter",
+    hidden: true,   // SQLite lessons: set aside for now (matt, 2026-12-20), kept to bring back
     title: "A durable object: the function's own database",
     text: `<p>A function runs from scratch for every request, so a variable cannot count visits. State lives in a database. With <code>db</code> on its tenant line, a function has <b>its own SQLite database</b>: in Python <code>import lab_db as db</code>, in JavaScript <code>env.DB</code>. The calls are D1's: <code>prepare(sql)</code>, <code>bind(...)</code>, then <code>run()</code>, <code>all()</code>, <code>first()</code> or <code>raw()</code>.</p>
 <p>This is what Cloudflare calls a <b>Durable Object</b>: one owner of its own SQLite, which every request goes through. On Lab the node that holds the database's lease runs it in-process, one writer at a time, and streams each commit to object storage, so another node can take over with nothing lost.</p>
@@ -264,6 +267,7 @@ def handle(request):
   },
   {
     id: "todos",
+    hidden: true,   // SQLite lessons: set aside for now (matt, 2026-12-20), kept to bring back
     title: "A to-do list API",
     text: `<p>A whole API on the function's own database: list, add, change and remove to-dos. Each answer is JSON.</p>
 <ul><li><code>all()</code> gives <code>results</code>, a list of rows (dicts in Python, objects in JavaScript), and <code>meta</code>.</li>
@@ -383,6 +387,7 @@ export default {
   },
   {
     id: "batch",
+    hidden: true,   // SQLite lessons: set aside for now (matt, 2026-12-20), kept to bring back
     title: "Batches: all or nothing",
     text: `<p>Moving money is two writes: take from one account, add to the other. If the second failed after the first, money would vanish. <code>batch([...])</code> runs several statements as <b>one transaction</b>: either all of them are kept, or none.</p>
 <p>A function cannot run <code>BEGIN</code> itself (try <code>/begin</code>: the answer is a 500, and the log says why). Lab holds no transaction open between calls, so a batch is the unit of all-or-nothing. A failed batch raises <code>DbError</code>; its <code>kind</code> is <code>"sql"</code> for the statements' own error (here, the <code>CHECK</code> that a balance never goes below zero), and nothing of it was kept.</p>
@@ -470,6 +475,7 @@ def handle(request):
   },
   {
     id: "d1",
+    hidden: true,   // SQLite lessons: set aside for now (matt, 2026-12-20), kept to bring back
     title: "D1: a database shared by functions",
     text: `<p>A function's own database belongs to it alone. When several functions need the same data, the tenant has <b>named databases</b>, as Cloudflare's D1 databases are: <code>db=users</code> on a function's line lets it use the database <code>users</code>, in Python as <code>lab_db.database("users")</code> and in JavaScript as <code>env.DATABASES.users</code>. Lab sends each call to the node that holds that database, from wherever the function runs.</p>
 <p>Here <code>signup</code> adds people to <code>users</code> and <code>directory</code> reads them. <code>exec(sql)</code> runs a migration: several statements, no parameters, in one transaction. A UNIQUE email turns a second signup into a 409.</p>
@@ -576,6 +582,7 @@ def handle(request):
   },
   {
     id: "rooms",
+    hidden: true,   // SQLite lessons: set aside for now (matt, 2026-12-20), kept to bring back
     title: "One object per name: chat rooms",
     text: `<p>A Durable Object is usually one <b>per name</b>: a room, a user, a document. Every request for that name goes to the same object, so it can keep that name's state consistent without locks.</p>
 <p>On Lab, make that a function that owns the state, and have the others <code>call</code> it with the name in the path. Here <code>chat</code> is the public API; it checks the message and calls <code>room</code>, which keeps every room's messages in its own database, keyed by the room's name. Only <code>room</code> writes them, so it decides the order.</p>
@@ -806,7 +813,194 @@ export default {
       { method: "POST", url: "http://books.lab.test/books", body: `{"_id": "left-hand", "title": "The Left Hand of Darkness, again"}` },
       { url: "http://books.lab.test/books?min_rating=4" },
     ],
+  },  {
+    id: "docsql",
+    title: "SQL over documents",
+    text: `<p>Documents have no schema, but you can still ask them questions in SQL. <b>SQL over documents</b> reads one collection as if it were a table: each field path is a column (<code>author.name</code>, <code>tags[0]</code>), and <code>*</code> is the whole document. It is read-only, as Atlas SQL is: writes go through the document API.</p>
+<ul><li><code>WHERE</code>, <code>ORDER BY</code>, <code>LIMIT</code> and <code>OFFSET</code>, with <code>?</code> for values.</li>
+<li><code>GROUP BY</code> with <code>COUNT</code>, <code>SUM</code>, <code>AVG</code>, <code>MIN</code> and <code>MAX</code>, and <code>HAVING</code>.</li>
+<li><code>UNNEST(tags) AS tag</code> gives a row for each element of a list.</li>
+<li><code>DESCRIBE books</code> lists the columns, found by sampling the documents; <code>SHOW COLLECTIONS</code> lists the collections.</li>
+<li>No joins, no subqueries, no <code>INSERT</code>, <code>UPDATE</code> or <code>DELETE</code>: each fails with the code <code>LAB_DOC_SQL</code>. For joins and relational schemas, use SQLite.</li></ul>
+<p>In Python it is <code>lab_db.docs_sql(sql, *values)</code>, in JavaScript <code>env.DOCS.sql(sql, ...values)</code>: a list of rows. The Log shows the SQLite each query became. <b>This is a prototype</b> of an API Lab is building, so its names may change.</p>
+<p>Try the fixed reports, then write your own query in the address bar after <code>/sql?q=</code>.</p>`,
+    fns: [{
+      name: "reports",
+      db: true,
+      py: `import lab_db as db
+
+books = db.collection("books")
+if books.count_documents() == 0:          # the first request fills the shelf
+    books.insert_many([
+        {"_id": "dune", "title": "Dune", "author": {"name": "Frank Herbert", "born": 1920}, "year": 1965, "tags": ["sf", "classic"], "rating": 5},
+        {"_id": "left-hand", "title": "The Left Hand of Darkness", "author": {"name": "Ursula K. Le Guin", "born": 1929}, "year": 1969, "tags": ["sf", "classic"], "rating": 4},
+        {"_id": "earthsea", "title": "A Wizard of Earthsea", "author": {"name": "Ursula K. Le Guin", "born": 1929}, "year": 1968, "tags": ["fantasy", "classic"], "rating": 5},
+        {"_id": "piranesi", "title": "Piranesi", "author": {"name": "Susanna Clarke", "born": 1959}, "year": 2020, "tags": ["fantasy"], "rating": 5},
+        {"_id": "strange", "title": "Jonathan Strange & Mr Norrell", "author": {"name": "Susanna Clarke", "born": 1959}, "year": 2004, "tags": ["fantasy", "history"], "rating": 4},
+        {"_id": "klara", "title": "Klara and the Sun", "author": {"name": "Kazuo Ishiguro", "born": 1954}, "year": 2021, "tags": ["sf"], "pages": 303},
+    ])
+
+REPORTS = {
+    "/describe": ("DESCRIBE books", []),
+    "/since/2000": ("SELECT title, author.name, year FROM books WHERE year >= ? ORDER BY year", [2000]),
+    "/authors": ("SELECT author.name AS author, COUNT(*) AS books, AVG(rating) AS rating "
+                 "FROM books GROUP BY author.name HAVING books > 1 ORDER BY rating DESC", []),
+    "/tags": ("SELECT tag, COUNT(*) AS books FROM books, UNNEST(tags) AS tag "
+              "GROUP BY tag ORDER BY books DESC, tag", []),
+}
+
+
+def handle(request):
+    if request.path == "/sql":
+        sql, values = request.query.get("q", "SELECT * FROM books LIMIT 2"), []
+    elif request.path in REPORTS:
+        sql, values = REPORTS[request.path]
+    else:
+        return {"try": ["/sql?q=SELECT ...", *REPORTS]}, 404
+    try:
+        rows = db.docs_sql(sql, *values)
+    except db.DbError as e:
+        return {"sql": sql, "error": str(e), "code": e.code}, 400
+    return {"sql": sql, "count": len(rows), "rows": rows}
+`,
+      js: `const BOOKS = [
+  { _id: "dune", title: "Dune", author: { name: "Frank Herbert", born: 1920 }, year: 1965, tags: ["sf", "classic"], rating: 5 },
+  { _id: "left-hand", title: "The Left Hand of Darkness", author: { name: "Ursula K. Le Guin", born: 1929 }, year: 1969, tags: ["sf", "classic"], rating: 4 },
+  { _id: "earthsea", title: "A Wizard of Earthsea", author: { name: "Ursula K. Le Guin", born: 1929 }, year: 1968, tags: ["fantasy", "classic"], rating: 5 },
+  { _id: "piranesi", title: "Piranesi", author: { name: "Susanna Clarke", born: 1959 }, year: 2020, tags: ["fantasy"], rating: 5 },
+  { _id: "strange", title: "Jonathan Strange & Mr Norrell", author: { name: "Susanna Clarke", born: 1959 }, year: 2004, tags: ["fantasy", "history"], rating: 4 },
+  { _id: "klara", title: "Klara and the Sun", author: { name: "Kazuo Ishiguro", born: 1954 }, year: 2021, tags: ["sf"], pages: 303 },
+];
+
+const REPORTS = {
+  "/describe": ["DESCRIBE books", []],
+  "/since/2000": ["SELECT title, author.name, year FROM books WHERE year >= ? ORDER BY year", [2000]],
+  "/authors": ["SELECT author.name AS author, COUNT(*) AS books, AVG(rating) AS rating " +
+               "FROM books GROUP BY author.name HAVING books > 1 ORDER BY rating DESC", []],
+  "/tags": ["SELECT tag, COUNT(*) AS books FROM books, UNNEST(tags) AS tag " +
+            "GROUP BY tag ORDER BY books DESC, tag", []],
+};
+
+export default {
+  async fetch(request, env) {
+    const books = env.DOCS.books;
+    if ((await books.countDocuments()) === 0) await books.insertMany(BOOKS);  // the first request fills the shelf
+
+    const url = new URL(request.url);
+    let sql, values;
+    if (url.pathname === "/sql") [sql, values] = [url.searchParams.get("q") ?? "SELECT * FROM books LIMIT 2", []];
+    else if (REPORTS[url.pathname]) [sql, values] = REPORTS[url.pathname];
+    else return Response.json({ try: ["/sql?q=SELECT ...", ...Object.keys(REPORTS)] }, { status: 404 });
+
+    try {
+      const rows = await env.DOCS.sql(sql, ...values);
+      return Response.json({ sql, count: rows.length, rows });
+    } catch (e) {
+      return Response.json({ sql, error: e.message, code: e.code }, { status: 400 });
+    }
+  },
+};
+`,
+    }],
+    tries: [
+      { url: "http://reports.lab.test/describe" },
+      { url: "http://reports.lab.test/since/2000" },
+      { url: "http://reports.lab.test/authors" },
+      { url: "http://reports.lab.test/tags" },
+      { url: "http://reports.lab.test/sql?q=SELECT title, rating FROM books WHERE 'classic' IN (tags[0], tags[1]) ORDER BY title" },
+      { url: "http://reports.lab.test/sql?q=UPDATE books SET rating = 1" },
+      { url: "http://reports.lab.test/sql?q=SELECT * FROM books JOIN authors ON author.name = authors.name" },
+    ],
+  },
+  {
+    id: "objects",
+    title: "Durable objects on documents (prototype)",
+    text: `<p>A <b>durable object</b> is a small piece of state with a name and its own code, like one post's likes or one room's messages. Every call for that name goes to that object, and calls run <b>one at a time</b>. So an object can read its state, decide, and write, with no locks and no lost updates.</p>
+<p>Here an object's state is one <b>document</b>, keyed by its name. The tenant line says <code>do=POSTS:Post</code>: the namespace <code>POSTS</code> holds objects of the class <code>Post</code>, which is in the same file.</p>
+<ul><li>A caller gets a stub with <code>POSTS.get("hello")</code> (<code>lab_do.namespace("POSTS")</code> in Python, <code>env.POSTS</code> in JavaScript). It then calls the object's methods: <code>post.like("ada")</code>. Arguments and results travel as JSON.</li>
+<li>Inside the class, <code>self.state</code> / <code>this.state</code> is the object's document: <code>get()</code>, <code>put(doc)</code>, <code>update({"$inc": ...})</code> (with the document operators from the Documents lesson) and <code>delete()</code>.</li></ul>
+<p><code>like</code> reads the state, checks whether this user liked the post already, and only then writes. That is safe only because no other call to the same post can run in between. The Log shows each object call and the document calls it made, and the Databases tab shows one document for each post. <b>This is a prototype</b> of what Lab is building, so its names may change.</p>`,
+    fns: [{
+      name: "likes",
+      objects: { POSTS: "Post" },
+      py: `import lab_do
+
+
+class Post(lab_do.DurableObject):
+    """One post's likes: state is {"likes": N, "by": [users]}."""
+
+    def like(self, user):
+        now = self.state.get() or {"likes": 0, "by": []}
+        if user in now["by"]:                 # read, decide, write: safe, as
+            return {**now, "already": True}   # calls to one post run in turn
+        return self.state.update({"$inc": {"likes": 1}, "$push": {"by": user}})
+
+    def read(self):
+        return self.state.get() or {"likes": 0, "by": []}
+
+    def clear(self):
+        self.state.delete()
+        return {"likes": 0, "by": []}
+
+
+POSTS = lab_do.namespace("POSTS")
+
+
+def handle(request):
+    parts = request.path.strip("/").split("/")    # ["posts", ID] or ["posts", ID, "like"]
+    if len(parts) < 2 or parts[0] != "posts":
+        return {"try": "/posts/hello"}, 404
+    post = POSTS.get(parts[1])                     # a stub: its methods are calls
+    if request.method == "POST" and parts[2:] == ["like"]:
+        return {"post": parts[1], **post.like(request.query.get("user", "anon"))}
+    if request.method == "DELETE":
+        return {"post": parts[1], **post.clear()}
+    return {"post": parts[1], **post.read()}
+`,
+      js: `// One post's likes: state is { likes: N, by: [users] }.
+export class Post {
+  constructor(state, env) {
+    this.state = state;
   }
+  async like(user) {
+    const now = (await this.state.get()) ?? { likes: 0, by: [] };
+    if (now.by.includes(user)) return { ...now, already: true };  // read, decide, write: safe, as
+    return this.state.update({ $inc: { likes: 1 }, $push: { by: user } });  // calls to one post run in turn
+  }
+  async read() {
+    return (await this.state.get()) ?? { likes: 0, by: [] };
+  }
+  async clear() {
+    await this.state.delete();
+    return { likes: 0, by: [] };
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const parts = url.pathname.split("/").filter(Boolean);   // ["posts", ID] or ["posts", ID, "like"]
+    if (parts.length < 2 || parts[0] !== "posts") return Response.json({ try: "/posts/hello" }, { status: 404 });
+    const post = env.POSTS.get(parts[1]);                     // a stub: its methods are calls
+    if (request.method === "POST" && parts[2] === "like") {
+      return Response.json({ post: parts[1], ...(await post.like(url.searchParams.get("user") ?? "anon")) });
+    }
+    if (request.method === "DELETE") return Response.json({ post: parts[1], ...(await post.clear()) });
+    return Response.json({ post: parts[1], ...(await post.read()) });
+  },
+};
+`,
+    }],
+    tries: [
+      { method: "POST", url: "http://likes.lab.test/posts/hello/like?user=ada", body: "" },
+      { method: "POST", url: "http://likes.lab.test/posts/hello/like?user=ada", body: "" },
+      { method: "POST", url: "http://likes.lab.test/posts/hello/like?user=grace", body: "" },
+      { method: "POST", url: "http://likes.lab.test/posts/news/like?user=alan", body: "" },
+      { url: "http://likes.lab.test/posts/hello" },
+      { method: "DELETE", url: "http://likes.lab.test/posts/news", body: "" },
+    ],
+  },
+
 ];
 
 export const LANGS = {

@@ -243,6 +243,17 @@ class Database:
     def __getitem__(self, name):
         return self.collection(name)
 
+    def docs_sql(self, sql, *params):
+        """SQL over this database's collections (a PROTOTYPE, in the course
+        only: the name may change): a read-only SELECT on one collection,
+        its columns field paths. A list of dicts, one for each row; for
+        `SELECT *`, the documents."""
+        if not isinstance(sql, str) or not sql.strip():
+            raise TypeError("db: docs_sql takes a SELECT, a non-empty str")
+        x, _ = _run([_Entry({"docs_sql": sql, "params": [_param(v) for v in params]})], self.name)[0]
+        rows = [dict(zip(x["columns"], map(_value, r))) for r in x["rows"]]
+        return [r["*"] if list(r) == ["*"] else r for r in rows]
+
     def __repr__(self):
         return f"Database({self.name!r})"
 
@@ -447,6 +458,11 @@ def prepare(sql):
 def collection(name):
     """A collection of JSON documents in the function's first database."""
     return database().collection(name)
+
+
+def docs_sql(sql, *params):
+    """SQL over the first database's collections (Database.docs_sql)."""
+    return database().docs_sql(sql, *params)
 
 
 def batch(statements):

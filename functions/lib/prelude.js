@@ -343,6 +343,7 @@ function database(name) {
     },
     database,
     collection(c) { return collection(name, c); },
+    docsSql(q, ...p) { return docsSql(name, q, ...p); },
   });
   dbs.set(name, d);
   return d;
@@ -435,7 +436,21 @@ function collection(db, name) {
   if (!colls.has(k)) colls.set(k, new Collection(db, name));
   return colls.get(k);
 }
-const DOCS = new Proxy(Object.freeze(Object.create(null)), { get(_, k) { return typeof k === "string" ? collection(undefined, k) : undefined; } });
+// SQL over a database's collections (a PROTOTYPE, in the course only: its
+// name may change): env.DOCS.sql("SELECT title FROM books WHERE year > ?",
+// 2000), a read-only SELECT on one collection, its columns field paths.
+// An array of row objects; for SELECT *, the documents.
+async function docsSql(db, sql, ...params) {
+  if (typeof sql !== "string" || !sql.trim()) throw new TypeError("db: sql takes a SELECT, a non-empty string");
+  const x = dbCall([{ docs: { docs_sql: sql, params: params.map(dbParam) } }], db)[0].x;
+  return x.rows.map((row) => {
+    if (x.columns.length === 1 && x.columns[0] === "*") return row[0];
+    const o = {};
+    x.columns.forEach((c, i) => { o[c] = dbValue(row[i]); });
+    return o;
+  });
+}
+const DOCS = new Proxy(Object.freeze(Object.create(null)), { get(_, k) { return k === "sql" ? (q, ...p) => docsSql(undefined, q, ...p) : typeof k === "string" ? collection(undefined, k) : undefined; } });
 
 // console.log of objects as a Worker's console shows them.
 const show = (v) => (typeof v === "string" ? v : v instanceof Error ? `${v.name}: ${v.message}` : (() => { try { return JSON.stringify(v, (k, x) => (typeof x === "bigint" ? `${x}n` : x instanceof Uint8Array ? `Uint8Array(${x.length})` : x)) ?? String(v); } catch { return String(v); } })());
@@ -445,6 +460,50 @@ const console = {
   warn: (...a) => std.err.puts(line(a)), error: (...a) => std.err.puts(line(a)),
 };
 
-Object.assign(globalThis, { TextEncoder, TextDecoder, URL, URLSearchParams, Headers, Request, Response, setTimeout, clearTimeout, crypto, console, call, fetch, DB, DATABASES, DOCS, DbError });
-export const env = Object.freeze(Object.assign(Object.create(null), { DB, DATABASES, DOCS }));
-export { b64, unb64, dec };
+// ---- Durable objects on documents (a PROTOTYPE of what Lab is building:
+// names may change). env.COUNTER.get("page:home") is a stub for the object
+// of that name; each method call on it runs the namespace's class (do=
+// COUNTER:Counter on the function's line, the class exported by the same
+// app.js) with the object's state, one call at a time for each object.
+// The state is one document, keyed by the object's name, in the
+// namespace's database: state.get(), put(doc), update({$inc: ...}),
+// delete().
+class ObjectError extends Error {
+  constructor(message, code) { super(message); this.name = "ObjectError"; this.code = code; }
+}
+function doCall(ns, name, method, args) {
+  const body = JSON.stringify({ ns, name, method, args });
+  const r = JSON.parse(dec.decode(exchange("/dev/lab/do", enc.encode(body))));
+  if (r.error !== undefined) throw new ObjectError(r.error, r.code);
+  return r.result;
+}
+function namespace(ns) {
+  return Object.freeze({
+    get(name) {
+      if (typeof name !== "string" || !name) throw new TypeError(`${ns}.get takes the object's name, a non-empty string`);
+      return new Proxy(Object.create(null), {
+        get(_, method) {
+          if (typeof method !== "string" || method === "then") return undefined;
+          if (method === "name") return name;
+          return async (...args) => doCall(ns, name, method, JSON.parse(JSON.stringify(args)));
+        },
+      });
+    },
+  });
+}
+class DurableObjectState {
+  constructor(id, db) { this.id = id; this.c = collection(db, "objects"); }
+  async get() { const d = await this.c.findOne({ _id: this.id }); if (!d) return null; const { _id, ...rest } = d; return rest; }
+  async put(doc) { await this.c.replaceOne({ _id: this.id }, doc, { upsert: true }); }
+  async update(update) { await this.c.updateOne({ _id: this.id }, update, { upsert: true }); return this.get(); }
+  async delete() { return (await this.c.deleteOne({ _id: this.id })).deletedCount === 1; }
+}
+export function makeEnv(objects = []) {
+  const e = Object.assign(Object.create(null), { DB, DATABASES, DOCS });
+  for (const ns of objects) e[ns] = namespace(ns);
+  return Object.freeze(e);
+}
+
+Object.assign(globalThis, { ObjectError, TextEncoder, TextDecoder, URL, URLSearchParams, Headers, Request, Response, setTimeout, clearTimeout, crypto, console, call, fetch, DB, DATABASES, DOCS, DbError });
+export const env = makeEnv();
+export { b64, unb64, dec, DurableObjectState };

@@ -2,7 +2,10 @@
 // in an editor, and a browser that sends requests to them through the
 // simulated platform (worker.js, platform.js). JSON answers are
 // pretty-printed by the browser (../kubernetes/kube/browser.js).
-import { LESSONS, LANGS } from "./lessons.js";
+import { LESSONS as ALL, LANGS } from "./lessons.js";
+
+// Lessons marked hidden are kept in lessons.js but not shown.
+const LESSONS = ALL.filter((l) => !l.hidden);
 import { loadProgram } from "../kubernetes/host.js";
 import { makeBrowser, jsonPage } from "../kubernetes/kube/browser.js";
 
@@ -74,7 +77,7 @@ let deployed = null;
 function functions() {
   keep();
   const L = LANGS[lang];
-  return LESSONS[at].fns.map((f, i) => ({ name: f.name, lang, db: !!f.db, databases: f.databases ?? [], calls: f.calls ?? [], files: { [L.file]: srcOf(lang, at, i) } }));
+  return LESSONS[at].fns.map((f, i) => ({ name: f.name, lang, db: !!f.db, databases: f.databases ?? [], calls: f.calls ?? [], objects: f.objects ?? {}, files: { [L.file]: srcOf(lang, at, i) } }));
 }
 async function deploy() {
   if (!worker) start();
@@ -121,6 +124,7 @@ function logRequest(req, r, log, trace) {
   // The calls and SQL, then what was printed (each tagged by function).
   for (const t of trace) {
     if (t.kind === "call") lines.push(t.error ? `<p class="bad"><span class="fnn">${esc(t.fn)}</span> call ${esc(t.to)}: ${esc(t.error)}</p>` : `<p class="call"><span class="fnn">${esc(t.fn)}</span> → call ${esc(t.to)} ${esc(t.method)} ${esc(t.path)} <span class="s${String(t.status)[0]}">${t.status}</span> <span class="muted">${t.ms} ms</span></p>`);
+    else if (t.kind === "do") lines.push(t.error ? `<p class="bad"><span class="fnn">${esc(t.fn)}</span> ${esc(t.what)}: ${esc(t.error)}</p>` : `<p class="call"><span class="fnn">${esc(t.fn)}</span> → ${esc(t.what)}(${esc(t.args.map((a) => JSON.stringify(a)).join(", "))}) <span class="muted">= ${esc(JSON.stringify(t.result).slice(0, 200))} · ${t.ms} ms</span></p>`);
     else {
       const one = (s, ps) => esc(s.trim().replace(/\s+/g, " ")) + (ps?.length ? ` <span class="muted">← ${esc(JSON.stringify(ps))}</span>` : "");
       // A document call, then the SQL Lab made of it (muted, beneath it).
@@ -154,6 +158,7 @@ function showFn(i, save = true) {
   for (const b of $("fn-tabs").children) b.setAttribute("aria-selected", String(+b.dataset.i === i));
   const parts = [f.name, `tenant=${tenant()}`, lang === "python" ? "python" : "jsrt"];
   if (f.calls?.length) parts.push(`call=${f.calls.join(",")}`);
+  if (f.objects && Object.keys(f.objects).length) parts.push(`do=${Object.entries(f.objects).map(([n, c]) => `${n}:${c}`).join(",")}`);
   if (f.db) parts.push("db");
   if (f.databases?.length) parts.push(`db=${f.databases.join(",")}`);
   $("line").textContent = parts.join(" ");
@@ -188,7 +193,7 @@ function open(l, i, push = true) {
   }));
   fnAt = 0;
   showFn(0, false);
-  document.title = `${L.title} · Functions, durable objects and D1 (${LANGS[lang].title})`;
+  document.title = `${L.title} · Functions, documents and durable objects (${LANGS[lang].title})`;
   if (push) history.replaceState(null, "", `#${lang}/${at + 1}`);
   if (browser) { browser.show(intro()); document.querySelector("#browser .br-url input").value = L.tries[0].url; }
   if (!$("p-db").hidden) showDatabases();
