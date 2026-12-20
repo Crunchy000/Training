@@ -3,7 +3,7 @@
 **Live:** <https://crunchy000.github.io/Training/functions/>
 
 A course on Lab's functions platform (Lab's `core/CAPABI.md`: "Calls
-between functions", "Databases"), simulated in the browser. Eight lessons,
+between functions", "Databases"), simulated in the browser. Nine lessons,
 each in Python and in JavaScript:
 
 1. A function: `handle(request)` / `fetch(request, env, ctx)`
@@ -14,6 +14,8 @@ each in Python and in JavaScript:
 6. Batches: all or nothing (`batch`, `DbError`, no `BEGIN`)
 7. D1: databases shared by functions (`db=NAME`, `exec` migrations)
 8. One object per name: chat rooms (a function that owns the state)
+9. Documents: JSON with no schema (`env.DOCS`, `collection`: MongoDB's
+   filters and updates, `_id`, indexes, in the same databases)
 
 Requests go through a browser (the Kubernetes course's, `../kubernetes/web/kube/browser.js`)
 with a method and a body for APIs; JSON answers are pretty-printed and fold,
@@ -42,7 +44,15 @@ shows the tables.
   refused; 32 calls and 32 database calls a request.
 * A request that runs over 15 seconds stops the worker; the next starts a
   new one with the databases as last saved.
+* Document calls (`{"docs": COLL, "find": ...}` entries of a batch) are
+  made into SQL by Lab's own code: `docs/src/lab/` is its db task's
+  `docs.rs` and `fail.rs`, unchanged (`docs/update.sh LAB` copies them),
+  built to `docs.wasm` (`docs/build.sh`, Rust with the
+  `wasm32-unknown-unknown` target), which runs the SQL on the page's
+  sql.js database through one import, in the batch's transaction. So a
+  filter means here what it means on Lab, and fails with the same code
+  and hint; the Log shows each statement a call ran, beneath it.
 * Outgoing `fetch` and object storage are not simulated.
 
-`node functions/test.mjs _site` (after `./site.sh`, with Playwright)
+`node functions/test.mjs _site` (after `docs/build.sh` and `./site.sh`, with Playwright)
 checks every lesson's requests in Node and in Chromium.

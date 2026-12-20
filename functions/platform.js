@@ -76,20 +76,95 @@ function refusedSql(sql) {
 const param = (v) => (v !== null && typeof v === "object" && typeof v.blob === "string" ? unb64(v.blob) : v);
 const value = (v) => (v instanceof Uint8Array ? { blob: b64(v) } : v);
 
-// Run one batch on a sql.js database: Lab's db task's answer.
-export function runBatch(db, batch) {
+// One statement with its parameters on a sql.js database: Lab's Out
+// ({ columns, rows, changes, last_row_id }), or why it failed.
+function runOne(db, sql, params) {
+  const one = (q) => db.exec(q)[0].values[0][0];
+  const before = one("SELECT total_changes()");
+  const it = db.iterateStatements(sql);
+  const first = it.next();
+  if (first.done) throw new Error("no statement in the SQL");
+  const st = first.value;
+  try {
+    if (it.getRemainingSQL().replace(/(\s|;|--[^\n]*(\n|$)|\/\*[\s\S]*?\*\/)+/g, "")) throw new Error("prepare takes one statement (exec runs several)");
+    const ps = (params ?? []).map(param);
+    if (ps.length) st.bind(ps);
+    const rows = [];
+    while (st.step()) rows.push(st.get().map(value));
+    return { columns: st.getColumnNames(), rows, changes: one("SELECT total_changes()") - before, last_row_id: one("SELECT last_insert_rowid()") };
+  } finally { st.free(); }
+}
+
+// Lab's code for an error sql.js gives only as a message (db/src/fail.rs).
+function sqliteCode(msg) {
+  if (/UNIQUE constraint failed: [^,]*\._id$/.test(msg)) return "SQLITE_CONSTRAINT_PRIMARYKEY";
+  if (/UNIQUE constraint failed/.test(msg)) return "SQLITE_CONSTRAINT_UNIQUE";
+  if (/CHECK constraint failed/.test(msg)) return "SQLITE_CONSTRAINT_CHECK";
+  if (/NOT NULL constraint failed/.test(msg)) return "SQLITE_CONSTRAINT_NOTNULL";
+  if (/FOREIGN KEY constraint failed/.test(msg)) return "SQLITE_CONSTRAINT_FOREIGNKEY";
+  return "SQLITE_ERROR";
+}
+
+// Lab's document calls (docs/: its db task's db/src/docs.rs, built for the
+// page as docs.wasm): an entry { docs: COLL, find | insert | ... } is made
+// into SQL there and run here, on the batch's database, in its transaction,
+// as Lab's db task runs it. `made` gets each statement it ran.
+export function docsRunner(mod) {
+  let db = null, made = null;
+  let inst = null;
+  const mem = () => new Uint8Array(inst.exports.memory.buffer);
+  const put = (bytes) => { const p = inst.exports.alloc(bytes.length); mem().set(bytes, p); return p; };
+  const give = (v) => { const b = enc.encode(JSON.stringify(v)); return (BigInt(put(b)) << 32n) | BigInt(b.length); };
+  inst = new WebAssembly.Instance(mod, {
+    env: {
+      exec(p, n) {
+        const { sql, params } = JSON.parse(dec.decode(mem().slice(p, p + n)));
+        made.push([sql, params]);
+        try { return give(runOne(db, sql, params)); } catch (e) { const m = String(e?.message ?? e); return give({ error: m, code: sqliteCode(m) }); }
+      },
+    },
+  });
+  return (d, entry, into) => {
+    db = d; made = into;
+    const b = enc.encode(JSON.stringify(entry));
+    const r = inst.exports.run(put(b), b.length);
+    const p = Number(r >> 32n), n = Number(r & 0xffffffffn);
+    const out = JSON.parse(dec.decode(mem().slice(p, p + n)));
+    if (n) inst.exports.free(p, n);
+    return out;
+  };
+}
+
+// Run one batch on a sql.js database: Lab's db task's answer. `docs` runs
+// a document call (docsRunner); `made` gets, for each entry, the SQL a
+// document call ran.
+export function runBatch(db, batch, docs = null, made = []) {
   if (!Array.isArray(batch) || batch.length === 0 || batch.length > LIMITS.batch) return { error: `a batch is 1 to ${LIMITS.batch} statements`, kind: "sql" };
-  for (const s of batch) {
+  for (const [i, s] of batch.entries()) {
+    if (s && typeof s.docs === "string") {
+      if (s.sql !== undefined) return { error: `statement ${i + 1}: SQL ("sql") or a document call ("docs"), not both`, kind: "sql", code: "LAB_DOC_QUERY", statement: i + 1 };
+      if (!docs) return { error: "document calls are not on this platform", kind: "sql" };
+      continue;
+    }
     const why = typeof s.sql === "string" && s.sql.trim() ? refusedSql(s.sql) : "a statement is non-empty SQL text";
     if (why) return { error: why, kind: "sql" };
   }
   const one = (q) => db.exec(q)[0].values[0][0];
   const results = [];
   db.run("BEGIN IMMEDIATE");
+  let at = 0;
   try {
     for (const s of batch) {
-      const before = one("SELECT total_changes()");
+      at++;
+      made.push([]);
+      if (typeof s.docs === "string") {
+        const o = docs(db, s, made[made.length - 1]);
+        if (o.error !== undefined) throw Object.assign(new Error(`statement ${at}: ${o.error}`), { lab: { code: o.code, statement: at, hint: o.hint } });
+        results.push(o);
+        continue;
+      }
       if (s.exec) {
+        const before = one("SELECT total_changes()");
         let count = 0;
         for (const st of db.iterateStatements(s.sql)) {
           const why = refusedSql(st.getSQL());
@@ -100,32 +175,34 @@ export function runBatch(db, batch) {
         results.push({ columns: [], rows: [], changes: one("SELECT total_changes()") - before, last_row_id: one("SELECT last_insert_rowid()"), count });
         continue;
       }
-      const it = db.iterateStatements(s.sql);
-      const first = it.next();
-      if (first.done) throw new Error("no statement in the SQL");
-      const st = first.value;
-      try {
-        if (it.getRemainingSQL().replace(/(\s|;|--[^\n]*(\n|$)|\/\*[\s\S]*?\*\/)+/g, "")) throw new Error("prepare takes one statement (exec runs several)");
-        const params = (s.params ?? []).map(param);
-        if (params.length) st.bind(params);
-        const rows = [];
-        while (st.step()) rows.push(st.get().map(value));
-        results.push({ columns: st.getColumnNames(), rows, changes: one("SELECT total_changes()") - before, last_row_id: one("SELECT last_insert_rowid()") });
-      } finally { st.free(); }
+      results.push(runOne(db, s.sql, s.params));
     }
     db.run("COMMIT");
     return { results };
   } catch (e) {
     try { db.run("ROLLBACK"); } catch {}
-    return { error: String(e?.message ?? e), kind: "sql" };
+    const lab = e?.lab ? Object.fromEntries(Object.entries(e.lab).filter(([, v]) => v !== undefined)) : {};
+    return { error: String(e?.message ?? e), kind: "sql", ...lab };
   }
 }
 
+// A batch entry as the log shows it: its SQL, or a document call as
+// COLL.VERB FILTER (users.find {"age":{"$gt":30}}).
+const VERBS = ["insert", "find", "count", "update", "replace", "delete", "index", "drop_index", "drop"];
+function describe(s) {
+  if (!s || typeof s.docs !== "string") return typeof s?.sql === "string" ? s.sql : String(s?.sql);
+  const verb = VERBS.find((v) => s[v] !== undefined) ?? "?";
+  const arg = (v) => (typeof v === "string" ? v : JSON.stringify(v));
+  const rest = verb === "drop" ? "" : ` ${arg(s[verb])}${s.with !== undefined ? ` with ${arg(s.with)}` : ""}`;
+  return `${s.docs}.${verb}${rest}`;
+}
+
 // The platform: `programs` are compiled WebAssembly.Modules ({ python,
-// qjs }); `SQL` is sql.js's module; `lib` the runtime's files ({ "path":
+// qjs, docs }: docs.wasm, Lab's document calls); `SQL` is sql.js's module; `lib` the runtime's files ({ "path":
 // text } under /lab); `saved` the databases kept from before ({ key:
 // bytes }).
 export function makePlatform({ programs, SQL, lib, saved = {} }) {
+  const docs = programs.docs ? docsRunner(programs.docs) : null;
   const libTree = () => {
     const root = new Map();
     for (const [p, text] of Object.entries(lib)) {
@@ -202,21 +279,23 @@ export function makePlatform({ programs, SQL, lib, saved = {} }) {
     return { status: response.status, headers: response.headers, body: unb64(response.body), ms };
   }
 
-  // /dev/lab/db: { batch: [{ sql, params } | { sql, exec: true }], db? }.
+  // /dev/lab/db: { batch: [{ sql, params } | { sql, exec: true } | { docs, ... }], db? }.
   function dbDevice(fn, bytes, counts, ctx) {
     const t0 = performance.now();
     let req;
     try { req = JSON.parse(dec.decode(parseWire(bytes).body)); } catch (e) { return jsonAnswer({ error: `a request that is not JSON (${e.message})`, kind: "sql" }, 400); }
     const mine = databasesOf(fn);
-    const refuse = (error) => { ctx.trace.push({ fn: fn.name, kind: "db", db: req.db ?? "(none)", sql: (req.batch ?? []).map((s) => s.sql), error }); return jsonAnswer({ error, kind: "refused" }, 403); };
+    const what = (req.batch ?? []).map(describe);
+    const refuse = (error) => { ctx.trace.push({ fn: fn.name, kind: "db", db: req.db ?? "(none)", sql: what, error }); return jsonAnswer({ error, kind: "refused" }, 403); };
     if (!mine.length) return refuse("this function has no database (no db on its tenant's line, or no db task)");
     if (++counts.db > LIMITS.dbCalls) return refuse(`too many database calls: this request has made all it may (${LIMITS.dbCalls})`);
     const found = req.db === undefined || req.db === null ? mine[0] : mine.find(([n]) => n === req.db);
     if (!found) return refuse(`${req.db} is not a database this function has (db=NAME on its tenant's line)`);
     const [label, key] = found;
-    const j = runBatch(database(key), req.batch);
-    if (j.results && j.results.some((r) => r.changes > 0 || r.count !== undefined)) ctx.dirty.add(key);
-    ctx.trace.push({ fn: fn.name, kind: "db", db: label, own: key.includes("/fn/"), sql: req.batch.map((s) => s.sql), params: req.batch.map((s) => s.params ?? []), error: j.error, rows: j.results?.reduce((a, r) => a + r.rows.length, 0), changes: j.results?.reduce((a, r) => a + r.changes, 0), ms: Math.round(performance.now() - t0) });
+    const made = [];
+    const j = runBatch(database(key), req.batch, docs, made);
+    if (j.results && j.results.some((r, i) => r.changes > 0 || r.count !== undefined || typeof req.batch[i].docs === "string")) ctx.dirty.add(key);
+    ctx.trace.push({ fn: fn.name, kind: "db", db: label, own: key.includes("/fn/"), sql: what, params: req.batch.map((s) => s.params ?? []), made, error: j.error, rows: j.results?.reduce((a, r) => a + r.rows.length, 0), changes: j.results?.reduce((a, r) => a + r.changes, 0), ms: Math.round(performance.now() - t0) });
     return jsonAnswer(j, j.error ? 400 : 200);
   }
 

@@ -72,6 +72,7 @@ button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2p
 .log .out { white-space: pre-wrap; }
 .log .call { color: var(--call); }
 .log .sql { color: var(--sql); white-space: pre-wrap; }
+.log .sql .made { color: var(--muted); font-size: 12px; padding-left: 1.2em; display: inline-block; }
 .log .bad { color: var(--err); }
 .log .s2 { color: var(--ok); } .log .s4, .log .s5 { color: var(--err); }
 

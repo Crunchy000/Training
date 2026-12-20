@@ -50,6 +50,8 @@ jobs:
           npm install --no-save --prefix /tmp/pw playwright@1.63.0
           /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
           NODE_PATH=/tmp/pw/node_modules node test/browser-kube.mjs
+      - name: Lab's document calls for the functions course (functions/docs, to docs.wasm)
+        run: rustup target add wasm32-unknown-unknown && functions/docs/build.sh
       - name: Stage the site
         run: ./site.sh "$GITHUB_SHA" && ls -lR _site
       - name: In a browser, the playgrounds (each language runs an example)

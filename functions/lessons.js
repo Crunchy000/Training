@@ -675,6 +675,138 @@ def handle(request):
       { method: "POST", url: "http://chat.lab.test/rooms/lobby", body: `{"who": "spam", "text": "${"a".repeat(201)}"}` },
     ],
   },
+  {
+    id: "docs",
+    title: "Documents: JSON with no schema",
+    text: `<p>Not every app wants tables. A <b>collection</b> holds JSON documents, each its own shape, in the shape of MongoDB's driver: no <code>CREATE TABLE</code>, no migration when a document grows a field. It lives in the same database as your SQL (here the function's own; <code>env.DATABASES.NAME.collection("books")</code> / <code>db.database("NAME").collection("books")</code> for a shared one).</p>
+<ul><li><code>insert_one</code> / <code>insertOne</code> keeps a document. Its <code>_id</code> is yours if you give one (a string or an integer), else one is made. A second document with the same <code>_id</code> fails with <code>e.code == "SQLITE_CONSTRAINT_PRIMARYKEY"</code>.</li>
+<li><code>find(filter)</code> takes MongoDB's filters: <code>{"year": 1969}</code>, <code>{"rating": {"$gte": 4}}</code>, <code>{"tags": {"$all": ["sf"]}}</code>, <code>$in</code>, <code>$or</code>, <code>$exists</code>, dotted paths. One difference: <code>{"tags": "sf"}</code> matches a field that <i>is</i> <code>"sf"</code>, not a list holding it; that is <code>$all</code> (or <code>$elemMatch</code>).</li>
+<li><code>update_one(filter, {"$set": ..., "$inc": ...})</code> changes only what it says: <code>$set</code>, <code>$unset</code>, <code>$inc</code>, <code>$push</code>, <code>$addToSet</code>, <code>$pull</code>, ...</li>
+<li><code>create_index({"year": 1})</code> makes the filters and sorts on that field use an index. It is kept: asking again does nothing.</li></ul>
+<p>Every call is one database call, all or nothing, which Lab turns into SQL with parameters: the Log shows what it ran, beneath each call. A collection is a table (<code>_id</code>, <code>doc</code>): see it in the Databases tab, and SQL can read it (<code>SELECT doc ->> '$.title' FROM books</code>).</p>
+<p>Add the two books, filter them, give one a rating it did not have, try adding it again, then ask for the well rated ones.</p>`,
+    fns: [{
+      name: "books",
+      db: true,
+      py: `import lab_db as db
+
+# A collection of JSON documents in the function's own database: its
+# table is made by the first write, and the index once.
+books = db.collection("books")
+books.create_index({"year": 1})
+
+
+def handle(request):
+    parts = request.path.strip("/").split("/")   # ["books"] or ["books", "piranesi"]
+    if parts[0] != "books":
+        return {"error": "try /books"}, 404
+
+    if len(parts) == 1 and request.method == "POST":
+        book = request.json() or {}
+        if not book.get("title"):
+            return {"error": "a book needs a title"}, 400
+        try:
+            r = books.insert_one(book)            # any fields: no schema
+        except db.DbError as e:
+            if e.code == "SQLITE_CONSTRAINT_PRIMARYKEY":
+                return {"error": f"there is a book {book.get('_id')} already"}, 409
+            raise
+        return {"_id": r.inserted_id}, 201
+
+    if len(parts) == 1 and request.method == "GET":
+        filter = {}
+        if "tag" in request.query:
+            filter["tags"] = {"$all": [request.query["tag"]]}
+        if "min_rating" in request.query:
+            filter["rating"] = {"$gte": int(request.query["min_rating"])}
+        found = books.find(filter, sort={"year": -1})
+        return {"filter": filter, "count": len(found), "books": found}
+
+    book_id = parts[1]
+    if request.method == "GET":
+        book = books.find_one({"_id": book_id})
+        return book if book else ({"error": "no such book"}, 404)
+
+    if request.method == "PATCH":
+        changes = request.json() or {}
+        changes.pop("_id", None)                  # an _id never changes
+        r = books.update_one({"_id": book_id}, {"$set": changes, "$inc": {"edits": 1}})
+        if r.matched_count == 0:
+            return {"error": "no such book"}, 404
+        return books.find_one({"_id": book_id})
+
+    if request.method == "DELETE":
+        r = books.delete_one({"_id": book_id})
+        return None if r.deleted_count else ({"error": "no such book"}, 404)
+
+    return {"error": "method not allowed"}, 405
+`,
+      js: `const json = (v, status = 200) => Response.json(v, { status });
+
+export default {
+  async fetch(request, env) {
+    // A collection of JSON documents in the function's own database: its
+    // table is made by the first write, and the index once.
+    const books = env.DOCS.books;
+    await books.createIndex({ year: 1 });
+
+    const url = new URL(request.url);
+    const parts = url.pathname.split("/").filter(Boolean);
+    if (parts[0] !== "books") return json({ error: "try /books" }, 404);
+
+    if (parts.length === 1 && request.method === "POST") {
+      const book = await request.json();
+      if (!book.title) return json({ error: "a book needs a title" }, 400);
+      try {
+        const { insertedId } = await books.insertOne(book);  // any fields: no schema
+        return json({ _id: insertedId }, 201);
+      } catch (e) {
+        if (e.code === "SQLITE_CONSTRAINT_PRIMARYKEY") return json({ error: \`there is a book \${book._id} already\` }, 409);
+        throw e;
+      }
+    }
+
+    if (parts.length === 1 && request.method === "GET") {
+      const filter = {};
+      const tag = url.searchParams.get("tag"), min = url.searchParams.get("min_rating");
+      if (tag) filter.tags = { $all: [tag] };
+      if (min) filter.rating = { $gte: Number(min) };
+      const found = await books.find(filter).sort({ year: -1 }).toArray();
+      return json({ filter, count: found.length, books: found });
+    }
+
+    const id = parts[1];
+    if (request.method === "GET") {
+      const book = await books.findOne({ _id: id });
+      return book ? json(book) : json({ error: "no such book" }, 404);
+    }
+
+    if (request.method === "PATCH") {
+      const { _id, ...changes } = await request.json();     // an _id never changes
+      const r = await books.updateOne({ _id: id }, { $set: changes, $inc: { edits: 1 } });
+      if (r.matchedCount === 0) return json({ error: "no such book" }, 404);
+      return json(await books.findOne({ _id: id }));
+    }
+
+    if (request.method === "DELETE") {
+      const r = await books.deleteOne({ _id: id });
+      return r.deletedCount ? new Response(null, { status: 204 }) : json({ error: "no such book" }, 404);
+    }
+
+    return json({ error: "method not allowed" }, 405);
+  },
+};
+`,
+    }],
+    tries: [
+      { method: "POST", url: "http://books.lab.test/books", body: `{"_id": "left-hand", "title": "The Left Hand of Darkness", "author": "Ursula K. Le Guin", "year": 1969, "tags": ["sf", "classic"]}` },
+      { method: "POST", url: "http://books.lab.test/books", body: `{"_id": "piranesi", "title": "Piranesi", "author": "Susanna Clarke", "year": 2020, "tags": ["fantasy"], "rating": 5, "pages": 245}` },
+      { url: "http://books.lab.test/books?tag=sf" },
+      { method: "PATCH", url: "http://books.lab.test/books/left-hand", body: `{"rating": 4, "read": true}` },
+      { method: "POST", url: "http://books.lab.test/books", body: `{"_id": "left-hand", "title": "The Left Hand of Darkness, again"}` },
+      { url: "http://books.lab.test/books?min_rating=4" },
+    ],
+  }
 ];
 
 export const LANGS = {

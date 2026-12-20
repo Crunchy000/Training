@@ -122,7 +122,9 @@ function logRequest(req, r, log, trace) {
   for (const t of trace) {
     if (t.kind === "call") lines.push(t.error ? `<p class="bad"><span class="fnn">${esc(t.fn)}</span> call ${esc(t.to)}: ${esc(t.error)}</p>` : `<p class="call"><span class="fnn">${esc(t.fn)}</span> → call ${esc(t.to)} ${esc(t.method)} ${esc(t.path)} <span class="s${String(t.status)[0]}">${t.status}</span> <span class="muted">${t.ms} ms</span></p>`);
     else {
-      const what = t.sql.map((s, i) => esc(s.trim().replace(/\s+/g, " ")) + (t.params?.[i]?.length ? ` <span class="muted">← ${esc(JSON.stringify(t.params[i]))}</span>` : "")).join("<br>");
+      const one = (s, ps) => esc(s.trim().replace(/\s+/g, " ")) + (ps?.length ? ` <span class="muted">← ${esc(JSON.stringify(ps))}</span>` : "");
+      // A document call, then the SQL Lab made of it (muted, beneath it).
+      const what = t.sql.map((s, i) => one(s, t.params?.[i]) + (t.made?.[i] ?? []).map(([q, ps]) => `<br><span class="made">↳ ${one(q, ps)}</span>`).join("")).join("<br>");
       const res = t.error ? `<span class="bad">✗ ${esc(t.error)}</span>` : `<span class="muted">${t.rows} row${t.rows === 1 ? "" : "s"}, ${t.changes} changed</span>`;
       lines.push(`<p class="sql"><span class="fnn">${esc(t.fn)}</span> ${t.sql.length > 1 ? "batch" : "sql"} on ${esc(t.db)}${t.own ? " (its own)" : ""}: ${what} ${res}</p>`);
     }

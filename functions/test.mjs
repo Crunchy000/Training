@@ -2,7 +2,8 @@
 //  1. In Node, on the platform itself: every lesson's requests, in Python
 //     and JavaScript, get the status they should, and the platform's rules
 //     hold (call= and db are enforced, batches are all or nothing, BEGIN
-//     and ATTACH are refused, databases come back from a save).
+//     and ATTACH are refused, databases come back from a save), and
+//     document calls (docs.wasm, Lab's own) do what they say.
 //  2. In headless Chromium, on the page: each lesson's requests through the
 //     browser, JSON pretty-printed, the log and the Databases tab, data kept
 //     across a reload, and an endless loop stopped.
@@ -17,7 +18,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const site = resolve(process.argv[2] ?? "_site");
 const require = createRequire(join(here, "../kubernetes/package.json"));
 const { LESSONS } = await import(pathToFileURL(join(site, "functions/lessons.js")));
-const { makePlatform } = await import(pathToFileURL(join(site, "functions/platform.js")));
+const { makePlatform, runBatch, docsRunner } = await import(pathToFileURL(join(site, "functions/platform.js")));
 const enc = new TextEncoder(), dec = new TextDecoder();
 
 let bad = 0;
@@ -27,11 +28,12 @@ const report = (ok, what, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
 const EXPECT = {
   hello: [200, 200], routes: [200, 200, 404, 201, 400], calls: [200, 200, 200], counter: [200, 200, 200],
   todos: [201, 201, 200, 200, 204], batch: [200, 200, 409, 500], d1: [201, 201, 409, 200], rooms: [201, 201, 201, 200, 400],
+  docs: [201, 201, 200, 200, 409, 200],
 };
 const KEY = { python: "py", javascript: "js" }, FILE = { python: "app.py", javascript: "app.js" };
 
 // ---- 1. the platform, in Node ----------------------------------------------
-const programs = { python: new WebAssembly.Module(readFileSync(join(site, "kubernetes/python.wasm"))), qjs: new WebAssembly.Module(readFileSync(join(site, "kubernetes/qjs.wasm"))) };
+const programs = { python: new WebAssembly.Module(readFileSync(join(site, "kubernetes/python.wasm"))), qjs: new WebAssembly.Module(readFileSync(join(site, "kubernetes/qjs.wasm"))), docs: new WebAssembly.Module(readFileSync(join(site, "functions/docs.wasm"))) };
 const SQL = await require("sql.js")();
 const lib = Object.fromEntries(readdirSync(join(site, "functions/lib")).map((f) => [f, readFileSync(join(site, "functions/lib", f), "utf8")]));
 const fnsOf = (L, lang) => L.fns.map((f) => ({ ...f, lang, files: { [FILE[lang]]: f[KEY[lang]] } }));
@@ -69,6 +71,44 @@ for (const lang of ["python", "javascript"]) {
   report(Object.entries(cj).filter(([k]) => k !== "pragma").every(([, v]) => v === "sql" || v === "refused") && cj.other === "refused" && Array.isArray(cj.pragma), "ATTACH, a setting PRAGMA, two statements in prepare and BEGIN are refused; a database not on the line too", text(c) + c.log.map((l) => l.text).join("\n"));
   const nf = ask(p, { url: "http://nobody.lab.test/" });
   report(nf.status === 404 && /no function/.test(text(nf)), "an address with no function is a 404", text(nf));
+
+  // Documents: the lesson's answers, in both languages, and the rules.
+  for (const lang of ["python", "javascript"]) {
+    p.deploy(`docs-${lang}`, fnsOf(LESSONS.find((l) => l.id === "docs"), lang));
+    const L = LESSONS.find((l) => l.id === "docs");
+    const got = L.tries.map((t) => ask(p, t));
+    const sf = JSON.parse(text(got[2])), rated = JSON.parse(text(got[5])), patched = JSON.parse(text(got[3]));
+    report(sf.books.map((b) => b._id).join() === "left-hand" && sf.books[0].tags.join() === "sf,classic", `${lang}: $all finds the book with that tag, as it was stored`, text(got[2]));
+    report(rated.books.map((b) => b._id).join() === "piranesi,left-hand" && patched.rating === 4 && patched.read === true && patched.edits === 1 && patched.author === "Ursula K. Le Guin", `${lang}: $set and $inc change what they say; $gte and the sort on year`, text(got[5]) + text(got[3]));
+    report(/already/.test(text(got[4])), `${lang}: a second _id is refused by its code`, text(got[4]));
+    const t = got[5].trace.find((x) => x.kind === "db" && /books\.find/.test(x.sql[0]));
+    report(t && t.made[0].some(([q]) => /json_extract\(doc, '\$\.rating'\)/.test(q) && /ORDER BY/.test(q)), `${lang}: the log shows the SQL a document call ran`, JSON.stringify(t));
+    const tables = p.inspect()["books (its own)"];
+    report(tables?.books?.length === 2 && Object.keys(tables.books[0]).join() === "_id,doc", `${lang}: a collection is a table (_id, doc)`, JSON.stringify(tables));
+  }
+  {
+    // A batch of a document call and SQL that fails keeps neither; what
+    // the calls cannot say is refused with Lab's code and hint.
+    const d = new SQL.Database(), docs = docsRunner(programs.docs);
+    const j = runBatch(d, [{ docs: "c", insert: `[{"a": 1}]` }, { sql: "SELECT * FROM nope", params: [] }], docs);
+    report(j.error && !d.exec("SELECT name FROM sqlite_schema WHERE name = 'c'").length, "a failed batch keeps its document calls' writes neither", JSON.stringify(j));
+    const q = runBatch(d, [{ docs: "c", find: { $where: "1" } }], docs);
+    report(q.code === "LAB_DOC_QUERY" && q.statement === 1 && /\$where/.test(q.error) && q.hint, "a filter Lab does not take is refused with its code and a hint", JSON.stringify(q));
+    runBatch(d, [{ docs: "c", insert: `[{"_id": 1, "n": "x"}]` }], docs);
+    const ty = runBatch(d, [{ docs: "c", update: { _id: 1 }, with: { $inc: { n: 1 } }, many: false, upsert: false }], docs);
+    report(ty.code === "LAB_DOC_TYPE" && /_id is 1/.test(ty.error), "$inc of a string fails, naming the document", JSON.stringify(ty));
+    report(runBatch(d, [{ docs: "c", find: {}, sql: "SELECT 1" }], docs).code === "LAB_DOC_QUERY", "an entry is SQL or a document call, not both");
+  }
+  {
+    // A shared database's collection, from both languages.
+    p.deploy("docs-shared", [
+      { name: "w", lang: "python", databases: ["shop"], files: { "app.py": `import lab_db as db\ndef handle(request):\n    db.database("shop").collection("orders").insert_one({"sku": "pear", "n": 2})\n    return {"ok": True}\n` } },
+      { name: "r", lang: "javascript", databases: ["shop"], files: { "app.js": `export default { async fetch(r, env) { const o = env.DATABASES.shop.collection("orders"); return Response.json({ n: await o.countDocuments({ sku: "pear" }), first: await o.findOne({}) }); } };` } },
+    ]);
+    ask(p, { url: "http://w.lab.test/" });
+    const r = JSON.parse(text(ask(p, { url: "http://r.lab.test/" })));
+    report(r.n === 1 && r.first.sku === "pear" && r.first.n === 2, "a collection in a shared database, written in Python and read in JavaScript", JSON.stringify(r));
+  }
 
   // Saved databases come back.
   p.deploy("keep", fnsOf(LESSONS.find((l) => l.id === "counter"), "python"));

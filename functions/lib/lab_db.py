@@ -32,12 +32,29 @@ transaction (a migration's file) and gives `{"count": N, "duration": MS}`:
     users.exec("CREATE TABLE IF NOT EXISTS u (id INTEGER PRIMARY KEY); CREATE INDEX IF NOT EXISTS ...")
     users.prepare("SELECT * FROM u").all()
 
+Collections of JSON documents, with no schema, in the shape of pymongo's
+(`Collection`, below; SQLSHARD.md, "Documents"), in the same databases:
+
+    people = db.collection("people")            # or db.database("users")["people"]
+    people.insert_one({"name": "ada", "age": 36})
+    people.find({"age": {"$gt": 30}}, sort=[("age", -1)])
+
 A value is None, an int, a float, a str, or bytes (a blob); True and False
 are 1 and 0. A call that fails raises `DbError`: `.kind` is "sql" (the
 batch's own error; nothing of it kept), "retry" (certainly not applied:
 no node could serve the database just now; tried twice more
 here first, then raised, with `.retryable` true) or "unknown" (the store
-did not confirm the commit: it may or may not have been applied).
+did not confirm the commit: it may or may not have been applied). From
+the db task, `.code` names the error, stably, to match on
+("SQLITE_CONSTRAINT_UNIQUE", "LAB_TOO_LONG", ...; db/src/fail.rs),
+`.statement` is the batch's statement it failed on (from 1, or None) and
+`.hint` what to do about it, which the message ends with too:
+
+    try:
+        db.prepare("INSERT INTO users (email) VALUES (?)").bind(email).run()
+    except db.DbError as e:
+        if e.code == "SQLITE_CONSTRAINT_UNIQUE":
+            ...  # that email is taken
 """
 
 import base64 as _b64
@@ -46,7 +63,7 @@ import time as _time
 
 import wasi_http as _http
 
-__all__ = ["DbError", "Result", "Statement", "Database", "prepare", "batch", "exec", "database"]
+__all__ = ["DbError", "Result", "Statement", "Database", "Collection", "prepare", "batch", "exec", "database", "collection"]
 
 _EAGAIN, _EBUSY, _EDQUOT, _ENOTCAPABLE = 6, 10, 19, 76
 
@@ -55,10 +72,13 @@ class DbError(Exception):
     """A batch the db task refused, or could not confirm: `kind` says
     which ("sql", "retry", "unknown")."""
 
-    def __init__(self, message, kind):
-        super().__init__(message)
+    def __init__(self, message, kind, code=None, statement=None, hint=None):
+        super().__init__(f"{message}. Hint: {hint}" if hint else message)
         self.kind = kind
         self.retryable = kind == "retry"
+        self.code = code
+        self.statement = statement
+        self.hint = hint
 
 
 class Result:
@@ -111,7 +131,7 @@ _open.device = "/dev/lab/db"  # the simulation's device for the db task
 
 
 def _run(stmts, db=None, timeout=60):
-    req = {"batch": [{"sql": s.sql, "exec": True} if s.exec else {"sql": s.sql, "params": s.params} for s in stmts]}
+    req = {"batch": [s.docs if getattr(s, "docs", None) else {"sql": s.sql, "exec": True} if s.exec else {"sql": s.sql, "params": s.params} for s in stmts]}
     if db is not None:
         req["db"] = db
     body = _json.dumps(req, separators=(",", ":")).encode("utf-8")
@@ -127,13 +147,11 @@ def _run(stmts, db=None, timeout=60):
             raise DbError("db: an answer that is not JSON", "unknown") from None
         if "results" in j:
             return [(x, ms) for x in j["results"]]
-        if j.get("kind") == "refused":
-            raise DbError(f"db: {j.get('error')}", "refused")
         if j.get("kind") == "retry" and tries < 2:
             tries += 1
             _time.sleep(0.25)
             continue
-        raise DbError(f"db: {j.get('error')}", j.get("kind", "unknown"))
+        raise DbError(f"db: {j.get('error')}", j.get("kind", "unknown"), j.get("code"), j.get("statement"), j.get("hint"))
 
 
 class Statement:
@@ -165,7 +183,7 @@ class Statement:
         if column is None:
             return row
         if column not in row:
-            raise DbError(f"db: no column {column}", "sql")
+            raise DbError(f"db: no column {column}", "sql", "LAB_NO_COLUMN", None, f"the statement's columns are {', '.join(x['columns']) or 'none'}")
         return row[column]
 
     def raw(self, column_names=False):
@@ -218,8 +236,196 @@ class Database:
     def database(self, name):
         return database(name)
 
+    def collection(self, name):
+        """A collection of JSON documents in this database (`Collection`)."""
+        return Collection(name, self.name)
+
+    def __getitem__(self, name):
+        return self.collection(name)
+
     def __repr__(self):
         return f"Database({self.name!r})"
+
+
+# ---- Collections of JSON documents (SQLSHARD.md, "Documents"), in the
+# shape of pymongo's: `db.collection("users")` (the function's first
+# database), or `db.database("shop")["orders"]`. A collection is a table of
+# the database (_id, doc), made on its first write; each call is one
+# database call, run in the db task as SQL, all or nothing.
+#
+#     users = db.collection("users")
+#     uid = users.insert_one({"name": "ada", "age": 36}).inserted_id
+#     users.find({"age": {"$gt": 30}}, sort=[("age", -1)], limit=10)   # a list of dicts
+#     users.find_one({"_id": uid})
+#     users.update_one({"name": "ada"}, {"$inc": {"visits": 1}}, upsert=True)
+#     users.create_index("age")
+
+
+class _Entry:
+    exec = False
+
+    def __init__(self, docs):
+        self.docs = docs
+
+
+class InsertOneResult:
+    acknowledged = True
+
+    def __init__(self, inserted_id):
+        self.inserted_id = inserted_id
+
+    def __repr__(self):
+        return f"InsertOneResult({self.inserted_id!r})"
+
+
+class InsertManyResult:
+    acknowledged = True
+
+    def __init__(self, inserted_ids):
+        self.inserted_ids = inserted_ids
+
+    def __repr__(self):
+        return f"InsertManyResult({self.inserted_ids!r})"
+
+
+class UpdateResult:
+    acknowledged = True
+
+    def __init__(self, matched_count, modified_count, upserted_id):
+        self.matched_count = matched_count
+        self.modified_count = modified_count
+        self.upserted_id = upserted_id
+
+    def __repr__(self):
+        return f"UpdateResult(matched={self.matched_count}, modified={self.modified_count}, upserted_id={self.upserted_id!r})"
+
+
+class DeleteResult:
+    acknowledged = True
+
+    def __init__(self, deleted_count):
+        self.deleted_count = deleted_count
+
+    def __repr__(self):
+        return f"DeleteResult({self.deleted_count})"
+
+
+def _keys(k, what):
+    """"age", [("age", -1), ("name", 1)], or {"age": -1} (in its order)."""
+    if isinstance(k, str):
+        return [[k, 1]]
+    if isinstance(k, dict):
+        k = list(k.items())
+    if isinstance(k, (list, tuple)) and len(k) == 2 and isinstance(k[0], str) and k[1] in (1, -1):
+        k = [k]
+    try:
+        return [[f if isinstance(f, str) else None, d] for f, d in k]
+    except (TypeError, ValueError):
+        raise TypeError(f"db: {what} is a field, or a list of (field, 1 or -1)") from None
+
+
+def _filter(f):
+    if f is None:
+        return {}
+    if not isinstance(f, dict):
+        raise TypeError("db: a filter is a dict: {} for every document, {'age': 36}, {'age': {'$gt': 30}}")
+    return f
+
+
+def _text(d, what):
+    if not isinstance(d, dict):
+        raise TypeError(f"db: {what} is a dict")
+    try:
+        return _json.dumps(d, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as e:
+        raise TypeError(f"db: {what} holds what JSON cannot ({e}): dicts, lists, str, int, float, bool and None") from None
+
+
+def _doc(row):
+    d = {"_id": row[0]}
+    d.update(_json.loads(row[1]))
+    return d
+
+
+class Collection:
+    """A collection of JSON documents: `insert_one`, `insert_many`, `find`,
+    `find_one`, `count_documents`, `update_one`, `update_many`,
+    `replace_one`, `delete_one`, `delete_many`, `create_index`,
+    `drop_index`, `drop`."""
+
+    def __init__(self, name, db=None):
+        if not (isinstance(name, str) and 0 < len(name) <= 64 and (name[0].isascii() and (name[0].isalpha() or name[0] == "_")) and all(c.isascii() and (c.isalnum() or c == "_") for c in name)):
+            raise TypeError("db: a collection's name is a letter or _, then letters, digits and _ (at most 64)")
+        self.name = name
+        self.db = db
+
+    def _call(self, e):
+        e = {"docs": self.name, **e}
+        return _run([_Entry(e)], self.db)[0][0]
+
+    def insert_one(self, doc):
+        x = self._call({"insert": f"[{_text(doc, 'a document')}]"})
+        return InsertOneResult(x["rows"][0][0])
+
+    def insert_many(self, docs):
+        docs = [*docs]
+        if not docs:
+            raise TypeError("db: insert_many takes a non-empty list of documents")
+        x = self._call({"insert": "[" + ",".join(_text(d, "a document") for d in docs) + "]"})
+        return InsertManyResult([r[0] for r in x["rows"]])
+
+    def find(self, filter=None, sort=None, skip=0, limit=0):
+        """The documents that match, a list of dicts (each with its _id)."""
+        e = {"find": _filter(filter)}
+        if sort is not None:
+            e["sort"] = _keys(sort, "sort")
+        if skip:
+            e["skip"] = skip
+        if limit:
+            e["limit"] = limit
+        return [_doc(r) for r in self._call(e)["rows"]]
+
+    def find_one(self, filter=None, sort=None):
+        r = self.find(filter, sort=sort, limit=1)
+        return r[0] if r else None
+
+    def count_documents(self, filter=None):
+        return self._call({"count": _filter(filter)})["rows"][0][0]
+
+    def _update(self, filter, update, upsert, many):
+        if not isinstance(update, dict):
+            raise TypeError("db: an update is a dict of operators: {'$set': {...}}")
+        m, n, uid = self._call({"update": _filter(filter), "with": update, "many": many, "upsert": bool(upsert)})["rows"][0]
+        return UpdateResult(m, n, uid)
+
+    def update_one(self, filter, update, upsert=False):
+        return self._update(filter, update, upsert, False)
+
+    def update_many(self, filter, update, upsert=False):
+        return self._update(filter, update, upsert, True)
+
+    def replace_one(self, filter, doc, upsert=False):
+        m, n, uid = self._call({"replace": _filter(filter), "with": _text(doc, "a document"), "upsert": bool(upsert)})["rows"][0]
+        return UpdateResult(m, n, uid)
+
+    def delete_one(self, filter):
+        return DeleteResult(self._call({"delete": _filter(filter), "many": False})["rows"][0][0])
+
+    def delete_many(self, filter):
+        return DeleteResult(self._call({"delete": _filter(filter), "many": True})["rows"][0][0])
+
+    def create_index(self, keys, unique=False):
+        """The index's name, as MongoDB makes it ("age_1")."""
+        return self._call({"index": _keys(keys, "an index"), "unique": bool(unique)})["rows"][0][0]
+
+    def drop_index(self, name):
+        return self._call({"drop_index": name})["rows"][0][0] == 1
+
+    def drop(self):
+        return self._call({"drop": True})["rows"][0][0] == 1
+
+    def __repr__(self):
+        return f"Collection({self.name!r}, {self.db!r})"
 
 
 _dbs = {}
@@ -236,6 +442,11 @@ def database(name=None):
 def prepare(sql):
     """A statement to `bind`, then `all`, `run`, `first` or `raw`."""
     return database().prepare(sql)
+
+
+def collection(name):
+    """A collection of JSON documents in the function's first database."""
+    return database().collection(name)
 
 
 def batch(statements):
