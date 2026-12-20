@@ -25,8 +25,8 @@ forms. For the admin pages, put the user and password in the address,
 `http://admin:lab@blog.lab.test/admin`, and it sends them as Basic
 credentials.
 
-The same blog in Python, on Flask, is coming next. It uses the same tables
-and fields, so the two can share one database.
+The same blog in Python is [the Flask blog](../blog-flask/). It uses the
+same tables and fields, so the two can share one database.
 
 ## What it shows
 

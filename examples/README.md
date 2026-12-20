@@ -15,7 +15,7 @@ Most of them also run in the browser, as lessons of the
 | 1 | [Hit counter badge](hit-counter/) | Singletons: a counter for each page, a limiter for each visitor, an SVG answer | JS, Python | Yes |
 | 2 | [Link shortener](link-shortener/) | A table, filters, atomic `increment`, a slug claimed with a singleton, redirects | JS, Python | Yes |
 | 3 | [Blog on Hono](blog-hono/) | A real app with a framework: routes, HTML templates, middleware, forms, an admin area behind Basic auth | JS | Yes |
-| 4 | Blog on Flask | The same blog in Python, through the WSGI adapter | Python | After Flask lands on Lab |
+| 4 | [Blog on Flask](blog-flask/) | The same blog in Python, through Lab's WSGI adapter, with Jinja templates; it can share a database with the Hono blog | Python | Yes (on Lab it needs Lab PR 407) |
 | 5 | [Ticket booth](ticket-booth/) | Transactions, `increment` with `when`, never overselling | JS, Python | Yes |
 | 6 | [Paste bin](paste-bin/) | Object storage for the text, a table for the index, a put that never overwrites | JS, Python | Yes |
 | 7 | [Uptime checker](uptime-checker/) | Four functions: `call()` between them, outgoing `fetch`, a tail function that turns log lines into alerts, a shared database | JS, Python | Yes |
@@ -53,3 +53,9 @@ node examples/build.mjs --check   # what CI runs: is it up to date?
 
 `functions/test.mjs` then runs every example's requests in both languages,
 in Node and in Chromium, and checks the statuses in `example.json`.
+
+An example with vendored packages (the Flask blog) lists their folders
+under `packages` in `example.json`. They aren't committed: run the
+example's `vendor.sh` first, and `build.mjs` writes their `.py` files to
+`functions/packages/`, which the page fetches when it deploys the example.
+CI does both.

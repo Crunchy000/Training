@@ -81,11 +81,26 @@ function functions() {
   // framework, vendored): they are deployed beside it, as they are.
   return LESSONS[at].fns.map((f, i) => ({ name: f.name, lang, db: !!f.db, databases: f.databases ?? [], calls: f.calls ?? [], vars: f.vars ?? {}, fetch: f.fetch ?? 0, obj: f.obj ?? 0, tail: f.tail ?? null, files: { ...(f[`${L.key}Files`] ?? {}), [L.file]: srcOf(lang, at, i) } }));
 }
+// And its vendored packages (Flask, say): too big for the lessons, they are
+// fetched the first time they're deployed, from packages/ (examples/build.mjs).
+const packages = new Map();
+const packagesOf = (path) => {
+  if (!packages.has(path)) packages.set(path, fetch(new URL(path, import.meta.url).href + new URL(import.meta.url).search).then((r) => {
+    if (!r.ok) throw new Error(`${path}: ${r.status} (the example's packages are not on this site)`);
+    return r.json();
+  }).catch((e) => { packages.delete(path); throw e; }));
+  return packages.get(path);
+};
 async function deploy() {
   if (!worker) start();
   await ready;
   const fns = functions(), sig = JSON.stringify([tenant(), fns]);
-  if (sig !== deployed) { await send({ op: "deploy", tenant: tenant(), fns }); deployed = sig; }
+  if (sig === deployed) return;
+  const vendored = LESSONS[at].fns.map((f) => f[`${LANGS[lang].key}Packages`]);
+  if (vendored.some(Boolean)) status("fetching the example's packages…");
+  const more = await Promise.all(vendored.map((p) => p ? packagesOf(p) : {}));
+  await send({ op: "deploy", tenant: tenant(), fns: fns.map((f, i) => ({ ...f, files: { ...more[i], ...f.files } })) });
+  deployed = sig;
 }
 
 // ---- the browser's network: each request goes to the platform -------------

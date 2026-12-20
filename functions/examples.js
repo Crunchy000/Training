@@ -228,6 +228,107 @@ export const EXAMPLES = [
   ]
  },
  {
+  "id": "ex-blog-flask",
+  "title": "Blog on Flask",
+  "group": "Examples",
+  "langs": [
+   "python"
+  ],
+  "text": "<p>The same blog as on Hono, on <b>Flask</b>: the same tables, routes and admin area, so the two can share one database. Flask's routes and <code>before_request</code>/<code>after_request</code> hooks, <b>Jinja</b> templates (which escape what they print), a form for comments with a <b>limiter</b> per name, view counts with <code>increment</code>, and an admin area behind Basic credentials checked against the function's environment. <code>handle = wsgi(app)</code> is the one line between Flask and Lab.</p>\n<p>Flask and its packages sit beside <code>app.py</code>, with the templates in <code>templates/</code> (they aren't in the editor; the first request takes a moment while Python reads them). Seed two posts, read one and comment on it, then open the admin pages: the browser sends <code>admin:lab</code> from the address as Basic credentials, as curl's <code>-u</code> does.</p>\n<p class=\"readme\"><a href=\"https://github.com/Crunchy000/Training/tree/main/examples/blog-flask#readme\" target=\"_blank\" rel=\"noopener\">Read the walkthrough</a>: the code explained, how to deploy it on Lab, and exercises.</p>",
+  "readme": "https://github.com/Crunchy000/Training/tree/main/examples/blog-flask",
+  "fns": [
+   {
+    "name": "blog",
+    "db": true,
+    "vars": {
+     "ADMIN_USER": "admin",
+     "ADMIN_PASSWORD": "lab"
+    },
+    "py": "\"\"\"A blog on Flask, with its posts and comments in tables: the Hono blog\n(../blog-hono/) in Python, with the same pages and the same tables.\n\n  GET  /                       the published posts, newest first (?tag= for one tag)\n  GET  /posts/SLUG             a post, its comments and a form for one more\n  POST /posts/SLUG/comments    a comment (a form): 303 back to the post\n  GET  /api/posts[/SLUG]       the same as JSON\n  GET  /admin                  every post, drafts too, and a form for a new one\n  POST /admin/posts            a new post (a form)\n  POST /admin/posts/SLUG/publish, /unpublish, /delete\n  POST /admin/seed             two posts to start with, if there are none\n\nTables (the function's first database: its own with `db` on its line, or\na shared one with `db=blog`):\n  Posts     Slug, Title, Body, Tags [..], Published, PublishedAt, Views\n  Comments  Post (its slug), Author, Text\n\nFlask and its packages are beside this file (./vendor.sh), and Lab runs\nthe app through its WSGI adapter: `handle = wsgi(app)`.\n\"\"\"\n\nimport hmac\nimport re\nimport time\nfrom datetime import datetime, timezone\n\nfrom flask import Flask, abort, g, jsonify, redirect, render_template, request\n\nfrom wasi_http import env, wsgi\n\napp = Flask(__name__)\nSLUG = re.compile(r\"[a-z0-9-]{1,60}\")\n\n\n# A request log, as the Hono blog's middleware: method, path, status, time.\n@app.before_request\ndef started():\n    g.t0 = time.monotonic()\n\n\n@app.after_request\ndef log(response):\n    print(f\"{request.method} {request.path} {response.status_code} {round((time.monotonic() - g.t0) * 1000)}ms\")\n    return response\n\n\n# The admin pages want a user and password, from the function's\n# environment (its env= file): ADMIN_USER and ADMIN_PASSWORD.\n@app.before_request\ndef admin_only():\n    if not request.path.startswith(\"/admin\"):\n        return None\n    user, password = env.get(\"ADMIN_USER\"), env.get(\"ADMIN_PASSWORD\")\n    if not user or not password:\n        return \"the admin pages are off: set ADMIN_USER and ADMIN_PASSWORD in the function's env= file\", 503\n    auth = request.authorization\n    # compare_digest takes as long whatever the guess, so the time an answer\n    # takes says nothing about how much of a guess was right.\n    if not (auth and auth.type == \"basic\"\n            and hmac.compare_digest((auth.username or \"\").encode(), user.encode())\n            and hmac.compare_digest((auth.password or \"\").encode(), password.encode())):\n        return \"Unauthorized\", 401, {\"WWW-Authenticate\": 'Basic realm=\"blog admin\"'}\n    return None\n\n\n# ---- reading ----------------------------------------------------------------\n\n\n@app.get(\"/\")\ndef home():\n    tag = request.args.get(\"tag\")\n    return render_template(\"index.html\", posts=published(tag), tag=tag)\n\n\n@app.get(\"/posts/<slug>\")\ndef post(slug):\n    p = by_slug(slug)\n    if not p or not p[\"fields\"].get(\"Published\"):\n        abort(404)\n    # Atomic: two readers at once are both counted.\n    seen = env.TABLES.Posts.increment(p[\"id\"], {\"Views\": 1})\n    comments = env.TABLES.Comments.all(filter={\"Post\": slug})\n    return render_template(\"post.html\", post=p, views=seen[\"fields\"][\"Views\"], comments=comments)\n\n\n@app.post(\"/posts/<slug>/comments\")\ndef comment(slug):\n    p = by_slug(slug)\n    if not p or not p[\"fields\"].get(\"Published\"):\n        return \"no such post\", 404\n    author = request.form.get(\"author\", \"\").strip()[:40]\n    text = request.form.get(\"text\", \"\").strip()[:2000]\n    if not author or not text:\n        return \"a comment needs a name and some text\", 400\n    # At most 3 comments at once from one name, then one every 20 seconds.\n    if not env.SINGLETONS.limiter(f\"comments:{author.lower()}\", capacity=60, per_second=1).take(20)[\"allowed\"]:\n        return \"slow down: one comment every 20 seconds\", 429\n    env.TABLES.Comments.create({\"Post\": slug, \"Author\": author, \"Text\": text})\n    return redirect(f\"/posts/{slug}#comments\", 303)\n\n\n@app.get(\"/api/posts\")\ndef api_posts():\n    return jsonify([as_json(p) for p in published(request.args.get(\"tag\"))])\n\n\n@app.get(\"/api/posts/<slug>\")\ndef api_post(slug):\n    p = by_slug(slug)\n    if not p or not p[\"fields\"].get(\"Published\"):\n        return {\"error\": \"no such post\"}, 404\n    return as_json(p)\n\n\n# ---- writing (admin) --------------------------------------------------------\n\n\n@app.get(\"/admin\")\ndef admin():\n    posts = env.TABLES.Posts.all(sort=[{\"field\": \"Slug\", \"direction\": \"asc\"}])\n    return render_template(\"admin.html\", posts=posts)\n\n\n@app.post(\"/admin/posts\")\ndef new_post():\n    f = request.form\n    slug = f.get(\"slug\", \"\")\n    if not SLUG.fullmatch(slug) or not f.get(\"title\") or not f.get(\"body\"):\n        return \"a post needs a title, a slug (a-z, 0-9, -) and a body\", 400\n    if by_slug(slug):\n        return f\"there is a post {slug} already\", 409\n    env.TABLES.Posts.create(make_post(slug, f[\"title\"], f[\"body\"], f.get(\"tags\", \"\"), f.get(\"publish\") == \"1\"))\n    return redirect(\"/admin\", 303)\n\n\n@app.post(\"/admin/posts/<slug>/<any(publish, unpublish, delete):action>\")\ndef change(slug, action):\n    p = by_slug(slug)\n    if not p:\n        return \"no such post\", 404\n    if action == \"delete\":\n        # The post and its comments, all or nothing: one transaction of\n        # deletes, 10 records a call.\n        ids = [c[\"id\"] for c in env.TABLES.Comments.all(filter={\"Post\": slug}, fields=[])]\n        calls = [{\"table\": \"Posts\", \"delete\": [p[\"id\"]]}]\n        calls += [{\"table\": \"Comments\", \"delete\": ids[i:i + 10]} for i in range(0, len(ids), 10)]\n        env.DB.transaction(calls)\n    else:\n        on = action == \"publish\"\n        fields = {\"Published\": on}\n        # PublishedAt only the first time: a post unpublished and published again keeps its date.\n        if on and not p[\"fields\"].get(\"PublishedAt\"):\n            fields[\"PublishedAt\"] = now()\n        env.TABLES.Posts.update(p[\"id\"], fields)\n    return redirect(\"/admin\", 303)\n\n\n@app.post(\"/admin/seed\")\ndef seed():\n    if env.TABLES.Posts.all(max_records=1):\n        return {\"seeded\": 0, \"note\": \"there are posts already\"}\n    made = env.TABLES.Posts.create([\n        make_post(\"hello-lab\", \"Hello, Lab\", \"This blog is a Lab function: Flask for the routes and Jinja for the HTML, and tables for the posts and comments.\\n\\nEvery request runs in a fresh copy of the function, so nothing is kept in memory. The views below this post are counted with an atomic increment.\", \"lab, functions\", True),\n        make_post(\"tables\", \"Tables of records\", \"A record is {id, createdTime, fields}, in the shape of Airtable's API.\\n\\nThere is no schema to declare: a table comes to be on its first record.\", \"lab, tables\", True),\n    ])\n    return {\"seeded\": len(made)}, 201\n\n\n@app.errorhandler(404)\ndef not_found(e):\n    return render_template(\"base.html\", title=\"Not found\", message=f\"Nothing at {request.path}.\"), 404\n\n\n# ---- helpers ------------------------------------------------------------------\n\n\ndef published(tag=None):\n    filter = {\"Published\": True}\n    if tag:\n        filter[\"Tags\"] = {\"contains\": tag}\n    return env.TABLES.Posts.all(filter=filter, sort=[{\"field\": \"PublishedAt\", \"direction\": \"desc\"}])\n\n\ndef by_slug(slug):\n    if not SLUG.fullmatch(slug):\n        return None\n    found = env.TABLES.Posts.all(filter={\"Slug\": slug}, max_records=1)\n    return found[0] if found else None\n\n\ndef make_post(slug, title, body, tags, publish):\n    return {\n        \"Slug\": slug, \"Title\": str(title)[:200], \"Body\": str(body),\n        \"Tags\": [t.strip().lower() for t in str(tags).split(\",\") if t.strip()],\n        \"Published\": bool(publish), \"PublishedAt\": now() if publish else None, \"Views\": 0,\n    }\n\n\ndef as_json(p):\n    f = p[\"fields\"]\n    return {\"slug\": f[\"Slug\"], \"title\": f[\"Title\"], \"body\": f[\"Body\"], \"tags\": f.get(\"Tags\", []), \"publishedAt\": f.get(\"PublishedAt\"), \"views\": f.get(\"Views\", 0)}\n\n\ndef now():\n    return datetime.now(timezone.utc).isoformat(timespec=\"milliseconds\").replace(\"+00:00\", \"Z\")\n\n\n# For the templates: a day from an ISO time, and a body's paragraphs.\napp.jinja_env.filters[\"day\"] = lambda iso: (iso or \"\")[:10]\napp.jinja_env.filters[\"paragraphs\"] = lambda body: [p for p in re.split(r\"\\n\\s*\\n\", str(body)) if p.strip()]\n\n# What Lab calls: the WSGI app as a handler.\nhandle = wsgi(app)\n",
+    "pyFiles": {
+     "templates/base.html": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{{ title }}</title>\n<style>\nbody{font:16px/1.6 system-ui,sans-serif;max-width:42rem;margin:0 auto;padding:1rem;color:#222}\nheader{display:flex;gap:1rem;border-bottom:1px solid #ddd;padding-bottom:.5rem}header a:first-child{font-weight:700;flex:1}\na{color:#0a58ca}.meta{color:#666;font-size:.9em}.tag{font-size:.9em;margin-left:.3em}\n.comment{border-left:3px solid #ddd;padding-left:.8rem;margin:.8rem 0}.comment p{margin:.2rem 0}\nform{display:grid;gap:.5rem;margin:1rem 0}table form{display:inline;margin:0}textarea{min-height:6rem}\ninput,textarea,button{font:inherit;padding:.4rem}td{padding:.2rem .6rem .2rem 0}\n</style></head>\n<body><header><a href=\"/\">The Lab blog</a> <a href=\"/admin\">Admin</a></header>\n<main><h1>{{ title }}</h1>\n{% block body %}<p>{{ message }} <a href=\"/\">All posts</a></p>{% endblock %}\n</main></body></html>\n",
+     "templates/_tags.html": "{% for t in post.fields.Tags or [] %} <a class=\"tag\" href=\"/?tag={{ t | urlencode }}\">#{{ t }}</a>{% endfor %}\n",
+     "templates/index.html": "{% extends \"base.html\" %}\n{% set title = \"Posts tagged \" ~ tag if tag else \"The Lab blog\" %}\n{% block body %}\n{% if tag %}<p><a href=\"/\">All posts</a></p>{% endif %}\n{% for post in posts %}\n<article>\n  <h2><a href=\"/posts/{{ post.fields.Slug }}\">{{ post.fields.Title }}</a></h2>\n  <p class=\"meta\">{{ post.fields.PublishedAt | day }} · {{ post.fields.Views or 0 }} views {% include \"_tags.html\" %}</p>\n  {# The first paragraph; Jinja escapes everything it prints unless told otherwise. #}\n  <p>{{ (post.fields.Body | paragraphs | first) | truncate(200) }}</p>\n</article>\n{% else %}\n<p>Nothing here yet.</p>\n{% endfor %}\n{% endblock %}\n",
+     "templates/post.html": "{% extends \"base.html\" %}\n{% set title = post.fields.Title %}\n{% block body %}\n<p class=\"meta\">{{ post.fields.PublishedAt | day }} · {{ views }} views {% include \"_tags.html\" %}</p>\n{% for p in post.fields.Body | paragraphs %}<p>{{ p }}</p>{% endfor %}\n<h2 id=\"comments\">Comments ({{ comments | length }})</h2>\n{% for c in comments %}\n<div class=\"comment\"><b>{{ c.fields.Author }}</b> <span class=\"meta\">{{ c.createdTime | day }}</span><p>{{ c.fields.Text }}</p></div>\n{% endfor %}\n<form method=\"post\" action=\"/posts/{{ post.fields.Slug }}/comments\">\n  <input name=\"author\" placeholder=\"Your name\" required maxlength=\"40\">\n  <textarea name=\"text\" placeholder=\"Say something\" required maxlength=\"2000\"></textarea>\n  <button>Comment</button>\n</form>\n{% endblock %}\n",
+     "templates/admin.html": "{% extends \"base.html\" %}\n{% set title = \"Admin\" %}\n{% block body %}\n<table>\n  {% for p in posts %}\n  {% set on = p.fields.Published %}\n  <tr>\n    <td><a href=\"/posts/{{ p.fields.Slug }}\">{{ p.fields.Title }}</a></td>\n    <td>{{ \"published\" if on else \"draft\" }}</td>\n    <td>{{ p.fields.Views or 0 }} views</td>\n    <td><form method=\"post\" action=\"/admin/posts/{{ p.fields.Slug }}/{{ 'unpublish' if on else 'publish' }}\"><button>{{ \"Unpublish\" if on else \"Publish\" }}</button></form></td>\n    <td><form method=\"post\" action=\"/admin/posts/{{ p.fields.Slug }}/delete\"><button>Delete</button></form></td>\n  </tr>\n  {% endfor %}\n</table>\n<h2>New post</h2>\n<form method=\"post\" action=\"/admin/posts\">\n  <input name=\"title\" placeholder=\"Title\" required>\n  <input name=\"slug\" placeholder=\"slug-like-this\" required pattern=\"[a-z0-9-]{1,60}\">\n  <input name=\"tags\" placeholder=\"tags, comma separated\">\n  <textarea name=\"body\" placeholder=\"Paragraphs, separated by a blank line\" required></textarea>\n  <label><input type=\"checkbox\" name=\"publish\" value=\"1\" checked> Publish now</label>\n  <button>Save</button>\n</form>\n{% endblock %}\n"
+    },
+    "pyPackages": "packages/ex-blog-flask.blog.python.json"
+   }
+  ],
+  "tries": [
+   {
+    "method": "POST",
+    "url": "http://admin:lab@blog.lab.test/admin/seed",
+    "body": ""
+   },
+   {
+    "url": "http://blog.lab.test/"
+   },
+   {
+    "url": "http://blog.lab.test/posts/hello-lab"
+   },
+   {
+    "method": "POST",
+    "url": "http://blog.lab.test/posts/hello-lab/comments",
+    "form": true,
+    "body": "author=ada&text=Nice+post%21"
+   },
+   {
+    "url": "http://blog.lab.test/api/posts"
+   },
+   {
+    "url": "http://blog.lab.test/admin"
+   },
+   {
+    "url": "http://admin:lab@blog.lab.test/admin"
+   },
+   {
+    "method": "POST",
+    "url": "http://admin:lab@blog.lab.test/admin/posts",
+    "form": true,
+    "body": "title=A+draft&slug=a-draft&tags=notes&body=Not+yet."
+   },
+   {
+    "method": "POST",
+    "url": "http://admin:lab@blog.lab.test/admin/posts/a-draft/publish",
+    "form": true,
+    "body": ""
+   },
+   {
+    "url": "http://blog.lab.test/?tag=notes"
+   },
+   {
+    "url": "http://blog.lab.test/posts/nope"
+   }
+  ],
+  "expect": [
+   201,
+   200,
+   200,
+   303,
+   200,
+   401,
+   200,
+   303,
+   303,
+   200,
+   404
+  ],
+  "expectPage": [
+   201,
+   200,
+   200,
+   200,
+   200,
+   401,
+   200,
+   200,
+   200,
+   200,
+   404
+  ]
+ },
+ {
   "id": "ex-ticket-booth",
   "title": "Ticket booth",
   "group": "Examples",

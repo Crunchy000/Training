@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% set title = post.fields.Title %}
+{% block body %}
+<p class="meta">{{ post.fields.PublishedAt | day }} · {{ views }} views {% include "_tags.html" %}</p>
+{% for p in post.fields.Body | paragraphs %}<p>{{ p }}</p>{% endfor %}
+<h2 id="comments">Comments ({{ comments | length }})</h2>
+{% for c in comments %}
+<div class="comment"><b>{{ c.fields.Author }}</b> <span class="meta">{{ c.createdTime | day }}</span><p>{{ c.fields.Text }}</p></div>
+{% endfor %}
+<form method="post" action="/posts/{{ post.fields.Slug }}/comments">
+  <input name="author" placeholder="Your name" required maxlength="40">
+  <textarea name="text" placeholder="Say something" required maxlength="2000"></textarea>
+  <button>Comment</button>
+</form>
+{% endblock %}

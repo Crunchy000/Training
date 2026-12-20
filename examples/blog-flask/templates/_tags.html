@@ -1,0 +1,1 @@
+{% for t in post.fields.Tags or [] %} <a class="tag" href="/?tag={{ t | urlencode }}">#{{ t }}</a>{% endfor %}

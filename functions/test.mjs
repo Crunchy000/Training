@@ -36,7 +36,8 @@ const KEY = { python: "py", javascript: "js" }, FILE = { python: "app.py", javas
 // ---- 1. the platform, in Node ----------------------------------------------
 const programs = { python: new WebAssembly.Module(readFileSync(join(site, "kubernetes/python.wasm"))), qjs: new WebAssembly.Module(readFileSync(join(site, "kubernetes/qjs.wasm"))), docstore: new WebAssembly.Module(readFileSync(join(site, "functions/docstore.wasm"))) };
 const lib = Object.fromEntries(readdirSync(join(site, "functions/lib")).map((f) => [f, readFileSync(join(site, "functions/lib", f), "utf8")]));
-const fnsOf = (L, lang) => L.fns.map((f) => ({ ...f, lang, files: { ...(f[`${KEY[lang]}Files`] ?? {}), [FILE[lang]]: f[KEY[lang]] } }));
+const packagesOf = (path) => path ? JSON.parse(readFileSync(join(site, "functions", path), "utf8")) : {};   // vendored, as the page fetches them
+const fnsOf = (L, lang) => L.fns.map((f) => ({ ...f, lang, files: { ...packagesOf(f[`${KEY[lang]}Packages`]), ...(f[`${KEY[lang]}Files`] ?? {}), [FILE[lang]]: f[KEY[lang]] } }));
 const expectOf = (L) => EXPECT[L.id] ?? L.expect;   // an example's are in its example.json
 const langsOf = (L) => L.langs ?? ["python", "javascript"];
 const ask = (p, t) => p.request({ method: t.method ?? "GET", url: t.url, headers: t.body ? [["content-type", t.form ? "application/x-www-form-urlencoded" : "application/json"]] : [], body: enc.encode(t.body ?? "") });
@@ -176,6 +177,23 @@ for (const lang of ["python", "javascript"]) {
     p.deploy("bits", [{ name: "d", lang: "javascript", vars: { GREETING: "hi" }, files: { "app.js": `export default { async fetch(r, env) { const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("abc")))].map((b) => b.toString(16).padStart(2, "0")).join(""); return Response.json({ h, g: env.GREETING, a: r.headers.get("authorization") }); } };` } }]);
     const d = JSON.parse(text(ask(p, { url: "http://u:p%40ss@d.lab.test/" })));
     report(d.h === "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" && d.g === "hi" && d.a === `Basic ${btoa("u:p@ss")}`, "crypto.subtle.digest is SHA-256; env= vars reach env; USER:PASSWORD@ is Basic auth", JSON.stringify(d));
+  }
+
+  {
+    // The two blogs share one database (db=blog on both lines): a post
+    // seeded by Hono is read and commented on through Flask, and Jinja
+    // escapes the comment as Hono's html`` does.
+    const of = (id, lang) => fnsOf(LESSONS.find((l) => l.id === id), lang)[0];
+    const hono = { ...of("ex-blog-hono", "javascript"), db: false, databases: ["blog"] };
+    const flask = { ...of("ex-blog-flask", "python"), name: "blog-py", db: false, databases: ["blog"] };
+    p.deploy("blogs", [hono, flask]);
+    const seeded = ask(p, { method: "POST", url: "http://admin:lab@blog.lab.test/admin/seed", body: "" });
+    const said = ask(p, { method: "POST", url: "http://blog-py.lab.test/posts/hello-lab/comments", form: true, body: "author=ada&text=%3Cb%3Ehi%3C%2Fb%3E" });
+    const onHono = text(ask(p, { url: "http://blog.lab.test/posts/hello-lab" })), onFlask = text(ask(p, { url: "http://blog-py.lab.test/posts/hello-lab" }));
+    const views = JSON.parse(text(ask(p, { url: "http://blog-py.lab.test/api/posts/hello-lab" }))).views;
+    const wrong = ask(p, { url: "http://admin:nope@blog-py.lab.test/admin" });
+    report(seeded.status === 201 && said.status === 303 && [onHono, onFlask].every((h) => h.includes("&lt;b&gt;hi&lt;/b&gt;") && !h.includes("<b>hi</b>")) && views === 2 && wrong.status === 401,
+      "the Hono and Flask blogs share one database (db=blog): posts, comments and views; a comment's HTML is escaped; a wrong password is refused", JSON.stringify({ seeded: seeded.status, said: said.status, views, wrong: wrong.status }) + said.log.map((l) => l.text).join("\n"));
   }
 
   // Saved tables and singletons come back; reset drops them.

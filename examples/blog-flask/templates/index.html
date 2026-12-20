@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% set title = "Posts tagged " ~ tag if tag else "The Lab blog" %}
+{% block body %}
+{% if tag %}<p><a href="/">All posts</a></p>{% endif %}
+{% for post in posts %}
+<article>
+  <h2><a href="/posts/{{ post.fields.Slug }}">{{ post.fields.Title }}</a></h2>
+  <p class="meta">{{ post.fields.PublishedAt | day }} · {{ post.fields.Views or 0 }} views {% include "_tags.html" %}</p>
+  {# The first paragraph; Jinja escapes everything it prints unless told otherwise. #}
+  <p>{{ (post.fields.Body | paragraphs | first) | truncate(200) }}</p>
+</article>
+{% else %}
+<p>Nothing here yet.</p>
+{% endfor %}
+{% endblock %}

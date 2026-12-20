@@ -1,5 +1,6 @@
 # Lab's wasi_http.py (core/guest/linux/python/cap/lib), for the functions
-# course: only its transport (_exchange) is the simulation's.
+# course: only its transport (_exchange) is the simulation's. Its env (Lab
+# PR 406) and wsgi (Lab PR 407, which drops PR 406's router) are Lab's.
 """The request and response a handler sees: shaped after wasi:http 0.3's
 `handler.handle(request) -> response` (its `fields`, `request` and
 `response` resources), with plain Python values in place of streams: the
@@ -67,9 +68,9 @@ serves its other connections meanwhile.
 import json as _json
 import os as _os
 import time as _time
-from urllib.parse import parse_qsl as _parse_qsl, urljoin as _urljoin, urlsplit as _urlsplit
+from urllib.parse import parse_qsl as _parse_qsl, unquote_to_bytes as _unquote_to_bytes, urljoin as _urljoin, urlsplit as _urlsplit
 
-__all__ = ["Fields", "Request", "Response", "IncomingResponse", "HTTPError", "WebSocket", "Env", "env", "to_response", "send", "fetch", "call"]
+__all__ = ["Fields", "Request", "Response", "IncomingResponse", "HTTPError", "WebSocket", "Env", "env", "wsgi", "to_response", "send", "fetch", "call"]
 
 
 class Fields:
@@ -409,6 +410,76 @@ def _wants_env(f):
     if co is None:
         return False
     return bool(co.co_flags & 0x04) or co.co_argcount - skip >= 2  # *args, or two
+
+
+# ---- WSGI apps (Flask's) ----------------------------------------------------
+
+
+def wsgi(app):
+    """A WSGI app (PEP 3333: Flask's, or any other) as a handler:
+    `handle = wsgi(app)`. Each request is one call of the app, its
+    response joined whole. The env is `environ["lab.env"]` (and
+    `wasi_http.env` anywhere). There are no threads: `wsgi.multithread`
+    is false."""
+    import io
+    import sys
+
+    def handle(request):
+        path, _, qs = request.path_with_query.partition("?")
+        host = request.authority or "localhost"
+        name, _, port = host.rpartition(":") if host.rpartition(":")[2].isdigit() else (host, "", "")
+        environ = {
+            "REQUEST_METHOD": request.method,
+            "SCRIPT_NAME": "",
+            "PATH_INFO": _unquote_to_bytes(path).decode("latin-1"),
+            "QUERY_STRING": qs,
+            "REQUEST_URI": request.path_with_query,
+            "RAW_URI": request.path_with_query,
+            "SERVER_NAME": name,
+            "SERVER_PORT": port or ("443" if request.scheme == "https" else "80"),
+            "SERVER_PROTOCOL": "HTTP/1.1",
+            "REMOTE_ADDR": "",
+            "wsgi.version": (1, 0),
+            "wsgi.url_scheme": request.scheme or "http",
+            "wsgi.input": io.BytesIO(request.body),
+            "wsgi.errors": sys.stderr,
+            "wsgi.multithread": False,
+            "wsgi.multiprocess": True,
+            "wsgi.run_once": False,
+            "lab.env": env,
+        }
+        if request.body or "content-length" in request.headers:
+            environ["CONTENT_LENGTH"] = str(len(request.body))
+        for k, v in request.headers:
+            if k == "content-type":
+                environ["CONTENT_TYPE"] = v
+            elif k != "content-length":
+                key = "HTTP_" + k.upper().replace("-", "_")
+                environ[key] = environ[key] + "," + v if key in environ else v
+        out = {"written": []}
+
+        def start_response(status, headers, exc_info=None):
+            if exc_info and "status" in out and out.get("sent"):
+                raise exc_info[1].with_traceback(exc_info[2])
+            out["status"], out["headers"] = status, headers
+            return out["written"].append
+
+        it = app(environ, start_response)
+        try:
+            chunks = []
+            for chunk in it:
+                if chunk:
+                    out["sent"] = True
+                    chunks.append(chunk)
+        finally:
+            if hasattr(it, "close"):
+                it.close()
+        if "status" not in out:
+            raise RuntimeError("the WSGI app returned without calling start_response")
+        body = b"".join(out["written"]) + b"".join(chunks)
+        return Response(body, int(out["status"].split(" ", 1)[0]),
+                        Fields([(k, v) for k, v in out["headers"] if k.lower() not in ("content-length", "transfer-encoding")]))
+    return handle
 
 
 # ---- outgoing requests (wasi:http `client.send`) ----------------------------

@@ -76,7 +76,10 @@ tab shows each table's records and each singleton's state.
   new one with the databases as last saved.
 * A function may have an environment (`vars`, its line's `env=` file:
   `env.NAME` in both languages) and more files than its `app.js` (the
-  Hono blog's `hono.js`). `http://USER:PASSWORD@NAME.lab.test/` sends
+  Hono blog's `hono.js`, the Flask blog's templates), in folders too.
+  Vendored packages (Flask) are fetched from `packages/` when the example
+  is deployed. Python has Lab PR 407's `wasi_http.wsgi(app)`, so a Flask
+  app runs as `handle = wsgi(app)`. `http://USER:PASSWORD@NAME.lab.test/` sends
   Basic credentials, as curl's `-u` does. `crypto.subtle.digest` has
   SHA-256, which Hono's `basicAuth` uses.
 * Outgoing requests, object storage and tail functions, as Lab has them

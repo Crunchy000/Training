@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% set title = "Admin" %}
+{% block body %}
+<table>
+  {% for p in posts %}
+  {% set on = p.fields.Published %}
+  <tr>
+    <td><a href="/posts/{{ p.fields.Slug }}">{{ p.fields.Title }}</a></td>
+    <td>{{ "published" if on else "draft" }}</td>
+    <td>{{ p.fields.Views or 0 }} views</td>
+    <td><form method="post" action="/admin/posts/{{ p.fields.Slug }}/{{ 'unpublish' if on else 'publish' }}"><button>{{ "Unpublish" if on else "Publish" }}</button></form></td>
+    <td><form method="post" action="/admin/posts/{{ p.fields.Slug }}/delete"><button>Delete</button></form></td>
+  </tr>
+  {% endfor %}
+</table>
+<h2>New post</h2>
+<form method="post" action="/admin/posts">
+  <input name="title" placeholder="Title" required>
+  <input name="slug" placeholder="slug-like-this" required pattern="[a-z0-9-]{1,60}">
+  <input name="tags" placeholder="tags, comma separated">
+  <textarea name="body" placeholder="Paragraphs, separated by a blank line" required></textarea>
+  <label><input type="checkbox" name="publish" value="1" checked> Publish now</label>
+  <button>Save</button>
+</form>
+{% endblock %}

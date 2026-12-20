@@ -1,0 +1,8 @@
+# Flask and its packages: ./vendor.sh puts them here, beside app.py.
+/blinker/
+/click/
+/flask/
+/itsdangerous/
+/jinja2/
+/markupsafe/
+/werkzeug/

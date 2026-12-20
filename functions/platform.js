@@ -104,16 +104,20 @@ export function makePlatform({ programs, lib, saved = {} }) {
   // Object storage: "TENANT/KEY" -> { body (base64), type, etag, uploaded }.
   const objects = new Map(saved[OBJECTS] ? Object.entries(JSON.parse(dec.decode(saved[OBJECTS]))) : []);
   const dumpObjects = () => enc.encode(JSON.stringify(Object.fromEntries(objects)));
-  const libTree = () => {
+  // A tree of files from { "path/to/file": text }: the runtime's (read
+  // only) at /lab, a function's at /app (an example's may have folders,
+  // the Flask blog's packages).
+  const tree = (files, readonly) => {
     const root = new Map();
-    for (const [p, text] of Object.entries(lib)) {
+    for (const [p, text] of Object.entries(files)) {
       const parts = p.split("/"), last = parts.pop();
       let m = root;
       for (const d of parts) { if (!m.has(d)) m.set(d, new Directory(new Map())); m = m.get(d).contents; }
-      m.set(last, new File(enc.encode(text), { readonly: true }));
+      m.set(last, new File(typeof text === "string" ? enc.encode(text) : text, readonly ? { readonly: true } : undefined));
     }
     return new Directory(root);
   };
+  const libTree = () => tree(lib, true);
   let tenant = "default", fns = new Map(), tails = new Set();
 
   // A function's databases: [label, key], its first first.
@@ -160,8 +164,7 @@ export function makePlatform({ programs, lib, saved = {} }) {
       ["fetch", new Device((bytes) => fetchDevice(fn, bytes, counts, ctx))],
       ["obj", new Device((bytes) => objDevice(fn, bytes, counts, ctx))],
     ]);
-    const app = new Map(Object.entries(fn.files).map(([k, v]) => [k, new File(enc.encode(v))]));
-    const root = new Map([["app", new Directory(app)], ["lab", libTree()], ["dev", new Directory(new Map([["lab", new Directory(devices)]]))], ["tmp", new Directory(new Map())]]);
+    const root = new Map([["app", tree(fn.files, false)], ["lab", libTree()], ["dev", new Directory(new Map([["lab", new Directory(devices)]]))], ["tmp", new Directory(new Map())]]);
     const stdin = enc.encode(JSON.stringify({ method: req.method, path: req.path, headers: req.headers, body: b64(req.body), url: req.url }));
     const py = fn.lang === "python";
     const argv = py ? ["python", "-S", "/lab/run.py"] : ["qjs", "--std", "/lab/run.js"];

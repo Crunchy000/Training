@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<style>
+body{font:16px/1.6 system-ui,sans-serif;max-width:42rem;margin:0 auto;padding:1rem;color:#222}
+header{display:flex;gap:1rem;border-bottom:1px solid #ddd;padding-bottom:.5rem}header a:first-child{font-weight:700;flex:1}
+a{color:#0a58ca}.meta{color:#666;font-size:.9em}.tag{font-size:.9em;margin-left:.3em}
+.comment{border-left:3px solid #ddd;padding-left:.8rem;margin:.8rem 0}.comment p{margin:.2rem 0}
+form{display:grid;gap:.5rem;margin:1rem 0}table form{display:inline;margin:0}textarea{min-height:6rem}
+input,textarea,button{font:inherit;padding:.4rem}td{padding:.2rem .6rem .2rem 0}
+</style></head>
+<body><header><a href="/">The Lab blog</a> <a href="/admin">Admin</a></header>
+<main><h1>{{ title }}</h1>
+{% block body %}<p>{{ message }} <a href="/">All posts</a></p>{% endblock %}
+</main></body></html>
