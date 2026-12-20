@@ -214,8 +214,8 @@ $("reset-code").addEventListener("click", () => {
 });
 $("reset-data").addEventListener("click", async () => {
   await deploy();
-  const gone = await send({ op: "reset" });
-  await store((s) => { for (const k of gone) s.delete(k); });
+  const { gone, save } = await send({ op: "reset" });
+  await store((s) => { for (const k of gone) s.delete(k); for (const [k, v] of Object.entries(save)) s.put(v, k); });
   status("this lesson's databases are empty again");
   if (!$("p-db").hidden) showDatabases();
 });

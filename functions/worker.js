@@ -12,14 +12,14 @@ let platform = null;
 
 async function init({ programs, saved }) {
   const sqlWasm = new URL("../kubernetes/" + "sqlite.wasm", import.meta.url).href;
-  // Lab's document calls (docs/), for { docs: ... } entries of a batch.
-  const docsWasm = new URL("./" + "docs.wasm", import.meta.url).href;
-  const [SQL, docs, ...texts] = await Promise.all([
+  // Lab's native document store (docstore/), for documents and durable objects.
+  const storeWasm = new URL("./" + "docstore.wasm", import.meta.url).href;
+  const [SQL, docstore, ...texts] = await Promise.all([
     initSqlJs({ locateFile: () => sqlWasm }),
-    WebAssembly.compileStreaming(fetch(docsWasm)),
+    WebAssembly.compileStreaming(fetch(storeWasm)),
     ...LIB.map(async (f) => { const r = await fetch(new URL(`./lib/${f}${V}`, import.meta.url)); if (!r.ok) throw new Error(`lib/${f}: ${r.status}`); return r.text(); }),
   ]);
-  platform = makePlatform({ programs: { ...programs, docs }, SQL, lib: Object.fromEntries(LIB.map((f, i) => [f, texts[i]])), saved });
+  platform = makePlatform({ programs: { ...programs, docstore }, SQL, lib: Object.fromEntries(LIB.map((f, i) => [f, texts[i]])), saved });
 }
 
 onmessage = async ({ data: m }) => {

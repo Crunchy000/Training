@@ -1,0 +1,26 @@
+# Lab's native document store (its core/guest/linux/docstore crate, copied
+# into lab/ by update.sh), built for the page: the functions course keeps
+# its documents and durable objects in the same store Lab runs, on an
+# in-memory bucket the page saves. ./build.sh makes ../docstore.wasm.
+[package]
+name = "docstore-page"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+docstore = { path = "lab" }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

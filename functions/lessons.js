@@ -684,20 +684,21 @@ def handle(request):
   {
     id: "docs",
     title: "Documents: JSON with no schema",
-    text: `<p>Not every app wants tables. A <b>collection</b> holds JSON documents, each its own shape, in the shape of MongoDB's driver: no <code>CREATE TABLE</code>, no migration when a document grows a field. It lives in the same database as your SQL (here the function's own; <code>env.DATABASES.NAME.collection("books")</code> / <code>db.database("NAME").collection("books")</code> for a shared one).</p>
-<ul><li><code>insert_one</code> / <code>insertOne</code> keeps a document. Its <code>_id</code> is yours if you give one (a string or an integer), else one is made. A second document with the same <code>_id</code> fails with <code>e.code == "SQLITE_CONSTRAINT_PRIMARYKEY"</code>.</li>
+    text: `<p>Not every app wants tables. A <b>collection</b> holds JSON documents, each its own shape, in the shape of MongoDB's driver: no schema, no migration when a document grows a field. Here it is the function's own database's (<code>env.DATABASES.NAME.collection("books")</code> / <code>db.database("NAME").collection("books")</code> for a shared one).</p>
+<ul><li><code>insert_one</code> / <code>insertOne</code> keeps a document. Its <code>_id</code> is yours if you give one (a string or an integer), else one is made.</li>
+<li>To add a document only if its <code>_id</code> is new, <code>update_one({"_id": id}, {"$setOnInsert": doc}, upsert=True)</code>: it inserts when there is none, and changes nothing (its <code>upserted_id</code> is <code>None</code>) when there is one. One call, so two requests can't both add it.</li>
 <li><code>find(filter)</code> takes MongoDB's filters: <code>{"year": 1969}</code>, <code>{"rating": {"$gte": 4}}</code>, <code>{"tags": {"$all": ["sf"]}}</code>, <code>$in</code>, <code>$or</code>, <code>$exists</code>, dotted paths. One difference: <code>{"tags": "sf"}</code> matches a field that <i>is</i> <code>"sf"</code>, not a list holding it; that is <code>$all</code> (or <code>$elemMatch</code>).</li>
 <li><code>update_one(filter, {"$set": ..., "$inc": ...})</code> changes only what it says: <code>$set</code>, <code>$unset</code>, <code>$inc</code>, <code>$push</code>, <code>$addToSet</code>, <code>$pull</code>, ...</li>
 <li><code>create_index({"year": 1})</code> makes the filters and sorts on that field use an index. It is kept: asking again does nothing.</li></ul>
-<p>Every call is one database call, all or nothing, which Lab turns into SQL with parameters: the Log shows what it ran, beneath each call. A collection is a table (<code>_id</code>, <code>doc</code>): see it in the Databases tab, and SQL can read it (<code>SELECT doc ->> '$.title' FROM books</code>).</p>
+<p>On Lab, documents live in its own <b>document store on object storage</b>: a log of commits and sorted runs on S3, with indexes and transactions on top, every tenant's keys apart. The course runs that same store (Lab's code, built for the browser) on a bucket kept in your browser. Every call is one transaction, all or nothing. The Log shows each call; the Databases tab shows each collection's documents.</p>
 <p>Add the two books, filter them, give one a rating it did not have, try adding it again, then ask for the well rated ones.</p>`,
     fns: [{
       name: "books",
       db: true,
       py: `import lab_db as db
 
-# A collection of JSON documents in the function's own database: its
-# table is made by the first write, and the index once.
+# A collection of JSON documents in the function's own database: made
+# by the first write, and the index once.
 books = db.collection("books")
 books.create_index({"year": 1})
 
@@ -711,12 +712,13 @@ def handle(request):
         book = request.json() or {}
         if not book.get("title"):
             return {"error": "a book needs a title"}, 400
-        try:
-            r = books.insert_one(book)            # any fields: no schema
-        except db.DbError as e:
-            if e.code == "SQLITE_CONSTRAINT_PRIMARYKEY":
-                return {"error": f"there is a book {book.get('_id')} already"}, 409
-            raise
+        if "_id" in book:
+            # Only if that _id is new: one call, so it can't be added twice.
+            r = books.update_one({"_id": book["_id"]}, {"$setOnInsert": book}, upsert=True)
+            if r.upserted_id is None:
+                return {"error": f"there is a book {book['_id']} already"}, 409
+            return {"_id": r.upserted_id}, 201
+        r = books.insert_one(book)                # any fields: no schema
         return {"_id": r.inserted_id}, 201
 
     if len(parts) == 1 and request.method == "GET":
@@ -751,8 +753,8 @@ def handle(request):
 
 export default {
   async fetch(request, env) {
-    // A collection of JSON documents in the function's own database: its
-    // table is made by the first write, and the index once.
+    // A collection of JSON documents in the function's own database: made
+    // by the first write, and the index once.
     const books = env.DOCS.books;
     await books.createIndex({ year: 1 });
 
@@ -763,13 +765,14 @@ export default {
     if (parts.length === 1 && request.method === "POST") {
       const book = await request.json();
       if (!book.title) return json({ error: "a book needs a title" }, 400);
-      try {
-        const { insertedId } = await books.insertOne(book);  // any fields: no schema
-        return json({ _id: insertedId }, 201);
-      } catch (e) {
-        if (e.code === "SQLITE_CONSTRAINT_PRIMARYKEY") return json({ error: \`there is a book \${book._id} already\` }, 409);
-        throw e;
+      if (book._id !== undefined) {
+        // Only if that _id is new: one call, so it can't be added twice.
+        const { upsertedId } = await books.updateOne({ _id: book._id }, { $setOnInsert: book }, { upsert: true });
+        if (upsertedId === null) return json({ error: \`there is a book \${book._id} already\` }, 409);
+        return json({ _id: upsertedId }, 201);
       }
+      const { insertedId } = await books.insertOne(book);    // any fields: no schema
+      return json({ _id: insertedId }, 201);
     }
 
     if (parts.length === 1 && request.method === "GET") {
@@ -916,12 +919,12 @@ export default {
     id: "durable",
     title: "Durable objects: counters, sequences, limiters",
     text: `<p>A <b>durable object</b> is a small piece of state with a name, like the hit counter for a page or the rate limit for one IP address. Every call for one name runs <b>one at a time, in order</b>. So two requests can't both read 41 and both write 42, and nothing needs a lock.</p>
-<p>Lab has ready-made kinds, kept in the function's database (<code>db</code> on its line): in JavaScript <code>env.DURABLE</code>, in Python <code>lab_db.durable</code>. This lesson uses three:</p>
+<p>Lab has ready-made kinds, kept with the function's database (<code>db</code> on its line) in its document store: in JavaScript <code>env.DURABLE</code>, in Python <code>lab_db.durable</code>. This lesson uses three:</p>
 <ul><li><code>counter("visits").add(1)</code> gives the new count; <code>.get()</code> reads it.</li>
 <li><code>sequence("orders").next()</code> gives 1, 2, 3, ... and never the same number twice, even when two orders come in at once.</li>
 <li><code>limiter("ip:1.2.3.4", { capacity: 3, perSecond: 0.1 })</code> is a token bucket: <code>take(1)</code> answers <code>{ allowed, remaining }</code>. Here each address may search 3 times, then once every 10 seconds.</li></ul>
 <p>Every call is stored before it answers. <code>{ answer: "memory" }</code> answers at once instead, and a crash can lose it; it suits a counter that only needs to be roughly right. <b>This is a preview</b> of Lab's API, so its names may still change.</p>
-<p>Visit, place two orders, then search four times from the same address: the fourth is a 429. The Databases tab shows each object as a document.</p>`,
+<p>On Lab, the calls for one object queue on the node that holds it, and each burst is written in one commit; the course runs that same code (Lab's store, built for the browser). Visit, place two orders, then search four times from the same address: the fourth is a 429. The Databases tab shows each object's state.</p>`,
     fns: [{
       name: "shop",
       db: true,

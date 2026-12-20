@@ -13,10 +13,11 @@ between functions", "Databases"), simulated in the browser. Six lessons, each in
 5. Durable objects: counters, sequences, limiters
 6. Durable objects: state (`object(...).apply` with `when`), rooms and locks
 
+Documents and durable objects run on Lab's own native document store
+(`docstore/`, below), as on Lab since its PR 398: no SQLite is involved.
 The durable objects follow Lab's preview shapes (Lab PR 396: `env.DURABLE`,
-`lab_db.durable`), whose bindings aren't wired on Lab yet; here
-`durable.js` keeps each object as a document of the database's `durable`
-collection, and `object(...).apply` runs Lab's own document update.
+`lab_db.durable`), whose bindings aren't wired on Lab yet; here each kind is
+the store's own ready-made method (`docstore/lab/src/objects.rs`, `kinds`).
 
 Set aside, kept in `lessons.js` with `hidden: true` (delete that line to
 bring one back):
@@ -25,13 +26,14 @@ bring one back):
   shared D1-style databases, chat rooms), still checked in Node;
 * SQL over documents (`docsql.js`), on hold while Lab's SQL API is; its
   engine follows Lab's preview shape (`sql(text, [values], { scan })` ->
-  `{ columns, rows, plan }`) but its lesson isn't updated or checked.
+  `{ columns, rows, plan }`) but reads SQLite tables, so it does not see
+  the native store's collections; its lesson isn't updated or checked.
 
 Requests go through a browser (the Kubernetes course's, `../kubernetes/web/kube/browser.js`)
 with a method and a body for APIs; JSON answers are pretty-printed and fold,
 with a Raw view and the response headers. The Log tab shows what each
-function printed, the calls it made and the SQL it ran; the Databases tab
-shows the tables.
+function printed, the calls it made and each database call; the Databases
+tab shows each collection's documents and each durable object's state.
 
 ## How it works
 
@@ -46,23 +48,27 @@ shows the tables.
   transport changed; `lib/prelude.js` gives JavaScript the same bindings in
   the shape of Lab's jsrt prelude and a Cloudflare Worker's (`env.DB`,
   `env.DATABASES.NAME`, `call`, `Request`, `Response`, `URL`, ...).
-* The databases are SQLite (sql.js, bundled by `kubernetes/build.sh` into
-  `sqlite.js` and `sqlite.wasm`). Each one a request changed is saved to
-  IndexedDB, so the data outlives a reload; "Clear this lesson's data"
-  empties it. Rules as on Lab: a batch is one transaction of 1 to 100
-  statements; `BEGIN`, `ATTACH` and a PRAGMA that sets something are
-  refused; 32 calls and 32 database calls a request.
+* Documents and durable objects are kept in Lab's native document store:
+  `docstore/lab/` is Lab's `core/guest/linux/docstore` crate, its source
+  unchanged (`docstore/update.sh LAB` copies it, with the verified
+  `dockeys.rs` and `sha256.rs` it takes from Lab's `core/src/`), and
+  `docstore/src/lib.rs` runs it on the crate's in-memory `Bucket` (an S3
+  of the page's own), built to `docstore.wasm` (`docstore/build.sh`, Rust
+  with the `wasm32-unknown-unknown` target). So a collection is keys in a
+  log of commits and sorted runs, as on S3, not a table; a filter means
+  what it means on Lab and fails with the same code; and a batch that
+  mixes SQL and document calls is refused, as Lab's db task refuses it
+  (`LAB_MIXED`).
+* SQL (the set-aside lessons) runs on SQLite (sql.js, bundled by
+  `kubernetes/build.sh` into `sqlite.js` and `sqlite.wasm`).
+* What a request changed is saved to IndexedDB (each SQL database, and
+  the store's bucket under `docstore`), so the data outlives a reload;
+  "Clear this lesson's data" empties it. Rules as on Lab: a batch is one
+  transaction of 1 to 100 statements; `BEGIN`, `ATTACH` and a PRAGMA that
+  sets something are refused; 32 calls and 32 database calls a request.
 * A request that runs over 15 seconds stops the worker; the next starts a
   new one with the databases as last saved.
-* Document calls (`{"docs": COLL, "find": ...}` entries of a batch) are
-  made into SQL by Lab's own code: `docs/src/lab/` is its db task's
-  `docs.rs` and `fail.rs`, unchanged (`docs/update.sh LAB` copies them),
-  built to `docs.wasm` (`docs/build.sh`, Rust with the
-  `wasm32-unknown-unknown` target), which runs the SQL on the page's
-  sql.js database through one import, in the batch's transaction. So a
-  filter means here what it means on Lab, and fails with the same code
-  and hint; the Log shows each statement a call ran, beneath it.
 * Outgoing `fetch` and object storage are not simulated.
 
-`node functions/test.mjs _site` (after `docs/build.sh` and `./site.sh`, with Playwright)
+`node functions/test.mjs _site` (after `docstore/build.sh` and `./site.sh`, with Playwright)
 checks every lesson's requests in Node and in Chromium.

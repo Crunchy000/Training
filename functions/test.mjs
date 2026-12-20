@@ -3,7 +3,8 @@
 //     and JavaScript, get the status they should, and the platform's rules
 //     hold (call= and db are enforced, batches are all or nothing, BEGIN
 //     and ATTACH are refused, databases come back from a save), and
-//     document calls (docs.wasm, Lab's own) do what they say.
+//     documents and durable objects (docstore.wasm, Lab's native store)
+//     do what they say, kept apart from SQL.
 //  2. In headless Chromium, on the page: each lesson's requests through the
 //     browser, JSON pretty-printed, the log and the Databases tab, data kept
 //     across a reload, and an endless loop stopped.
@@ -19,7 +20,7 @@ const site = resolve(process.argv[2] ?? "_site");
 const require = createRequire(join(here, "../kubernetes/package.json"));
 const { LESSONS } = await import(pathToFileURL(join(site, "functions/lessons.js")));
 const VISIBLE = LESSONS.filter((l) => !l.hidden);   // the page's lessons (hidden ones are checked in Node only)
-const { makePlatform, runBatch, docsRunner } = await import(pathToFileURL(join(site, "functions/platform.js")));
+const { makePlatform, runBatch, docstoreRunner, runStoreBatch, STORE } = await import(pathToFileURL(join(site, "functions/platform.js")));
 const enc = new TextEncoder(), dec = new TextDecoder();
 
 let bad = 0;
@@ -34,7 +35,7 @@ const EXPECT = {
 const KEY = { python: "py", javascript: "js" }, FILE = { python: "app.py", javascript: "app.js" };
 
 // ---- 1. the platform, in Node ----------------------------------------------
-const programs = { python: new WebAssembly.Module(readFileSync(join(site, "kubernetes/python.wasm"))), qjs: new WebAssembly.Module(readFileSync(join(site, "kubernetes/qjs.wasm"))), docs: new WebAssembly.Module(readFileSync(join(site, "functions/docs.wasm"))) };
+const programs = { python: new WebAssembly.Module(readFileSync(join(site, "kubernetes/python.wasm"))), qjs: new WebAssembly.Module(readFileSync(join(site, "kubernetes/qjs.wasm"))), docstore: new WebAssembly.Module(readFileSync(join(site, "functions/docstore.wasm"))) };
 const SQL = await require("sql.js")();
 const lib = Object.fromEntries(readdirSync(join(site, "functions/lib")).map((f) => [f, readFileSync(join(site, "functions/lib", f), "utf8")]));
 const fnsOf = (L, lang) => L.fns.map((f) => ({ ...f, lang, files: { [FILE[lang]]: f[KEY[lang]] } }));
@@ -82,23 +83,26 @@ for (const lang of ["python", "javascript"]) {
     report(sf.books.map((b) => b._id).join() === "left-hand" && sf.books[0].tags.join() === "sf,classic", `${lang}: $all finds the book with that tag, as it was stored`, text(got[2]));
     report(rated.books.map((b) => b._id).join() === "piranesi,left-hand" && patched.rating === 4 && patched.read === true && patched.edits === 1 && patched.author === "Ursula K. Le Guin", `${lang}: $set and $inc change what they say; $gte and the sort on year`, text(got[5]) + text(got[3]));
     report(/already/.test(text(got[4])), `${lang}: a second _id is refused by its code`, text(got[4]));
-    const t = got[5].trace.find((x) => x.kind === "db" && /books\.find/.test(x.sql[0]));
-    report(t && t.made[0].some(([q]) => /json_extract\(doc, '\$\.rating'\)/.test(q) && /ORDER BY/.test(q)), `${lang}: the log shows the SQL a document call ran`, JSON.stringify(t));
-    const tables = p.inspect()["books (its own)"];
-    report(tables?.books?.length === 2 && Object.keys(tables.books[0]).join() === "_id,doc", `${lang}: a collection is a table (_id, doc)`, JSON.stringify(tables));
+    const v = p.inspect()["books (its own)"];
+    const books = v?.collections?.books;
+    report(books?.length === 2 && books.every((b) => typeof b._id === "string" && b.title) && !v["SQL tables"], `${lang}: a collection is kept in the document store, not as a SQL table`, JSON.stringify(v));
   }
   {
-    // A batch of a document call and SQL that fails keeps neither; what
-    // the calls cannot say is refused with Lab's code and hint.
-    const d = new SQL.Database(), docs = docsRunner(programs.docs);
-    const j = runBatch(d, [{ docs: "c", insert: `[{"a": 1}]` }, { sql: "SELECT * FROM nope", params: [] }], docs);
-    report(j.error && !d.exec("SELECT name FROM sqlite_schema WHERE name = 'c'").length, "a failed batch keeps its document calls' writes neither", JSON.stringify(j));
-    const q = runBatch(d, [{ docs: "c", find: { $where: "1" } }], docs);
-    report(q.code === "LAB_DOC_QUERY" && q.statement === 1 && /\$where/.test(q.error) && q.hint, "a filter Lab does not take is refused with its code and a hint", JSON.stringify(q));
-    runBatch(d, [{ docs: "c", insert: `[{"_id": 1, "n": "x"}]` }], docs);
-    const ty = runBatch(d, [{ docs: "c", update: { _id: 1 }, with: { $inc: { n: 1 } }, many: false, upsert: false }], docs);
-    report(ty.code === "LAB_DOC_TYPE" && /_id is 1/.test(ty.error), "$inc of a string fails, naming the document", JSON.stringify(ty));
-    report(runBatch(d, [{ docs: "c", find: {}, sql: "SELECT 1" }], docs).code === "LAB_DOC_QUERY", "an entry is SQL or a document call, not both");
+    // On the store: a batch is all or nothing; SQL and documents in one
+    // batch are refused (as on Lab); what the calls cannot say is refused
+    // with Lab's code.
+    const s = docstoreRunner(programs.docstore), d = new SQL.Database();
+    const run = (b) => runBatch(d, b, (x) => runStoreBatch(s, "t", x));
+    const j = run([{ docs: "c", insert: `[{"_id": 1}]` }, { docs: "c", insert: `[{"_id": 1}]` }]);
+    report(j.code === "SQLITE_CONSTRAINT_UNIQUE" && j.statement === 2 && run([{ docs: "c", count: {} }]).results[0].rows[0][0] === 0, "a failed batch keeps none of its document calls' writes", JSON.stringify(j));
+    const m = run([{ docs: "c", insert: `[{"a": 1}]` }, { sql: "SELECT 1", params: [] }]);
+    report(m.code === "LAB_MIXED" && !d.exec("SELECT name FROM sqlite_schema").length, "SQL and document calls in one batch are refused, and no SQL table is made", JSON.stringify(m));
+    const q = run([{ docs: "c", find: { $where: "1" } }]);
+    report(q.code === "LAB_DOC_QUERY" && q.statement === 1 && /\$where/.test(q.error), "a filter Lab does not take is refused with its code", JSON.stringify(q));
+    run([{ docs: "c", insert: `[{"_id": 1, "n": "x"}]` }]);
+    const ty = run([{ docs: "c", update: { _id: 1 }, with: { $inc: { n: 1 } }, many: false, upsert: false }]);
+    report(ty.code === "LAB_DOC_TYPE", "$inc of a string fails with Lab's code", JSON.stringify(ty));
+    report(run([{ docs: "c", find: {}, sql: "SELECT 1" }]).code === "LAB_DOC_QUERY", "an entry is SQL or a document call, not both");
   }
   {
     // Durable objects (Lab's preview shapes): from both languages, on one database.
@@ -132,7 +136,19 @@ for (const lang of ["python", "javascript"]) {
   p2.deploy("keep", fnsOf(LESSONS.find((l) => l.id === "counter"), "python"));
   const again = JSON.parse(text(ask(p2, { url: "http://counter.lab.test/" })));
   report(Object.keys(last.save).length === 1 && again.visits === 3, "a saved database comes back in a new platform", JSON.stringify(again));
-  report(p2.reset().length === 1 && JSON.stringify(p2.inspect()) === JSON.stringify({ "counter (its own)": {} }), "reset empties the tenant's databases", JSON.stringify(p2.inspect()));
+  report(p2.reset().gone.length === 1 && JSON.stringify(p2.inspect()) === JSON.stringify({ "counter (its own)": {} }), "reset empties the tenant's databases", JSON.stringify(p2.inspect()));
+
+  // Saved documents and durable objects come back; reset drops them.
+  const D = LESSONS.find((l) => l.id === "docs");
+  p.deploy("keep-docs", fnsOf(D, "javascript"));
+  const s1 = ask(p, D.tries[0]);
+  const ds = makePlatform({ programs, SQL, lib, saved: s1.save });
+  ds.deploy("keep-docs", fnsOf(D, "javascript"));
+  report(Object.keys(s1.save).join() === STORE && ds.inspect()["books (its own)"].collections?.books?.length === 1, "saved documents come back in a new platform", JSON.stringify(ds.inspect()));
+  const rs = ds.reset();
+  const ds2 = makePlatform({ programs, SQL, lib, saved: rs.save });
+  ds2.deploy("keep-docs", fnsOf(D, "javascript"));
+  report(JSON.stringify(ds2.inspect()) === JSON.stringify({ "books (its own)": {} }), "reset drops the tenant's documents, and the save says so", JSON.stringify(ds2.inspect()));
 }
 
 // ---- 2. the page, in Chromium ------------------------------------------------
@@ -209,7 +225,7 @@ for (const lang of ["python", "javascript"]) {
   await page.click(".ptabs [data-p='db']");
   await page.waitForTimeout(300);
   const dbf = page.frameLocator("#db-frame");
-  report(/durable/.test(await dbf.locator(".tree").textContent()) && /room:lobby/.test(await dbf.locator(".tree").textContent()), "the Databases tab shows each object's document", await dbf.locator("body").textContent());
+  report(/durable objects/.test(await dbf.locator(".tree").textContent()) && /lobby/.test(await dbf.locator(".tree").textContent()), "the Databases tab shows each durable object", await dbf.locator("body").textContent());
   await page.waitForTimeout(500);
   await page.reload();
   await page.waitForFunction(() => window.__fn?.editor, null, { timeout: 30_000 });

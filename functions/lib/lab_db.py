@@ -265,9 +265,9 @@ class Database:
 
 # ---- Collections of JSON documents (SQLSHARD.md, "Documents"), in the
 # shape of pymongo's: `db.collection("users")` (the function's first
-# database), or `db.database("shop")["orders"]`. A collection is a table of
-# the database (_id, doc), made on its first write; each call is one
-# database call, run in the db task as SQL, all or nothing.
+# database), or `db.database("shop")["orders"]`. A collection is made on
+# its first write; each call is one database call, kept by the db task's
+# native document store (DOCSTORE.md), all or nothing.
 #
 #     users = db.collection("users")
 #     uid = users.insert_one({"name": "ada", "age": 36}).inserted_id

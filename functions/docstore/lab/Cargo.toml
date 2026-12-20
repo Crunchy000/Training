@@ -1,0 +1,24 @@
+[package]
+name = "docstore"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The document store on object storage (DOCSTORE.md): one shared log of numbered records, sorted runs, secondary indexes, MongoDB-style calls, every tenant's keys apart (proven: ../../../src/dockeys.rs). No I/O; the db task carries it out"
+
+# No std: it runs in the db task (role=db), a capability task
+# (../../../CAPABI.md). The tests run on the host with std
+# (cargo test --target <host>), in a seeded simulation of nodes, store
+# faults and crashes.
+
+
+[lib]
+
+[dependencies]
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+# The verified key ranges (../../../src/dockeys.rs) and SHA-256
+# (../../../src/sha256.rs). Must match ../../Cargo.toml (and tools/get-verus.sh).
+vstd = { version = "=0.0.0-2026-11-29-0413", default-features = false, features = ["alloc"] }
+
+[profile.release]
+panic = "abort"
+debug = 1

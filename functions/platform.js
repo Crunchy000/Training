@@ -15,12 +15,14 @@
 //
 // The answers are the wire answers Lab's db task and egress task give, so
 // the runtime libraries (lib/) are Lab's own, with only their transport
-// changed. Databases are SQLite (sql.js); each is saved, after a request
-// that changed it, through `save` (the page keeps them in IndexedDB).
+// changed. Documents and durable objects are kept as on Lab, in Lab's own
+// native document store (docstore/, built as docstore.wasm) on an
+// in-memory bucket; SQL statements go to SQLite (sql.js), as on Lab, and
+// the two never meet in one batch. What a request changed is saved
+// through `save` (the page keeps it in IndexedDB).
 //
 // It runs in a worker (worker.js) in the page, and in Node for the tests.
 import { runDocSql } from "./docsql.js";
-import { runDurable } from "./durable.js";
 import { WASI, File, Directory, OpenFile, PreopenDirectory, ConsoleStdout } from "../kubernetes/wasi-shim.js";
 
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -107,48 +109,68 @@ function sqliteCode(msg) {
   return "SQLITE_ERROR";
 }
 
-// Lab's document calls (docs/: its db task's db/src/docs.rs, built for the
-// page as docs.wasm): an entry { docs: COLL, find | insert | ... } is made
-// into SQL there and run here, on the batch's database, in its transaction,
-// as Lab's db task runs it. `made` gets each statement it ran.
-export function docsRunner(mod) {
-  let db = null, made = null;
-  let inst = null;
-  const mem = () => new Uint8Array(inst.exports.memory.buffer);
-  const put = (bytes) => { const p = inst.exports.alloc(bytes.length); mem().set(bytes, p); return p; };
-  const give = (v) => { const b = enc.encode(JSON.stringify(v)); return (BigInt(put(b)) << 32n) | BigInt(b.length); };
-  inst = new WebAssembly.Instance(mod, {
-    env: {
-      exec(p, n) {
-        const { sql, params } = JSON.parse(dec.decode(mem().slice(p, p + n)));
-        made.push([sql, params]);
-        try { return give(runOne(db, sql, params)); } catch (e) { const m = String(e?.message ?? e); return give({ error: m, code: sqliteCode(m) }); }
-      },
-    },
-  });
-  return (d, entry, into) => {
-    db = d; made = into;
-    const b = enc.encode(JSON.stringify(entry));
-    const r = inst.exports.run(put(b), b.length);
-    const p = Number(r >> 32n), n = Number(r & 0xffffffffn);
-    const out = JSON.parse(dec.decode(mem().slice(p, p + n)));
-    if (n) inst.exports.free(p, n);
+// Lab's native document store (docstore/: Lab's core/guest/linux/docstore,
+// built for the page as docstore.wasm), on an in-memory bucket. `saved` is
+// the bucket as last saved (its JSON, as bytes). call({ op, db, ... }) is
+// one of its calls (docstore/src/lib.rs); dump() the bucket, to save.
+export function docstoreRunner(mod, saved) {
+  const inst = new WebAssembly.Instance(mod, { env: { now: () => Date.now() } });
+  const x = inst.exports;
+  const call = (req) => {
+    const b = enc.encode(JSON.stringify(req));
+    const p = x.alloc(b.length);
+    new Uint8Array(x.memory.buffer).set(b, p);
+    const r = BigInt.asUintN(64, x.call(p, b.length));
+    const at = Number(r >> 32n), n = Number(r & 0xffffffffn);
+    const out = JSON.parse(dec.decode(new Uint8Array(x.memory.buffer).slice(at, at + n)));
+    x.free(at, n);
     return out;
   };
+  if (saved) { const r = call({ op: "load", objects: JSON.parse(dec.decode(saved)).objects }); if (r.error) throw new Error(`the saved documents could not be read: ${r.error}`); }
+  return { call, dump: () => enc.encode(JSON.stringify(call({ op: "dump" }))) };
 }
 
-// Run one batch on a sql.js database: Lab's db task's answer. `docs` runs
-// a document call (docsRunner); `made` gets, for each entry, the SQL a
-// document call ran.
-export function runBatch(db, batch, docs = null, made = []) {
-  if (!Array.isArray(batch) || batch.length === 0 || batch.length > LIMITS.batch) return { error: `a batch is 1 to ${LIMITS.batch} statements`, kind: "sql" };
+// The refusal Lab's db task gives a batch that mixes the two
+// (core/guest/linux/db/src/native.rs).
+const MIXED = "SQL and document calls in one batch: send them as two batches (documents are kept apart from the SQL tables)";
+
+// A batch of document calls, or of durable object calls, on the store:
+// the db task's answer. `db` names the database in the store.
+export function runStoreBatch(store, db, batch) {
+  if (batch.every((s) => typeof s.docs === "string")) {
+    const r = store.call({ op: "batch", db, entries: batch });
+    if (r.error !== undefined) return { error: r.at ? `statement ${r.at}: ${r.error}` : r.error, kind: "sql", code: r.code, ...(r.at ? { statement: r.at } : {}) };
+    return { results: r.results.map((o) => ({ ...o, last_row_id: 0 })) };
+  }
+  const results = [];
   for (const [i, s] of batch.entries()) {
-    if (s && (typeof s.docs_sql === "string" || typeof s.durable === "string")) continue;
-    if (s && typeof s.docs === "string") {
-      if (s.sql !== undefined) return { error: `statement ${i + 1}: SQL ("sql") or a document call ("docs"), not both`, kind: "sql", code: "LAB_DOC_QUERY", statement: i + 1 };
-      if (!docs) return { error: "document calls are not on this platform", kind: "sql" };
-      continue;
-    }
+    const r = store.call({ op: "durable", db, kind: s.durable, name: s.name, method: s.op, args: s.args ?? [], opts: s.opts ?? {} });
+    if (r.error !== undefined) return { error: r.error, kind: "sql", code: r.code === "LAB_DOC_QUERY" || r.code === "LAB_DOC_TYPE" ? "invalid" : r.code, statement: i + 1, ...(results.length ? { done: results.length } : {}) };
+    results.push({ columns: ["answer"], rows: [[r.answer]], changes: 1, last_row_id: 0 });
+  }
+  return { results };
+}
+
+// Run one batch: Lab's db task's answer. SQL runs on `db` (a sql.js
+// database, or a function that opens it); a batch of document calls, or
+// of durable object calls, goes to `store` (batch => answer: on the
+// document store, runStoreBatch), and a batch of both is refused, as on
+// Lab. `made` gets, for each SQL-over-documents entry, the SQL it ran.
+export function runBatch(db, batch, store = null, made = []) {
+  if (!Array.isArray(batch) || batch.length === 0 || batch.length > LIMITS.batch) return { error: `a batch is 1 to ${LIMITS.batch} statements`, kind: "sql" };
+  // Documents and durable objects are the store's; SQL is SQLite's.
+  const kindOf = (s) => (s && typeof s.docs === "string" ? (s.sql !== undefined ? "both" : "docs") : s && typeof s.durable === "string" ? "durable" : s && typeof s.docs_sql === "string" ? "docs_sql" : "sql");
+  const kinds = batch.map(kindOf);
+  const both = kinds.indexOf("both");
+  if (both >= 0) return { error: `statement ${both + 1}: SQL ("sql") or a document call ("docs"), not both`, kind: "sql", code: "LAB_DOC_QUERY", statement: both + 1 };
+  if (kinds.some((k) => k === "docs" || k === "durable")) {
+    if (new Set(kinds).size > 1) return { error: kinds.includes("sql") ? MIXED : "durable object calls and document calls in one batch: send them as two batches", kind: "sql", code: "LAB_MIXED" };
+    if (!store) return { error: "document calls are not on this platform", kind: "sql" };
+    return store(batch);
+  }
+  if (typeof db === "function") db = db();
+  for (const [i, s] of batch.entries()) {
+    if (s && typeof s.docs_sql === "string") continue;
     const why = typeof s.sql === "string" && s.sql.trim() ? refusedSql(s.sql) : "a statement is non-empty SQL text";
     if (why) return { error: why, kind: "sql" };
   }
@@ -160,16 +182,6 @@ export function runBatch(db, batch, docs = null, made = []) {
     for (const s of batch) {
       at++;
       made.push([]);
-      if (typeof s.durable === "string") {
-        try {
-          const v = runDurable(db, s, runOne, (d, e, into) => (docs ? docs(d, e, into) : { error: "document calls are not on this platform" }), made[made.length - 1]);
-          results.push({ columns: ["answer"], rows: [[v]], changes: 1, last_row_id: 0 });
-        } catch (e) {
-          if (e?.name === "DurableError" || e?.code === "invalid") throw Object.assign(new Error(e.message), { lab: { code: e.code ?? "invalid", statement: at } });
-          throw e;
-        }
-        continue;
-      }
       if (typeof s.docs_sql === "string") {
         try {
           const o = runDocSql(db, s.docs_sql, s.params ?? [], !!s.scan, runOne, made[made.length - 1]);
@@ -179,12 +191,6 @@ export function runBatch(db, batch, docs = null, made = []) {
           if (e?.code === "invalid" || e?.code === "scan") throw Object.assign(new Error(e.message), { lab: { code: e.code, statement: at } });
           throw e;
         }
-        continue;
-      }
-      if (typeof s.docs === "string") {
-        const o = docs(db, s, made[made.length - 1]);
-        if (o.error !== undefined) throw Object.assign(new Error(`statement ${at}: ${o.error}`), { lab: { code: o.code, statement: at, hint: o.hint } });
-        results.push(o);
         continue;
       }
       if (s.exec) {
@@ -224,11 +230,13 @@ function describe(s) {
 }
 
 // The platform: `programs` are compiled WebAssembly.Modules ({ python,
-// qjs, docs }: docs.wasm, Lab's document calls); `SQL` is sql.js's module; `lib` the runtime's files ({ "path":
-// text } under /lab); `saved` the databases kept from before ({ key:
-// bytes }).
+// qjs, docstore }: docstore.wasm, Lab's native document store); `SQL` is
+// sql.js's module; `lib` the runtime's files ({ "path": text } under
+// /lab); `saved` what was kept from before ({ key: bytes }: each SQL
+// database's, and the document store's under STORE).
+export const STORE = "docstore";
 export function makePlatform({ programs, SQL, lib, saved = {} }) {
-  const docs = programs.docs ? docsRunner(programs.docs) : null;
+  const store = programs.docstore ? docstoreRunner(programs.docstore, saved[STORE]) : null;
   const libTree = () => {
     const root = new Map();
     for (const [p, text] of Object.entries(lib)) {
@@ -319,8 +327,12 @@ export function makePlatform({ programs, SQL, lib, saved = {} }) {
     if (!found) return refuse(`${req.db} is not a database this function has (db=NAME on its tenant's line)`);
     const [label, key] = found;
     const made = [];
-    const j = runBatch(database(key), req.batch, docs, made);
-    if (j.results && j.results.some((r, i) => r.changes > 0 || r.count !== undefined || typeof req.batch[i].docs === "string")) ctx.dirty.add(key);
+    let stored = false;
+    const j = runBatch(() => database(key), req.batch, store && ((b) => { stored = true; return runStoreBatch(store, key, b); }), made);
+    if (j.results) {
+      if (stored) ctx.dirty.add(STORE);
+      else if (j.results.some((r) => r.changes > 0 || r.count !== undefined)) ctx.dirty.add(key);
+    }
     ctx.trace.push({ fn: fn.name, kind: "db", db: label, own: key.includes("/fn/"), sql: what, params: req.batch.map((s) => s.params ?? []), made, error: j.error, rows: j.results?.reduce((a, r) => a + r.rows.length, 0), changes: j.results?.reduce((a, r) => a + r.changes, 0), ms: Math.round(performance.now() - t0) });
     return jsonAnswer(j, j.error ? 400 : 200);
   }
@@ -369,33 +381,49 @@ export function makePlatform({ programs, SQL, lib, saved = {} }) {
         r = run(fn, { method: method.toUpperCase(), path: u.pathname + u.search, url: u.href, headers: [["host", u.host], ...hs, ...(body.length ? [["content-length", String(body.length)]] : [])], body }, ctx);
       }
       const save = {};
-      for (const k of ctx.dirty) save[k] = dbs.get(k).export();
+      for (const k of ctx.dirty) save[k] = k === STORE ? store.dump() : dbs.get(k).export();
       return { ...r, log: ctx.log, trace: ctx.trace, save };
     },
-    // Every database of the tenant: { label: { table: { columns, rows } } }.
+    // Every database of the tenant: { label: { collections: { name:
+    // [document, ...] }, "durable objects": [...], "SQL tables": { table:
+    // [row, ...] } } }, each part only if it holds something.
     inspect() {
       const out = {};
       const keys = new Set();
       for (const f of fns.values()) for (const [label, key] of databasesOf(f)) keys.add(JSON.stringify([key.includes("/fn/") ? `${label} (its own)` : label, key]));
       for (const s of keys) {
         const [label, key] = JSON.parse(s);
-        const d = database(key), tables = {};
-        const names = d.exec("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")[0]?.values.map((r) => r[0]) ?? [];
-        for (const t of names) {
-          const q = d.exec(`SELECT * FROM "${t.replace(/"/g, '""')}" LIMIT 100`)[0];
-          const cols = q?.columns ?? d.exec(`PRAGMA table_info("${t.replace(/"/g, '""')}")`)[0].values.map((r) => r[1]);
-          tables[t] = (q?.values ?? []).map((row) => Object.fromEntries(cols.map((c, i) => [c, row[i] instanceof Uint8Array ? `<${row[i].length} bytes>` : row[i]])));
+        const v = {};
+        if (store) {
+          const r = store.call({ op: "show", db: key });
+          const colls = Object.fromEntries(Object.entries(r.collections ?? {}).map(([c, rows]) => [c, rows.map(([id, doc]) => ({ _id: id, ...JSON.parse(doc) }))]));
+          if (Object.keys(colls).length) v.collections = colls;
+          if (r.objects?.length) v["durable objects"] = r.objects;
         }
-        out[label] = tables;
+        if (dbs.has(key) || saved[key]) {
+          const d = database(key), tables = {};
+          const names = d.exec("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")[0]?.values.map((r) => r[0]) ?? [];
+          for (const t of names) {
+            const q = d.exec(`SELECT * FROM "${t.replace(/"/g, '""')}" LIMIT 100`)[0];
+            const cols = q?.columns ?? d.exec(`PRAGMA table_info("${t.replace(/"/g, '""')}")`)[0].values.map((r) => r[1]);
+            tables[t] = (q?.values ?? []).map((row) => Object.fromEntries(cols.map((c, i) => [c, row[i] instanceof Uint8Array ? `<${row[i].length} bytes>` : row[i]])));
+          }
+          if (names.length) v["SQL tables"] = tables;
+        }
+        out[label] = v;
       }
       return out;
     },
-    // Forget the tenant's databases (the keys dropped are returned).
+    // Forget the tenant's databases: { gone: keys to delete, save: { key: bytes } to keep }.
     reset() {
-      const gone = [];
+      const gone = [], save = {};
       for (const [k, d] of dbs) if (k.startsWith(`${tenant}/`)) { d.close(); dbs.delete(k); gone.push(k); }
       for (const k of Object.keys(saved)) if (k.startsWith(`${tenant}/`)) { delete saved[k]; if (!gone.includes(k)) gone.push(k); }
-      return gone;
+      if (store) {
+        for (const d of store.call({ op: "databases" }).databases ?? []) if (d.startsWith(`${tenant}/`)) store.call({ op: "drop", db: d });
+        save[STORE] = store.dump();
+      }
+      return { gone, save };
     },
   };
 }

@@ -354,9 +354,9 @@ const DATABASES = new Proxy(Object.freeze(Object.create(null)), { get(_, k) { re
 
 // ---- Collections of JSON documents, in the shape of MongoDB's driver ------
 // (Lab's jsrt prelude): env.DOCS.users (the function's first database), or
-// env.DATABASES.shop.collection("orders"). A collection is a table of the
-// database (_id, doc), made on its first write; each call is one database
-// call, made into SQL by Lab's db task (here: docs.wasm, the same code).
+// env.DATABASES.shop.collection("orders"). A collection is made on its
+// first write; each call is one database call, kept by Lab's native
+// document store (here: docstore.wasm, the same code).
 function docsKeys(k, what) {
   // {age: -1, name: 1} (in its order), "age", or [["age", -1], ...].
   if (typeof k === "string") return [[k, 1]];
