@@ -121,11 +121,14 @@ pub struct Record {
     pub nonce: u64,
     pub txns: u32,
     pub writes: Vec<(Vec<u8>, Val)>,
+    /// When its node put it, ms since 1970 by that node's clock (0: a
+    /// record from before records carried one, or no clock).
+    pub ms: u64,
     pub hash: [u8; 32],
 }
 
 impl Record {
-    pub fn encode(seq: u64, prev: &[u8; 32], node: &str, nonce: u64, txns: u32, writes: &BTreeMap<Vec<u8>, Val>) -> (Vec<u8>, [u8; 32]) {
+    pub fn encode(seq: u64, prev: &[u8; 32], node: &str, nonce: u64, txns: u32, writes: &BTreeMap<Vec<u8>, Val>, ms: u64) -> (Vec<u8>, [u8; 32]) {
         let mut o = MAGIC.to_vec();
         o.extend_from_slice(&seq.to_le_bytes());
         o.extend_from_slice(prev);
@@ -143,6 +146,8 @@ impl Record {
                 None => o.push(1),
             }
         }
+        // The time, after the writes: a record without one ends there.
+        o.extend_from_slice(&ms.to_le_bytes());
         let h = sha256(&[&o]);
         o.extend_from_slice(&h);
         (o, h)
@@ -180,7 +185,8 @@ impl Record {
             let v = if kind == 0 { Some(Arc::new(get_bytes(body, &mut p)?.to_vec())) } else { None };
             writes.push((k, v));
         }
-        Some(Record { seq, prev, node, nonce, txns, writes, hash })
+        let ms = if p < body.len() { u64_at(&mut p)? } else { 0 };
+        Some(Record { seq, prev, node, nonce, txns, writes, ms, hash })
     }
 }
 
@@ -652,7 +658,7 @@ impl<E: Env> Inner<E> {
                 return Ok(());
             }
             let seq = tail + 1;
-            let (body, _) = Record::encode(seq, &tail_hash, &self.opts.node, nonce, batch.len() as u32, &writes);
+            let (body, _) = Record::encode(seq, &tail_hash, &self.opts.node, nonce, batch.len() as u32, &writes, self.tree.env.unix_ms());
             let key = self.log_key(seq);
             let t0 = env.now_ms();
             self.last_put_ms.set(Some(t0));

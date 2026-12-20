@@ -235,8 +235,16 @@ pub fn parse(method: &str, target: &str, body: &[u8]) -> Result<Call, Fail> {
         }
         ("PATCH" | "PUT", 3, Some(id)) => {
             let b = body_json()?;
-            let f = b.get("fields").ok_or_else(|| bad("an update is {\"fields\": {...}}"))?;
-            one(vec![json!({"table": table()?, "update": [{"id": id, "fields": f}], "replace": method == "PUT"})], Shape::One)
+            if b.get("fields").is_none() && b.get("increment").is_none() {
+                return Err(bad("an update is {\"fields\": {...}}, {\"increment\": {...}} or both"));
+            }
+            let mut r = json!({"id": id, "fields": b.get("fields").cloned().unwrap_or(json!({}))});
+            for k in ["increment", "when"] {
+                if let Some(v) = b.get(k) {
+                    r[k] = v.clone();
+                }
+            }
+            one(vec![json!({"table": table()?, "update": [r], "replace": method == "PUT"})], Shape::One)
         }
         ("DELETE", 2, _) => {
             let ids: Vec<J> = q.iter().filter(|(k, _)| k == "records[]" || k == "records").map(|(_, v)| J::String(v.clone())).collect();

@@ -64,7 +64,7 @@ pub fn status(a: &Answer) -> &'static str {
         Answer::Fail(f) if f.code == "LAB_NOT_FOUND" => "404 Not Found",
         Answer::Fail(f) if f.code == "LAB_NO_DATABASE" || f.code == "LAB_FORBIDDEN" => "403 Forbidden",
         Answer::Fail(f) if f.code == "LAB_QUOTA" => "422 Unprocessable Entity",
-        Answer::Fail(f) if f.code == "LAB_REPLAY" => "409 Conflict",
+        Answer::Fail(f) if f.code == "LAB_REPLAY" || f.code == "LAB_CONDITION" => "409 Conflict",
         Answer::Fail(_) => "400 Bad Request",
         Answer::Retry(_) => "503 Service Unavailable",
         Answer::Unknown(_) => "504 Gateway Timeout",

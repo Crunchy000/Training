@@ -7,11 +7,18 @@
 //! first record.
 //!
 //! * `create`: up to 10 records' fields; the records made.
-//! * `update`: up to 10 `{id, fields}`; only the fields given change (a
-//!   null empties one). `replace`: the fields given are all the record has.
+//! * `update`: up to 10 `{id, fields, increment, when}`; only the fields
+//!   given change (a null empties one). `replace`: the fields given are all
+//!   the record has. `increment` (`{"Views": 1, "Score": -2}`) adds to
+//!   number fields (an empty one is 0) in the same transaction, so no
+//!   increment is lost to another's at the same time. `when` (a filter)
+//!   must hold of the record as it is, or nothing is written
+//!   (`Condition`).
 //! * `upsert`: up to 10 records, each matched by `id` or else by the values
 //!   of `merge_on` (1 to 3 fields): updated if one matches, made if none
-//!   does, refused if more than one does.
+//!   does, refused if more than one does. `increment` and `when` as for
+//!   `update`, on the record matched; a record made has each increment
+//!   added to 0, and no `when` to meet.
 //! * `delete`: up to 10 ids.
 //! * `find`: one record by id.
 //! * `select`: a page of records matching a filter, sorted, with only
@@ -308,17 +315,18 @@ impl<E: Env> Txn<E> {
         Ok(out)
     }
 
-    /// Change records: `{id, fields}` each. With `replace` the fields
-    /// given are all it keeps; else only those given change.
+    /// Change records: `{id, fields, increment, when}` each. With
+    /// `replace` the fields given are all it keeps; else only those given
+    /// change.
     pub async fn update_records(&mut self, table: &str, recs: &[Value], replace: bool) -> Result<Vec<Value>, Error> {
         check_table(table)?;
         writes(recs.len())?;
         let mut out = Vec::new();
         for r in recs {
             let id = r.get("id").and_then(|i| i.as_str()).ok_or_else(|| bad("each record to update gives its id"))?;
-            let given = r.get("fields").cloned().unwrap_or(json!({}));
             let old = self.record_doc(table, id).await?;
-            let new = self.changed(&old, &given, replace)?;
+            met(table, &old, r)?;
+            let new = self.changed(&old, r, replace)?;
             if new != old {
                 self.put_record(table, Some(&old), &new).await?;
             }
@@ -327,9 +335,12 @@ impl<E: Env> Txn<E> {
         Ok(out)
     }
 
-    fn changed(&self, old: &Value, given: &Value, replace: bool) -> Result<Value, Error> {
-        let Value::Object(g) = given else { return Err(bad("a record's fields are an object")) };
-        let mut f = if replace { Map::new() } else { old.get("f").and_then(|v| v.as_object()).cloned().unwrap_or_default() };
+    /// `old` with record `r`'s `fields` and `increment` applied.
+    fn changed(&self, old: &Value, r: &Value, replace: bool) -> Result<Value, Error> {
+        let given = r.get("fields").cloned().unwrap_or(json!({}));
+        let Value::Object(g) = &given else { return Err(bad("a record's fields are an object")) };
+        let was = old.get("f").and_then(|v| v.as_object()).cloned().unwrap_or_default();
+        let mut f = if replace { Map::new() } else { was.clone() };
         for (k, v) in g {
             check_field(k)?;
             crate::keys::check_depth(v)?;
@@ -338,6 +349,13 @@ impl<E: Env> Txn<E> {
             } else {
                 f.insert(k.clone(), v.clone());
             }
+        }
+        for (k, n) in increments(r)? {
+            if g.contains_key(&k) {
+                return Err(bad(format!("{k} is both set and incremented: give it in one or the other")));
+            }
+            let v = add(&k, was.get(&k), &n)?;
+            f.insert(k, v);
         }
         Ok(json!({"_id": old["_id"], "c": old["c"], "f": f}))
     }
@@ -356,6 +374,7 @@ impl<E: Env> Txn<E> {
         let (mut out, mut made, mut updated) = (Vec::new(), Vec::new(), Vec::new());
         for r in recs {
             let given = r.get("fields").cloned().unwrap_or(json!({}));
+            let incs = increments(r)?;
             let old = if let Some(id) = r.get("id").and_then(|i| i.as_str()) {
                 Some(self.record_doc(table, id).await?)
             } else {
@@ -376,7 +395,8 @@ impl<E: Env> Txn<E> {
             };
             match old {
                 Some(old) => {
-                    let new = self.changed(&old, &given, replace)?;
+                    met(table, &old, r)?;
+                    let new = self.changed(&old, r, replace)?;
                     if new != old {
                         self.put_record(table, Some(&old), &new).await?;
                     }
@@ -384,6 +404,17 @@ impl<E: Env> Txn<E> {
                     out.push(record_json(&new, None));
                 }
                 None => {
+                    // A record made: each increment added to 0.
+                    let mut given = given;
+                    if let Value::Object(g) = &mut given {
+                        for (k, n) in incs {
+                            if g.contains_key(&k) {
+                                return Err(bad(format!("{k} is both set and incremented: give it in one or the other")));
+                            }
+                            let v = add(&k, None, &n)?;
+                            g.insert(k, v);
+                        }
+                    }
                     let rec = self.create_records(table, core::slice::from_ref(&given)).await?.remove(0);
                     made.push(rec["id"].clone());
                     out.push(rec);
@@ -468,6 +499,53 @@ impl<E: Env> Txn<E> {
     }
 }
 
+/// A record's `increment`: (field, number) pairs, checked.
+fn increments(r: &Value) -> Result<Vec<(String, Value)>, Error> {
+    match r.get("increment") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Object(m)) => {
+            let mut out = Vec::new();
+            for (k, n) in m {
+                check_field(k)?;
+                if !n.is_number() {
+                    return Err(bad(format!("increment {k} by a number, not {n}")));
+                }
+                out.push((k.clone(), n.clone()));
+            }
+            Ok(out)
+        }
+        Some(_) => Err(bad("increment is an object of fields and numbers: {\"Views\": 1}")),
+    }
+}
+
+/// Field `k`'s value `was` (none: 0) plus `n`: a whole number while both
+/// are and it fits, else a float.
+fn add(k: &str, was: Option<&Value>, n: &Value) -> Result<Value, Error> {
+    let was = match was {
+        None | Some(Value::Null) => json!(0),
+        Some(v) if v.is_number() => v.clone(),
+        Some(v) => return Err(bad(format!("cannot increment {k}: it holds a non-number ({v})"))),
+    };
+    if let (Some(a), Some(b)) = (was.as_i64(), n.as_i64()) {
+        if let Some(c) = a.checked_add(b) {
+            return Ok(json!(c));
+        }
+    }
+    let c = was.as_f64().unwrap_or(0.0) + n.as_f64().unwrap_or(0.0);
+    serde_json::Number::from_f64(c).map(Value::Number).ok_or_else(|| bad(format!("{k} would be no number after the increment")))
+}
+
+/// Record `r`'s `when`, if it gives one, holds of `old`; else `Condition`.
+fn met(table: &str, old: &Value, r: &Value) -> Result<(), Error> {
+    let Some(w) = r.get("when").filter(|w| !w.is_null()) else { return Ok(()) };
+    let f = crate::query::parse_filter(&to_query(w)?)?;
+    if crate::query::matches(&f, old) {
+        Ok(())
+    } else {
+        Err(Error::Condition(format!("record {} of {table} does not match the update's when ({w})", old["_id"].as_str().unwrap_or("?"))))
+    }
+}
+
 fn writes(n: usize) -> Result<(), Error> {
     if n == 0 {
         return Err(bad("give at least one record"));
@@ -482,7 +560,7 @@ fn writes(n: usize) -> Result<(), Error> {
 ///
 /// ```text
 /// {"table": "Tasks", "create": [{"fields": {...}}, ...]}     {"records": [...]}
-/// {"table": "Tasks", "update": [{"id": "rec...", "fields": {...}}], "replace": false}
+/// {"table": "Tasks", "update": [{"id": "rec...", "fields": {...}, "increment": {...}, "when": {...}}], "replace": false}
 /// {"table": "Tasks", "upsert": [{"fields": {...}}], "mergeOn": ["Name"], "replace": false}
 ///                                                 {"records": [...], "createdRecords": [...], "updatedRecords": [...]}
 /// {"table": "Tasks", "delete": ["rec...", ...]}              {"records": [{"id", "deleted": true}]}

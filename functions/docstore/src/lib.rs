@@ -51,6 +51,17 @@ mod rest;
 #[path = "../lab/db/wire.rs"]
 #[allow(dead_code)]
 mod wire;
+/// What native.rs takes from the db task's admin.rs (snapshots are the
+/// lab tool's, not a function's: the page has no use for them).
+#[allow(dead_code)]
+mod admin {
+    pub enum Snap {
+        Take(Option<alloc::string::String>),
+        List,
+        Delete(alloc::string::String),
+        Restore(docstore::snapshots::From),
+    }
+}
 use docstore::store::{Bucket, Env, PutErr};
 use docstore::Error;
 use serde_json::{json, Map, Value};

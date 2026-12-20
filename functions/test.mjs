@@ -28,7 +28,7 @@ const report = (ok, what, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
 
 // What each lesson's tries should answer, in order.
 const EXPECT = {
-  hello: [200, 200], routes: [200, 200, 404, 201, 400], calls: [200, 200, 200], tables: [201, 201, 200, 200, 200, 200, 404, 400],
+  hello: [200, 200], routes: [200, 200, 404, 201, 400], calls: [200, 200, 200], tables: [201, 201, 200, 200, 200, 200, 200, 200, 200, 409, 404, 400],
   singletons: [200, 201, 201, 200, 200, 200, 429], singletons2: [200, 200, 200, 409, 200, 200, 200, 200, 409, 200, 200],
 };
 const KEY = { python: "py", javascript: "js" }, FILE = { python: "app.py", javascript: "app.js" };
@@ -99,6 +99,15 @@ for (const lang of ["python", "javascript"]) {
     report(rr.big.join() === "9,8,7" && JSON.stringify(rr.u) === '{"Done":true,"Sku":"pear"}' && rr.d.deleted === true && rr.gone === "LAB_NOT_FOUND", "a shared table read and changed from JavaScript: filter, sort, update (null empties), destroy", JSON.stringify(rr));
     report(p.inspect()["shop"]?.tables?.Orders?.length === 9, "the Databases tab's view shows a table's records", JSON.stringify(p.inspect()).slice(0, 300));
   }
+  // increment and when (Lab PR 403), in both languages.
+  for (const lang of ["python", "javascript"]) {
+    const T = LESSONS.find((l) => l.id === "tables");
+    p.deploy(`inc-${lang}`, fnsOf(T, lang));
+    const got = T.tries.map((t) => ask(p, t));
+    const v = JSON.parse(text(got[7])), c = JSON.parse(text(got[8]));
+    report(v.fields.Votes === 2 && c.fields.Owner === "ada" && /ada has it/.test(text(got[9])), `${lang}: increment counts each vote; update with when lets one claim win`, text(got[7]) + text(got[8]) + text(got[9]));
+  }
+
   // Saved tables and singletons come back; reset drops them.
   const T = LESSONS.find((l) => l.id === "tables");
   p.deploy("keep", fnsOf(T, "javascript"));

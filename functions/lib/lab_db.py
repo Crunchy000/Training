@@ -1,4 +1,4 @@
-# Lab's core/guest/linux/python/cap/lib/lab_db.py (main, 6c49e24), with
+# Lab's core/guest/linux/python/cap/lib/lab_db.py (main, 116e78e), with
 # only its link to the db task changed: the course's /dev/lab/db.
 """The function's databases (DOCSTORE.md; CAPABI.md, "Databases"): tables
 of records in the shape of Airtable's API, and singletons.
@@ -219,19 +219,33 @@ class Table:
     def find(self, record_id):
         return _rest("GET", f"{self.path}/{_quote(record_id)}")
 
-    def _change(self, method, a, b):
+    def _change(self, method, a, b, when=None):
         if isinstance(a, list):
             return _rest(method, self.path, {"records": a})["records"]
         if not isinstance(a, str) or not isinstance(b, dict):
             raise TypeError("db: update takes (id, fields) or [{id, fields}, ...]")
-        return _rest(method, f"{self.path}/{_quote(a)}", {"fields": b})
+        body = {"fields": b}
+        if when is not None:
+            body["when"] = when
+        return _rest(method, f"{self.path}/{_quote(a)}", body)
 
-    def update(self, a, b=None):
-        """update(id, fields) -> the record; update([{"id", "fields"}, ...]) -> records."""
-        return self._change("PATCH", a, b)
+    def update(self, a, b=None, when=None):
+        """update(id, fields, when=filter) -> the record; update([{"id", "fields", "increment", "when"}, ...]) -> records.
+        With when, written only while the filter holds of the record (else DbError, code LAB_CONDITION)."""
+        return self._change("PATCH", a, b, when)
 
-    def replace(self, a, b=None):
-        return self._change("PUT", a, b)
+    def replace(self, a, b=None, when=None):
+        return self._change("PUT", a, b, when)
+
+    def increment(self, id, by, when=None):
+        """increment(id, {"Field": n, ...}, when=filter) -> the record, with the new values: added in one
+        transaction, so none is lost to another's (an empty field counts as 0)."""
+        if not isinstance(id, str) or not isinstance(by, dict) or not all(isinstance(n, (int, float)) and not isinstance(n, bool) for n in by.values()):
+            raise TypeError("db: increment takes (id, {field: number, ...})")
+        body = {"increment": by}
+        if when is not None:
+            body["when"] = when
+        return _rest("PATCH", f"{self.path}/{_quote(id)}", body)
 
     def upsert(self, records, fields_to_merge_on, replace=False):
         """-> {"records", "createdRecords", "updatedRecords"}"""

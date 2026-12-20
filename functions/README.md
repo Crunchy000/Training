@@ -21,7 +21,7 @@ Lab) (`core/DOCSTORE.md`, "The API" and
 (`/v0/BASE/TABLE[/RECORD]`, `/v0/BASE/batch`, `/singleton/BASE/KIND/NAME`),
 parsed by the db task's own `rest.rs` and run on Lab's native document
 store (`docstore/`, below), as on Lab. `lib/prelude.js` and `lib/lab_db.py`
-are Lab's (main 6c49e24), with only their transport changed.
+are Lab's (main 116e78e), with only their transport changed.
 
 Set aside, kept in `lessons.js` with `hidden: true`: the SQLite lessons
 (a function's own database, a to-do API, batches, shared D1-style

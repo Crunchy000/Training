@@ -267,7 +267,7 @@ async function fetch() {
   throw new TypeError("fetch: the course's functions make no outgoing requests: use call() for another function");
 }
 
-// ---- DB: the function's databases (Lab's jsrt prelude, main 6c49e24, its
+// ---- DB: the function's databases (Lab's jsrt prelude, main 116e78e, its
 // transport the page's): tables of records and singletons.
 // A call that failed: kind ("refused": its own error, nothing kept;
 // "retry": certainly not applied; "unknown": maybe applied), and from
@@ -316,12 +316,13 @@ const DATABASES = new Proxy(Object.freeze(Object.create(null)), {
 //   const tasks = env.TABLES.Tasks;
 //   const r = await tasks.create({ Name: "ship", Points: 3 });
 //   await tasks.update(r.id, { Points: 5 });
+//   await tasks.increment(r.id, { Views: 1 });                               // atomic: none lost
+//   await tasks.update(r.id, { Status: "taken" }, { when: { Status: "open" } }); // else DbError LAB_CONDITION
 //   await tasks.find(r.id);
 //   await tasks.select({ filter: { Points: { ">": 2 } }, sort: [{ field: "Points", direction: "desc" }] }).all();
 //   await tasks.upsert([{ fields: { Name: "ship", Points: 8 } }], { fieldsToMergeOn: ["Name"] });
 //   await tasks.destroy(r.id);
 //   await env.DB.transaction([{ table: "Tasks", create: [...] }, { table: "Log", create: [...] }]);  // all or nothing
-// (Here the db link is /dev/lab/db, answered at once.)
 async function rest(method, path, body) {
   const b = body === undefined ? new Uint8Array(0) : enc.encode(JSON.stringify(body));
   const w = wire(method, path, [["content-type", "application/json"]], b);
@@ -382,13 +383,19 @@ class Table {
     return rest("POST", this.path, { fields: x });
   }
   async find(id) { return rest("GET", `${this.path}/${encodeURIComponent(id)}`); }
-  // update(id, fields) -> the record; update([{id, fields}, ...]) -> records
-  async update(a, b) { return this.change("PATCH", a, b); }
-  async replace(a, b) { return this.change("PUT", a, b); }
-  async change(m, a, b) {
+  // update(id, fields, {when}) -> the record; update([{id, fields, increment, when}, ...]) -> records
+  async update(a, b, o) { return this.change("PATCH", a, b, o); }
+  async replace(a, b, o) { return this.change("PUT", a, b, o); }
+  async change(m, a, b, { when } = {}) {
     if (Array.isArray(a)) return (await rest(m, this.path, { records: a })).records;
     if (typeof a !== "string" || !isFields(b)) throw new TypeError("db: update takes (id, fields) or [{id, fields}, ...]");
-    return rest(m, `${this.path}/${encodeURIComponent(a)}`, { fields: b });
+    return rest(m, `${this.path}/${encodeURIComponent(a)}`, when === undefined ? { fields: b } : { fields: b, when });
+  }
+  // increment(id, {Field: n, ...}, {when}) -> the record, with the new
+  // values: added in one transaction, so none is lost to another's
+  async increment(id, by, { when } = {}) {
+    if (typeof id !== "string" || !isFields(by) || !Object.values(by).every((n) => typeof n === "number")) throw new TypeError("db: increment takes (id, {Field: number, ...})");
+    return rest("PATCH", `${this.path}/${encodeURIComponent(id)}`, when === undefined ? { increment: by } : { increment: by, when });
   }
   // upsert([{fields}, ...], {fieldsToMergeOn}) -> {records, createdRecords, updatedRecords}
   async upsert(records, { fieldsToMergeOn, replace = false } = {}) {

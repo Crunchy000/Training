@@ -76,6 +76,7 @@ pub fn answer(i: usize, e: docstore::Error) -> Answer {
         E::Limit(m) => f("LAB_TOO_BIG", m),
         E::Quota(m) => f("LAB_QUOTA", m),
         E::NotFound(m) => f("LAB_NOT_FOUND", m),
+        E::Condition(m) => f("LAB_CONDITION", m),
         E::Precondition => f("LAB_INVALID", "the record is no longer at that version".into()),
         E::Corrupt(m) => f("LAB_CORRUPT", m),
         // Certainly not applied: the node's queue for the tenant is full,
@@ -86,4 +87,39 @@ pub fn answer(i: usize, e: docstore::Error) -> Answer {
         // Maybe applied.
         E::Unknown(m) => Answer::Unknown(format!("the store did not answer the commit in time: {m}")),
     }
+}
+
+/// A snapshot call (`admin::Snap`) on `space`; a restore is onto `to`.
+pub async fn snap<E: docstore::store::Env>(db: &docstore::log::Db<E>, space: &docstore::keys::Space, to: &docstore::keys::Space, what: &crate::admin::Snap) -> Answer {
+    use crate::admin::Snap;
+    use docstore::snapshots as s;
+    use docstore::Error as E;
+    let r = match what {
+        Snap::Take(name) => {
+            // No name: one from the time, s20261220-101500.
+            let name = name.clone().unwrap_or_else(|| {
+                let d: alloc::string::String = docstore::tables::iso_time(db.inner.tree.env.unix_ms()).chars().filter(char::is_ascii_digit).collect();
+                format!("s{}-{}", &d[..8], &d[8..14])
+            });
+            s::take(&db.inner, space, &name).await.map(|i| i.json())
+        }
+        Snap::List => s::list(&db.inner, space).await.map(|l| serde_json::json!({"snapshots": l.iter().map(s::Info::json).collect::<Vec<_>>()})),
+        Snap::Delete(name) => s::delete(&db.inner, space, name).await.map(|()| serde_json::json!({"deleted": true, "name": name})),
+        Snap::Restore(from) => s::restore(&db.inner, space, from, to).await.map(|r| r.json()),
+    };
+    match r {
+        Ok(j) => Answer::Json(j),
+        Err(E::Duplicate(m)) => Answer::Fail(Fail::new("LAB_DUPLICATE", format!("a snapshot with {m} is there already"))),
+        Err(E::Limit(m)) if m.contains("snapshots") => Answer::Fail(Fail::new("LAB_QUOTA", m)),
+        Err(E::Conflict) => Answer::Retry("the store was compacted under the copy, or others' writes kept meeting the restore's: try again".into()),
+        Err(e) => answer(0, e),
+    }
+}
+
+/// A database deleted, and its snapshots: the entries and snapshots there
+/// were.
+pub async fn drop_database<E: docstore::store::Env>(db: &docstore::log::Db<E>, space: &docstore::keys::Space) -> Result<(u64, u64), docstore::Error> {
+    let entries = db.drop_database(space).await?;
+    let snaps = docstore::snapshots::delete_all(&db.inner, space).await?;
+    Ok((entries, snaps))
 }

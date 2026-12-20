@@ -151,7 +151,7 @@ impl Default for TreeOpts {
             l1_bytes: 256 << 20,
             level_ratio: 10,
             run_bytes: 64 << 20,
-            grace_ms: 30_000,
+            grace_ms: 600_000,
             fetch_parallel: 32,
         }
     }

@@ -15,6 +15,8 @@
 //! * [`docs`]: documents in collections, the layer under the API.
 //! * [`tables`]: tables of records, the API (`db::rest` over REST).
 //! * [`objects`]: singletons, one state per kind and name.
+//! * [`snapshots`]: a database copied out as of one record, and restored
+//!   from a snapshot or to a time.
 //!
 //! No I/O: the db task gives it a store and a clock ([`store::Env`]).
 
@@ -41,6 +43,7 @@ pub mod lsm;
 pub mod mem;
 pub mod objects;
 pub mod query;
+pub mod snapshots;
 pub mod sst;
 pub mod store;
 pub mod tables;
@@ -77,6 +80,8 @@ pub enum Error {
     Busy(alloc::string::String),
     /// No such record.
     NotFound(alloc::string::String),
+    /// An update's `when` did not hold of the record: nothing written.
+    Condition(alloc::string::String),
 }
 
 impl core::fmt::Display for Error {

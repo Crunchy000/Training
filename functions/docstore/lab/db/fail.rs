@@ -11,12 +11,13 @@
 //! |---|---|
 //! | `LAB_BAD_REQUEST` | the request is not a call the API takes (its path, its method, its body's shape) |
 //! | `LAB_INVALID` | a filter, sort, field name, update or singleton call the API does not take |
-//! | `LAB_TYPE` | an update met a field of another type (`$inc` on a string) |
-//! | `LAB_NOT_FOUND` | no such record (or, for `lab`, database) |
-//! | `LAB_DUPLICATE` | an upsert's fields match more than one record |
+//! | `LAB_TYPE` | an update met a field of another type (an increment of a field holding text) |
+//! | `LAB_NOT_FOUND` | no such record (or, for `lab`, database or snapshot) |
+//! | `LAB_DUPLICATE` | an upsert's fields match more than one record (or, for `lab`, a snapshot's name is taken) |
+//! | `LAB_CONDITION` | an update's `when` did not hold of the record: nothing written (409) |
 //! | `LAB_TOO_BIG` | over 10 records a write, 100 calls a batch, 4 MiB a request, or the bytes a call may write (`docs_write_mib=`) |
 //! | `LAB_TOO_LONG` | a call read more than it may (`docs_read_k=`, `docs_read_mib=`) |
-//! | `LAB_QUOTA` | the tenant stores as many bytes as it may (`docs_tenant_mib=`): only deletes go through |
+//! | `LAB_QUOTA` | the tenant stores as many bytes as it may (`docs_tenant_mib=`): only deletes go through (or, for `lab`, a database has its 16 snapshots) |
 //! | `LAB_NO_DATABASE` | a database the function's line does not give it |
 //! | `LAB_CORRUPT` | the store holds something it cannot read (a bug, or damage: tell us) |
 //! | `LAB_RETRY` | certainly not applied (`kind` "retry") |
@@ -89,16 +90,21 @@ impl PartialEq<&str> for Fail {
 /// What to do about an error of `code` whose message is `msg`.
 pub fn hint(code: &str, msg: &str) -> Option<&'static str> {
     Some(match code {
+        "LAB_BAD_REQUEST" if msg.contains("a time is") || msg.contains("snapshot") || msg.contains("restore") => "a snapshot is named by 1 to 32 of a-z, 0-9 and -; a restore is from one by name, or to a time in UTC (core/DOCSTORE.md, \"Snapshots and restores\")",
         "LAB_BAD_REQUEST" => "the calls are Airtable's Web API's paths and bodies (core/DOCSTORE.md, \"Over REST\"): /v0/BASE/TABLE[/RECORD], /v0/BASE/batch, /singleton/BASE/KIND/NAME",
         "LAB_INVALID" if msg.contains("singleton") => "a singleton's call is {\"op\": add | next | take | acquire | release | merge | apply | setAlarm | get, ...} (core/DOCSTORE.md, \"Singletons\")",
         "LAB_INVALID" if msg.contains("record's id") => "a record's id is the one its create gave it: rec and 14 letters or digits",
         "LAB_INVALID" if msg.contains("field") && !msg.contains("filter") => "a field's name is 1 to 255 bytes, with no '.', not beginning with '$', and not AND, OR or NOT",
         "LAB_INVALID" => "filters are JSON: {\"Field\": value, \"Other\": {\">\": 3}}, with = != > >= < <= in notIn contains empty, AND, OR, NOT; a field's name is 1 to 255 bytes, no '.', not beginning with '$'",
+        "LAB_TYPE" if msg.contains("increment") => "increment adds to number fields (an empty one counts as 0): set the field to a number first, or increment another",
         "LAB_TYPE" => "the update met a field of another type than it works on: read the state, or $set the field first",
+        "LAB_CONDITION" => "the record no longer matches the update's when: read it again and decide, or send the update without when",
+        "LAB_DUPLICATE" if msg.contains("snapshot") => "a database's snapshots have names of their own: pick another, or delete that one (lab db snapshot-delete)",
         "LAB_DUPLICATE" => "an upsert's fieldsToMergeOn matched more than one record: merge on fields whose values are unique, or update those records by id",
         "LAB_TOO_LONG" => "a call may read docs_read_k= entries and docs_read_mib= of records (the db task's line): page with pageSize and offset, or filter on fewer records",
         "LAB_TOO_BIG" if msg.contains("may write") => "a call may write docs_write_mib= (the db task's line): send the records in several calls",
         "LAB_TOO_BIG" => "a write is at most 10 records, a batch 100 calls, a request 4 MiB: send the rest in another call",
+        "LAB_QUOTA" if msg.contains("snapshots") => "lab db snapshots DB lists them; lab db snapshot-delete DB NAME deletes one (times after the oldest left can still be restored)",
         "LAB_QUOTA" => "the tenant stores as many bytes as it may (docs_tenant_mib= on the db task's line): delete what is not needed (deletes still go through); the space counts again once the store compacts",
         "LAB_NO_DATABASE" => "a function may use only the databases its registry line gives it (db for its own, db=NAME,... for its tenant's)",
         "LAB_CORRUPT" => "the store holds something the db task cannot read: a bug or damage, not the call's fault",
@@ -108,6 +114,7 @@ pub fn hint(code: &str, msg: &str) -> Option<&'static str> {
         "LAB_BAD_MESSAGE" => "send it with lab (lab db ...), which signs each request in the form the db task takes",
         "LAB_FORBIDDEN" => "sign with the key whose public half is key= on the registry line named by --as (lab keygen makes a key)",
         "LAB_REPLAY" => "a signed request is taken once: lab signs a new one each time. Is another lab sending with the same key file at once?",
+        "LAB_NOT_FOUND" if msg.contains("snapshot") => "lab db snapshots DB lists a database's snapshots; a time can be restored only from its oldest snapshot on",
         "LAB_NOT_FOUND" if msg.contains("database") => "lab db list names the databases there are; one comes to be on its first write",
         "LAB_NOT_FOUND" => "no record with that id: it was deleted, or the id is of another table",
         _ => return None,

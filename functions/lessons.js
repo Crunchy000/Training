@@ -924,9 +924,12 @@ export default {
 <li><code>update(id, fields)</code> changes only the fields given (<code>null</code> / <code>None</code> empties one); <code>replace</code> keeps only those given.</li>
 <li><code>upsert(records, fieldsToMergeOn)</code> updates the record whose fields match, or makes one if none does.</li>
 <li><code>select({ filter, sort, fields, maxRecords })</code> takes a filter as JSON: <code>{"Status": "Done"}</code>, <code>{"Points": {"&gt;": 3}}</code>, with <code>=</code>, <code>!=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>in</code>, <code>notIn</code>, <code>contains</code>, <code>empty</code>, and <code>AND</code>, <code>OR</code>, <code>NOT</code>. Pages hold up to 100; <code>all()</code> reads every page.</li>
+<li><code>increment(id, { Votes: 1 })</code> adds to number fields in one step, so two at once are both counted (an empty field counts as 0). For a very busy counter, a singleton (next lesson) is still better.</li>
+<li><code>update(id, fields, { when })</code> (<code>when=</code> in Python) changes the record only if it still matches a filter, checked and changed in one call; if not, it fails with <code>LAB_CONDITION</code>. <code>increment</code> takes <code>when</code> too: <code>increment(id, { Stock: -1 }, { when: { Stock: { "&gt;": 0 } } })</code>.</li>
 <li><code>env.DB.transaction([...])</code> / <code>lab_db.transaction([...])</code> runs several calls, on several tables, all or nothing. A write takes up to 10 records.</li></ul>
 <p>Each call is a REST request on the function's db link (<code>POST /v0/_/Tasks</code>, <code>GET /v0/_/Tasks/ID</code>, ...; <code>_</code> is its own database), which the Log shows with its answer. On Lab it is kept in Lab's <b>document store on object storage</b>: a log of commits and sorted runs on S3, every tenant's keys apart. The course runs that same store (Lab's code, built for the browser) on a bucket kept in your browser; the Databases tab shows each table's records. <b>This is a preview</b> of Lab's API, so its names may still change.</p>
-<p>Add two tasks, list the done ones and the big ones, give "ship" more points by its name, ask for a task that isn't there, and try one without a name.</p>`,
+<p>Add two tasks, list the done ones and the big ones, give "ship" more points by its name, vote for it twice, let ada claim it and grace try to, ask for a task that isn't there, and try one without a name.</p>
+<p>Outside a function, the <code>lab</code> tool keeps <b>snapshots</b> of a database and restores it to any moment since its oldest: <code>lab db snapshot DB</code>, <code>lab db restore DB --ago 10m --yes</code>. A function has no snapshot calls.</p>`,
     fns: [{
       name: "tasks",
       db: true,
@@ -956,6 +959,25 @@ def handle(request):
         return {"filter": filter, "count": len(found), "records": found}
 
     key = parts[1]
+    if len(parts) == 3 and request.method == "POST":
+        # /tasks/NAME/vote and /tasks/NAME/claim?by=WHO, on the task called NAME.
+        found = tasks.all(filter={"Name": key}, max_records=1)
+        if not found:
+            return {"error": f"no task {key}"}, 404
+        task = found[0]
+        if parts[2] == "vote":
+            # Atomic: two votes at once are both counted (an empty field is 0).
+            return tasks.increment(task["id"], {"Votes": 1})
+        if parts[2] == "claim":
+            who = request.query.get("by", "ada")
+            try:
+                # Only if no one has it: checked and changed in one call.
+                return tasks.update(task["id"], {"Owner": who}, when={"Owner": {"empty": True}})
+            except lab_db.DbError as e:
+                if e.code == "LAB_CONDITION":
+                    return {"error": f"{task['fields'].get('Owner')} has it already"}, 409
+                raise
+
     if request.method == "GET":
         try:
             return tasks.find(key)                # by its id
@@ -997,6 +1019,26 @@ export default {
     }
 
     const key = decodeURIComponent(parts[1]);
+    if (parts.length === 3 && request.method === "POST") {
+      // /tasks/NAME/vote and /tasks/NAME/claim?by=WHO, on the task called NAME.
+      const [task] = await tasks.select({ filter: { Name: key }, maxRecords: 1 }).firstPage();
+      if (!task) return json({ error: \`no task \${key}\` }, 404);
+      if (parts[2] === "vote") {
+        // Atomic: two votes at once are both counted (an empty field is 0).
+        return json(await tasks.increment(task.id, { Votes: 1 }));
+      }
+      if (parts[2] === "claim") {
+        const who = url.searchParams.get("by") ?? "ada";
+        try {
+          // Only if no one has it: checked and changed in one call.
+          return json(await tasks.update(task.id, { Owner: who }, { when: { Owner: { empty: true } } }));
+        } catch (e) {
+          if (e.code === "LAB_CONDITION") return json({ error: \`\${task.fields.Owner} has it already\` }, 409);
+          throw e;
+        }
+      }
+    }
+
     if (request.method === "GET") {
       try {
         return json(await tasks.find(key));                    // by its id
@@ -1025,6 +1067,10 @@ export default {
       { url: "http://tasks.lab.test/tasks?min_points=4" },
       { method: "PUT", url: "http://tasks.lab.test/tasks/ship", body: `{"Points": 8}` },
       { url: "http://tasks.lab.test/tasks?min_points=4" },
+      { method: "POST", url: "http://tasks.lab.test/tasks/ship/vote", body: "" },
+      { method: "POST", url: "http://tasks.lab.test/tasks/ship/vote", body: "" },
+      { method: "POST", url: "http://tasks.lab.test/tasks/ship/claim?by=ada", body: "" },
+      { method: "POST", url: "http://tasks.lab.test/tasks/ship/claim?by=grace", body: "" },
       { url: "http://tasks.lab.test/tasks/rec00000000000000" },
       { method: "POST", url: "http://tasks.lab.test/tasks", body: `{"Points": 1}` },
     ],
