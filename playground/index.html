@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Playground: Python, Ruby and JavaScript in your browser</title>
+<meta name="description" content="Learn Python, Ruby and JavaScript by running short examples in your browser. Nothing to install: the interpreters are WebAssembly.">
+<link rel="stylesheet" href="play.css">
+</head>
+<body>
+<header class="top">
+  <span class="crumb"><a href="../">Training</a> / Playground</span>
+  <nav class="langs" role="tablist" aria-label="Language">
+    <button type="button" role="tab" data-lang="python">Python</button>
+    <button type="button" role="tab" data-lang="ruby">Ruby</button>
+    <button type="button" role="tab" data-lang="javascript">JavaScript</button>
+  </nav>
+</header>
+<main class="play">
+  <aside class="side" aria-label="Examples">
+    <h1 id="title">Playground</h1>
+    <p id="about" class="muted"></p>
+    <ol id="lessons" class="lessons"></ol>
+    <p class="muted small">Your changes to each example are kept in this browser. <button type="button" id="reset" class="link">Reset this example</button></p>
+  </aside>
+  <section class="work">
+    <div class="bar">
+      <span id="file" class="file">main.py</span>
+      <span class="grow"></span>
+      <span id="status" class="muted small" role="status">loading…</span>
+      <button type="button" id="run" class="run">Run ▶</button>
+    </div>
+    <div id="ed" class="ed"></div>
+    <details class="stdin" id="stdin-box">
+      <summary>Input (stdin)</summary>
+      <textarea id="stdin" rows="3" spellcheck="false" aria-label="Input for the program"></textarea>
+    </details>
+    <div class="bar"><span class="file">Output</span><span class="grow"></span><span id="took" class="muted small"></span></div>
+    <pre id="out" class="out" aria-live="polite">Press Run, or Ctrl/⌘-Enter in the editor.</pre>
+  </section>
+</main>
+<script type="module" src="play.js"></script>
+</body>
+</html>

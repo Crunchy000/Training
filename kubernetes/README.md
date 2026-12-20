@@ -67,6 +67,7 @@ no longer uses any of it.
 | `test/coreutils.mjs` | The coreutils, the shell, the disk limits and the three interpreters, under Node |
 | `test/kube.mjs`, `test/pip.mjs`, `test/kube-storage.mjs`, `test/kube-nodes.mjs`, `test/kube-course.mjs` | The lab under Node |
 | `test/browser-kube.mjs` | The course page in headless Chromium (needs playwright) |
+| `../site.sh`, `../stamp.py` | Stage the whole site (this course at `/kubernetes/`) and version its references |
 
 ## The lab
 
