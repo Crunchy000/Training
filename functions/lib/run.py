@@ -1,0 +1,63 @@
+"""Run a Python function for one request, as Lab's serve.py does for each
+connection: load /app/app.py, call its `handle(request)` (sync or async),
+and turn what it returns into a response (wasi_http.to_response).
+
+The course's simulation gives the request on stdin (JSON) and takes the
+response from the device /dev/lab/respond. A handler's exception is a 500,
+with the traceback in the log, as on Lab.
+"""
+
+import base64
+import json
+import sys
+import traceback
+
+sys.path[:0] = ["/app", "/lab"]
+sys.dont_write_bytecode = True
+
+import wasi_http  # noqa: E402
+from wasi_http import Request, Response, to_response  # noqa: E402
+
+
+def drive(coro):
+    """Run an async handler to its end: the course has no event loop to
+    wait on, as everything a handler awaits answers at once."""
+    try:
+        while True:
+            coro.send(None)
+    except StopIteration as e:
+        return e.value
+
+
+def respond(resp):
+    body = resp.body if isinstance(resp.body, bytes) else bytes(resp.body)
+    with open("/dev/lab/respond", "w") as f:
+        json.dump({"status": resp.status_code, "headers": resp.headers.items(), "body": base64.b64encode(body).decode()}, f)
+
+
+def main():
+    r = json.load(sys.stdin)
+    req = Request(r["method"], r["path"], r["headers"], base64.b64decode(r["body"]))
+    try:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("app", "/app/app.py")
+        app = importlib.util.module_from_spec(spec)
+        sys.modules["app"] = app
+        spec.loader.exec_module(app)
+        handle = getattr(app, "handle", None)
+        if handle is None:
+            raise RuntimeError("app.py defines no handle(request)")
+        result = handle(req)
+        if hasattr(result, "send") and hasattr(result, "throw"):
+            result = drive(result)
+        resp = to_response(result)
+        if not isinstance(resp, Response):
+            raise TypeError("a WebSocket is not part of the course's simulation")
+    except Exception:
+        traceback.print_exc()
+        resp = Response("Internal Server Error\n", 500)
+    respond(resp)
+
+
+main()

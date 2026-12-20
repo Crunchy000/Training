@@ -54,6 +54,8 @@ jobs:
         run: ./site.sh "$GITHUB_SHA" && ls -lR _site
       - name: In a browser, the playgrounds (each language runs an example)
         run: NODE_PATH=/tmp/pw/node_modules node playground/test.mjs _site
+      - name: Functions course in Chromium
+        run: NODE_PATH=/tmp/pw/node_modules node functions/test.mjs _site
       - if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:

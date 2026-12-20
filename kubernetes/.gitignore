@@ -7,3 +7,4 @@
 /web/yaml.js
 /web/wasi-shim.js
 /web/editor.js
+/web/sqlite.js

@@ -1,0 +1,236 @@
+// The functions course's page: lessons on the left, the lesson's functions
+// in an editor, and a browser that sends requests to them through the
+// simulated platform (worker.js, platform.js). JSON answers are
+// pretty-printed by the browser (../kubernetes/kube/browser.js).
+import { LESSONS, LANGS } from "./lessons.js";
+import { loadProgram } from "../kubernetes/host.js";
+import { makeBrowser, jsonPage } from "../kubernetes/kube/browser.js";
+
+const RUNTIME = "../kubernetes/";
+const LIMIT_MS = 15_000;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const dec = new TextDecoder();
+const CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'";
+let lang = "python", at = 0, fnAt = 0, ed = null, browser = null;
+
+// ---- what the visitor typed, per lesson, language and function -----------
+const key = (l, i, f) => `fn:${l}:${LESSONS[i].id}:${f}`;
+const srcOf = (l, i, f) => { const fn = LESSONS[i].fns[f]; try { return localStorage.getItem(key(l, i, fn.name)) ?? fn[LANGS[l].key]; } catch { return fn[LANGS[l].key]; } };
+function keep() {
+  if (!ed) return;
+  const fn = LESSONS[at].fns[fnAt], text = ed.text;
+  try { if (text === fn[LANGS[lang].key]) localStorage.removeItem(key(lang, at, fn.name)); else localStorage.setItem(key(lang, at, fn.name), text); } catch {}
+}
+
+// ---- the databases, kept in IndexedDB between visits ----------------------
+const idb = new Promise((res) => {
+  try {
+    const r = indexedDB.open("functions-course", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("dbs");
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => res(null);
+  } catch { res(null); }
+});
+async function store(fn) { const d = await idb; if (!d) return null; return new Promise((res) => { const t = d.transaction("dbs", "readwrite"); const out = fn(t.objectStore("dbs")); t.oncomplete = () => res(out?.result ?? null); t.onerror = () => res(null); }); }
+async function loadSaved() {
+  const d = await idb;
+  if (!d) return {};
+  return new Promise((res) => {
+    const out = {}, c = d.transaction("dbs").objectStore("dbs").openCursor();
+    c.onsuccess = () => { const cur = c.result; if (!cur) return res(out); out[cur.key] = cur.value; cur.continue(); };
+    c.onerror = () => res(out);
+  });
+}
+
+// ---- the platform worker ----------------------------------------------------
+const compiled = {};
+const program = (name) => (compiled[name] ??= loadProgram(name, async (f) => { const r = await fetch(RUNTIME + f); if (!r.ok) throw new Error(`${f}: ${r.status}`); return r.arrayBuffer(); }).catch((e) => { delete compiled[name]; throw e; }));
+let worker = null, ready = null, seq = 0;
+const pending = new Map();
+function send(msg) {
+  const id = ++seq;
+  return new Promise((res, rej) => { pending.set(id, { res, rej }); worker.postMessage({ ...msg, id }); });
+}
+function start() {
+  worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+  worker.onmessage = ({ data: m }) => { const p = pending.get(m.id); if (!p) return; pending.delete(m.id); m.err ? p.rej(new Error(m.err)) : p.res(m.r); };
+  worker.onerror = (e) => { for (const p of pending.values()) p.rej(new Error(e.message || "the platform failed")); pending.clear(); };
+  ready = (async () => {
+    status(`fetching Python and QuickJS (25 MB, first visit only)…`);
+    const [py, qjs, saved] = await Promise.all([program("python"), program("qjs"), loadSaved()]);
+    await send({ op: "init", programs: { python: py.module, qjs: qjs.module }, saved });
+    status("ready");
+  })();
+  ready.catch((e) => status(`the platform could not start: ${e.message}`));
+  deployed = null;
+}
+function stop() { worker?.terminate(); worker = null; for (const p of pending.values()) p.rej(new Error("stopped")); pending.clear(); }
+const status = (t) => { $("status").textContent = t; };
+
+// The lesson's functions as they are in the editor now.
+const tenant = () => `${lang}-${LESSONS[at].id}`;
+let deployed = null;
+function functions() {
+  keep();
+  const L = LANGS[lang];
+  return LESSONS[at].fns.map((f, i) => ({ name: f.name, lang, db: !!f.db, databases: f.databases ?? [], calls: f.calls ?? [], files: { [L.file]: srcOf(lang, at, i) } }));
+}
+async function deploy() {
+  if (!worker) start();
+  await ready;
+  const fns = functions(), sig = JSON.stringify([tenant(), fns]);
+  if (sig !== deployed) { await send({ op: "deploy", tenant: tenant(), fns }); deployed = sig; }
+}
+
+// ---- the browser's network: each request goes to the platform -------------
+let busy = false, done = 0;
+const net = {
+  async request(req) {
+    if (busy) return { error: { msg: "a request is still running" } };
+    busy = true;
+    let timer;
+    try {
+      await deploy();
+      status(`${req.method} ${req.url}…`);
+      const r = await Promise.race([send({ op: "request", req }), new Promise((res) => { timer = setTimeout(() => res(null), LIMIT_MS); })]);
+      if (r === null) {
+        stop();
+        logRequest(req, null, [{ fn: "platform", stream: "err", text: `stopped: the request ran for more than ${LIMIT_MS / 1000} s (an endless loop?)` }], []);
+        status("stopped");
+        return { error: { msg: `the function ran for more than ${LIMIT_MS / 1000} seconds and was stopped` } };
+      }
+      for (const [k, v] of Object.entries(r.save)) store((s) => s.put(v, k));
+      logRequest(req, r, r.log, r.trace);
+      status(`${r.status} in ${r.ms} ms`);
+      if (!$("p-db").hidden) showDatabases();
+      return { res: { status: r.status, headers: r.headers, body: r.body } };
+    } catch (e) {
+      status(`failed: ${e.message}`);
+      return { error: { msg: e.message } };
+    } finally { clearTimeout(timer); busy = false; done++; }
+  },
+};
+
+// ---- the log: one block per request ------------------------------------------
+function logRequest(req, r, log, trace) {
+  const box = $("p-log");
+  if (box.querySelector("p.muted")) box.replaceChildren();
+  const u = new URL(req.url);
+  const lines = [`<p class="req">${esc(req.method)} ${esc(u.host + u.pathname + u.search)} ${r ? `<span class="s${String(r.status)[0]}">${r.status}</span> <span class="muted">${r.ms} ms</span>` : ""}</p>`];
+  // The calls and SQL, then what was printed (each tagged by function).
+  for (const t of trace) {
+    if (t.kind === "call") lines.push(t.error ? `<p class="bad"><span class="fnn">${esc(t.fn)}</span> call ${esc(t.to)}: ${esc(t.error)}</p>` : `<p class="call"><span class="fnn">${esc(t.fn)}</span> → call ${esc(t.to)} ${esc(t.method)} ${esc(t.path)} <span class="s${String(t.status)[0]}">${t.status}</span> <span class="muted">${t.ms} ms</span></p>`);
+    else {
+      const what = t.sql.map((s, i) => esc(s.trim().replace(/\s+/g, " ")) + (t.params?.[i]?.length ? ` <span class="muted">← ${esc(JSON.stringify(t.params[i]))}</span>` : "")).join("<br>");
+      const res = t.error ? `<span class="bad">✗ ${esc(t.error)}</span>` : `<span class="muted">${t.rows} row${t.rows === 1 ? "" : "s"}, ${t.changes} changed</span>`;
+      lines.push(`<p class="sql"><span class="fnn">${esc(t.fn)}</span> ${t.sql.length > 1 ? "batch" : "sql"} on ${esc(t.db)}${t.own ? " (its own)" : ""}: ${what} ${res}</p>`);
+    }
+  }
+  for (const l of log) lines.push(`<p class="${l.stream === "err" ? "err" : "out"}"><span class="fnn">${esc(l.fn)}</span> ${esc(l.text)}</p>`);
+  const div = document.createElement("div");
+  div.innerHTML = lines.join("");
+  box.append(div);
+  while (box.children.length > 30) box.firstElementChild.remove();
+  box.scrollTop = box.scrollHeight;
+}
+
+async function showDatabases() {
+  try {
+    await deploy();
+    const v = await send({ op: "inspect" });
+    const empty = !Object.keys(v).length;
+    $("db-frame").srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${CSP}">` + (empty ? `<p style="font:14px system-ui;margin:1rem;color:#57606a">This lesson's functions have no database.</p>` : jsonPage(v, JSON.stringify(v, null, 2)));
+  } catch (e) { $("db-frame").srcdoc = `<p>${esc(e.message)}</p>`; }
+}
+
+// ---- the page ------------------------------------------------------------
+function showFn(i, save = true) {
+  if (save) keep();
+  fnAt = i;
+  const f = LESSONS[at].fns[i];
+  for (const b of $("fn-tabs").children) b.setAttribute("aria-selected", String(+b.dataset.i === i));
+  const parts = [f.name, `tenant=${tenant()}`, lang === "python" ? "python" : "jsrt"];
+  if (f.calls?.length) parts.push(`call=${f.calls.join(",")}`);
+  if (f.db) parts.push("db");
+  if (f.databases?.length) parts.push(`db=${f.databases.join(",")}`);
+  $("line").textContent = parts.join(" ");
+  ed?.set(srcOf(lang, at, i), LANGS[lang].mode);
+}
+function open(l, i, push = true) {
+  keep();
+  lang = LANGS[l] ? l : "python";
+  at = Math.min(Math.max(0, i | 0), LESSONS.length - 1);
+  const L = LESSONS[at];
+  for (const b of document.querySelectorAll(".langs button")) b.setAttribute("aria-selected", String(b.dataset.lang === lang));
+  $("lessons").replaceChildren(...LESSONS.map((x, k) => {
+    const li = document.createElement("li"), b = document.createElement("button");
+    b.type = "button"; b.textContent = x.title; b.dataset.i = k;
+    if (k === at) b.setAttribute("aria-current", "true");
+    li.append(b); return li;
+  }));
+  $("lesson-title").textContent = L.title;
+  $("lesson-text").innerHTML = L.text;
+  $("tries").replaceChildren(...L.tries.map((t, k) => {
+    const li = document.createElement("li"), b = document.createElement("button");
+    const m = t.method ?? "GET";
+    b.type = "button"; b.dataset.k = k;
+    b.innerHTML = `<span class="m ${m}">${m}</span>${esc(t.url.replace(/^http:\/\//, ""))}${t.body ? ` <span class="b">${esc(t.body.length > 60 ? t.body.slice(0, 57) + "…" : t.body)}</span>` : ""}`;
+    b.title = `${m} ${t.url}${t.body ? "\n" + t.body : ""}`;
+    li.append(b); return li;
+  }));
+  $("fn-tabs").replaceChildren(...L.fns.map((f, k) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.setAttribute("role", "tab"); b.dataset.i = k; b.textContent = `${f.name}/${LANGS[lang].file}`;
+    return b;
+  }));
+  fnAt = 0;
+  showFn(0, false);
+  document.title = `${L.title} · Functions, durable objects and D1 (${LANGS[lang].title})`;
+  if (push) history.replaceState(null, "", `#${lang}/${at + 1}`);
+  if (browser) { browser.show(intro()); document.querySelector("#browser .br-url input").value = L.tries[0].url; }
+  if (!$("p-db").hidden) showDatabases();
+}
+const intro = () => `<!doctype html><meta http-equiv="Content-Security-Policy" content="${CSP}"><body style="font:15px/1.5 system-ui,sans-serif;margin:1.5rem;color:#333"><h2 style="margin:0 0 .5rem">${esc(LESSONS[at].title)}</h2><p>This browser sends its requests to the lesson's functions, running in this page. Pick one of the requests under <b>Try</b>, or type an address such as <code>${esc(LESSONS[at].tries[0].url)}</code>.</p>`;
+function tryIt(t) {
+  browser.open(t.url, t.method && t.method !== "GET" ? { method: t.method, body: t.body ?? "", json: true } : {});
+}
+const fromHash = () => { const m = /^#(\w+)(?:\/(\d+))?/.exec(location.hash); return m ? [m[1], (+m[2] || 1) - 1] : ["python", 0]; };
+
+document.querySelector(".langs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) open(b.dataset.lang, at); });
+$("lessons").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) open(lang, +b.dataset.i); });
+$("fn-tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) showFn(+b.dataset.i); });
+$("tries").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) tryIt(LESSONS[at].tries[+b.dataset.k]); });
+$("reset-code").addEventListener("click", () => {
+  const f = LESSONS[at].fns[fnAt];
+  try { localStorage.removeItem(key(lang, at, f.name)); } catch {}
+  ed?.set(f[LANGS[lang].key], LANGS[lang].mode);
+});
+$("reset-data").addEventListener("click", async () => {
+  await deploy();
+  const gone = await send({ op: "reset" });
+  await store((s) => { for (const k of gone) s.delete(k); });
+  status("this lesson's databases are empty again");
+  if (!$("p-db").hidden) showDatabases();
+});
+document.querySelector(".ptabs").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-p]");
+  if (!b) return;
+  for (const x of document.querySelectorAll(".ptabs [data-p]")) x.setAttribute("aria-selected", String(x === b));
+  $("p-log").hidden = b.dataset.p !== "log";
+  $("p-db").hidden = b.dataset.p !== "db";
+  if (b.dataset.p === "db") showDatabases();
+});
+addEventListener("hashchange", () => open(...fromHash(), false));
+addEventListener("pagehide", keep);
+
+open(...fromHash(), false);
+browser = makeBrowser($("browser"), { net, config: {} }, { home: LESSONS[at].tries[0].url, methods: true, intro: intro() });
+start();
+try {
+  const { makeEditor } = await import(RUNTIME + "editor.js");
+  ed = makeEditor($("ed"), { doc: srcOf(lang, at, fnAt), lang: LANGS[lang].mode, onRun: (go = true) => { keep(); if (go) browser.open(browser.url ?? LESSONS[at].tries[0].url); } });
+} catch (e) {
+  status(`the editor could not load (${e.message})`);
+}
+window.__fn = { open, tryIt, get lang() { return lang; }, get at() { return at; }, get editor() { return ed; }, get browser() { return browser; }, get busy() { return busy; }, get done() { return done; }, ready: () => ready };

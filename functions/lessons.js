@@ -1,0 +1,683 @@
+// The functions course: each lesson is a small app of one or more
+// functions, in Python and in JavaScript, with requests to try in the
+// browser. `fns[].db` is `db` on the function's tenant line (its own
+// database: a durable object), `databases` is `db=NAME,...` (shared ones,
+// as D1's are), `calls` is `call=NAME,...`.
+export const LESSONS = [
+  {
+    id: "hello",
+    title: "A function",
+    text: `<p>A function is a small program that answers HTTP requests. Lab runs each one on demand: a request comes in, the function's code runs from a fresh copy, and its answer goes back. Nothing else is kept between requests, unless the function keeps it in a database (later lessons).</p>
+<p>In <b>Python</b> the function is <code>handle(request)</code> in <code>app.py</code>. Return a <code>dict</code> or <code>list</code> and it goes out as JSON; a <code>str</code> is text. In <b>JavaScript</b> it is the <code>fetch(request, env, ctx)</code> method of <code>app.js</code>'s default export, as on Cloudflare Workers, and it returns a <code>Response</code>.</p>
+<p>Each function has an address, <code>http://NAME.lab.test/</code>. Open it in the browser on the right: JSON answers are pretty-printed and fold. Then change the code and press Go again: every request runs what is in the editor.</p>`,
+    fns: [{
+      name: "hello",
+      py: `def handle(request):
+    name = request.query.get("name", "world")
+    print("hello was asked for", request.path)   # print() goes to the log
+    return {
+        "hello": name,
+        "method": request.method,
+        "path": request.path,
+        "query": request.query,
+        "browser": request.headers.get("user-agent"),
+    }
+`,
+      js: `export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const name = url.searchParams.get("name") ?? "world";
+    console.log("hello was asked for", url.pathname);  // goes to the log
+    return Response.json({
+      hello: name,
+      method: request.method,
+      path: url.pathname,
+      query: Object.fromEntries(url.searchParams),
+      browser: request.headers.get("user-agent"),
+    });
+  },
+};
+`,
+    }],
+    tries: [
+      { url: "http://hello.lab.test/" },
+      { url: "http://hello.lab.test/greet?name=Ada" },
+    ],
+  },
+  {
+    id: "routes",
+    title: "Routes, methods and status codes",
+    text: `<p>One function usually answers several paths and methods. Look at the method and the path, and answer with the right <b>status code</b>: 200 for a good read, 201 when something was made, 400 when the request is wrong, 404 when there is nothing there.</p>
+<p>In Python, return <code>(body, status)</code> or <code>(body, status, headers)</code>. In JavaScript, pass <code>{ status }</code> to <code>Response.json</code> or <code>new Response</code>.</p>
+<p>Use the method menu in the browser's bar to send a <code>POST</code> with a JSON body. This function has nowhere to keep what it is sent yet, so it only echoes it back.</p>`,
+    fns: [{
+      name: "books",
+      py: `import json
+
+BOOKS = [
+    {"id": 1, "title": "The Hobbit", "year": 1937},
+    {"id": 2, "title": "Dune", "year": 1965},
+]
+
+
+def handle(request):
+    if request.path == "/books" and request.method == "GET":
+        return {"books": BOOKS}
+
+    if request.path.startswith("/books/") and request.method == "GET":
+        wanted = request.path.removeprefix("/books/")
+        for book in BOOKS:
+            if str(book["id"]) == wanted:
+                return book
+        return {"error": f"no book {wanted}"}, 404
+
+    if request.path == "/books" and request.method == "POST":
+        try:
+            book = request.json()
+        except json.JSONDecodeError:
+            return {"error": "send a JSON body"}, 400
+        if not isinstance(book, dict) or "title" not in book:
+            return {"error": "a book needs a title"}, 400
+        return {"made": book, "note": "not kept: see the database lessons"}, 201
+
+    return {"error": "not found", "try": ["/books", "/books/1"]}, 404
+`,
+      js: `const BOOKS = [
+  { id: 1, title: "The Hobbit", year: 1937 },
+  { id: 2, title: "Dune", year: 1965 },
+];
+
+export default {
+  async fetch(request) {
+    const { pathname } = new URL(request.url);
+
+    if (pathname === "/books" && request.method === "GET") {
+      return Response.json({ books: BOOKS });
+    }
+
+    if (pathname.startsWith("/books/") && request.method === "GET") {
+      const wanted = pathname.slice("/books/".length);
+      const book = BOOKS.find((b) => String(b.id) === wanted);
+      if (book) return Response.json(book);
+      return Response.json({ error: \`no book \${wanted}\` }, { status: 404 });
+    }
+
+    if (pathname === "/books" && request.method === "POST") {
+      let book;
+      try {
+        book = await request.json();
+      } catch {
+        return Response.json({ error: "send a JSON body" }, { status: 400 });
+      }
+      if (typeof book !== "object" || book === null || !("title" in book)) {
+        return Response.json({ error: "a book needs a title" }, { status: 400 });
+      }
+      return Response.json({ made: book, note: "not kept: see the database lessons" }, { status: 201 });
+    }
+
+    return Response.json({ error: "not found", try: ["/books", "/books/1"] }, { status: 404 });
+  },
+};
+`,
+    }],
+    tries: [
+      { url: "http://books.lab.test/books" },
+      { url: "http://books.lab.test/books/2" },
+      { url: "http://books.lab.test/books/9" },
+      { method: "POST", url: "http://books.lab.test/books", body: `{"title": "Emma", "year": 1815}` },
+      { method: "POST", url: "http://books.lab.test/books", body: `not json` },
+    ],
+  },
+  {
+    id: "calls",
+    title: "Calling another function",
+    text: `<p>Functions of one tenant can call each other. The caller names the function, not an address: <code>call("prices", "/apple")</code>. Lab's egress task routes the call to wherever that function runs, and retries what cannot have reached it yet.</p>
+<p>A function may call only the functions its tenant line names in <code>call=</code> (shown above the editor), and at most 32 times for each request it serves. The callee sees who called in the <code>x-lab-caller</code> header.</p>
+<p>Here <code>shop</code> works out a basket's price by calling <code>prices</code> for each item. Open the log below the browser to see each call and how long it took. Try an item that is not on the list, and try calling a function that is not in <code>call=</code>.</p>`,
+    fns: [{
+      name: "shop",
+      calls: ["prices"],
+      py: `from wasi_http import call
+
+
+def handle(request):
+    items = [i for i in request.query.get("items", "apple,pear").split(",") if i]
+    lines, total = [], 0
+    for item in items:
+        r = call("prices", f"/{item}")      # an IncomingResponse
+        if r.status_code != 200:
+            lines.append({"item": item, "error": r.json()["error"]})
+            continue
+        price = r.json()["pence"]
+        total += price
+        lines.append({"item": item, "pence": price})
+    return {"basket": lines, "total_pence": total}
+`,
+      js: `export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const items = (url.searchParams.get("items") ?? "apple,pear").split(",").filter(Boolean);
+    const lines = [];
+    let total = 0;
+    for (const item of items) {
+      const r = await call("prices", \`/\${item}\`);   // a Response
+      if (r.status !== 200) {
+        lines.push({ item, error: (await r.json()).error });
+        continue;
+      }
+      const { pence } = await r.json();
+      total += pence;
+      lines.push({ item, pence });
+    }
+    return Response.json({ basket: lines, total_pence: total });
+  },
+};
+`,
+    }, {
+      name: "prices",
+      py: `PRICES = {"apple": 35, "pear": 40, "banana": 22, "mango": 120}
+
+
+def handle(request):
+    item = request.path.strip("/")
+    print("price asked for", item, "by", request.headers.get("x-lab-caller"))
+    if item not in PRICES:
+        return {"error": f"we do not sell {item}"}, 404
+    return {"item": item, "pence": PRICES[item]}
+`,
+      js: `const PRICES = { apple: 35, pear: 40, banana: 22, mango: 120 };
+
+export default {
+  async fetch(request) {
+    const item = new URL(request.url).pathname.replace(/^\\/|\\/$/g, "");
+    console.log("price asked for", item, "by", request.headers.get("x-lab-caller"));
+    if (!(item in PRICES)) {
+      return Response.json({ error: \`we do not sell \${item}\` }, { status: 404 });
+    }
+    return Response.json({ item, pence: PRICES[item] });
+  },
+};
+`,
+    }],
+    tries: [
+      { url: "http://shop.lab.test/?items=apple,pear,mango" },
+      { url: "http://shop.lab.test/?items=apple,kiwi" },
+      { url: "http://prices.lab.test/banana" },
+    ],
+  },
+  {
+    id: "counter",
+    title: "A durable object: the function's own database",
+    text: `<p>A function runs from scratch for every request, so a variable cannot count visits. State lives in a database. With <code>db</code> on its tenant line, a function has <b>its own SQLite database</b>: in Python <code>import lab_db as db</code>, in JavaScript <code>env.DB</code>. The calls are D1's: <code>prepare(sql)</code>, <code>bind(...)</code>, then <code>run()</code>, <code>all()</code>, <code>first()</code> or <code>raw()</code>.</p>
+<p>This is what Cloudflare calls a <b>Durable Object</b>: one owner of its own SQLite, which every request goes through. On Lab the node that holds the database's lease runs it in-process, one writer at a time, and streams each commit to object storage, so another node can take over with nothing lost.</p>
+<p>Press Go a few times. Then reload the whole page: the count is still there, because the course keeps each database in your browser. The <b>Databases</b> tab below the browser shows the tables.</p>`,
+    fns: [{
+      name: "counter",
+      db: true,
+      py: `import lab_db as db
+
+
+def handle(request):
+    db.prepare("CREATE TABLE IF NOT EXISTS visits (page TEXT PRIMARY KEY, n INTEGER NOT NULL)").run()
+    page = request.path
+
+    if request.method == "DELETE":
+        db.prepare("DELETE FROM visits").run()
+        return {"reset": True}
+
+    db.prepare(
+        "INSERT INTO visits (page, n) VALUES (?, 1) "
+        "ON CONFLICT (page) DO UPDATE SET n = n + 1"
+    ).bind(page).run()
+
+    n = db.prepare("SELECT n FROM visits WHERE page = ?").bind(page).first("n")
+    every = db.prepare("SELECT page, n FROM visits ORDER BY n DESC").all().results
+    return {"page": page, "visits": n, "all_pages": every}
+`,
+      js: `export default {
+  async fetch(request, env) {
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS visits (page TEXT PRIMARY KEY, n INTEGER NOT NULL)").run();
+    const page = new URL(request.url).pathname;
+
+    if (request.method === "DELETE") {
+      await env.DB.prepare("DELETE FROM visits").run();
+      return Response.json({ reset: true });
+    }
+
+    await env.DB.prepare(
+      "INSERT INTO visits (page, n) VALUES (?, 1) " +
+      "ON CONFLICT (page) DO UPDATE SET n = n + 1"
+    ).bind(page).run();
+
+    const n = await env.DB.prepare("SELECT n FROM visits WHERE page = ?").bind(page).first("n");
+    const { results } = await env.DB.prepare("SELECT page, n FROM visits ORDER BY n DESC").all();
+    return Response.json({ page, visits: n, all_pages: results });
+  },
+};
+`,
+    }],
+    tries: [
+      { url: "http://counter.lab.test/" },
+      { url: "http://counter.lab.test/about" },
+      { method: "DELETE", url: "http://counter.lab.test/", body: "" },
+    ],
+  },
+  {
+    id: "todos",
+    title: "A to-do list API",
+    text: `<p>A whole API on the function's own database: list, add, change and remove to-dos. Each answer is JSON.</p>
+<ul><li><code>all()</code> gives <code>results</code>, a list of rows (dicts in Python, objects in JavaScript), and <code>meta</code>.</li>
+<li><code>run()</code> on an INSERT gives the new row's id in <code>meta["last_row_id"]</code> (<code>meta.last_row_id</code>), and <code>changes</code> says how many rows changed.</li>
+<li><code>first()</code> gives one row, or <code>None</code> / <code>null</code>.</li>
+<li>Always pass values with <code>bind(...)</code> and <code>?</code>, never by pasting them into the SQL: that is what keeps a title like <code>'); DROP TABLE todos; --</code> harmless.</li></ul>
+<p>Add a few with POST, mark one done with PATCH, then delete one.</p>`,
+    fns: [{
+      name: "todos",
+      db: true,
+      py: `import lab_db as db
+
+db.exec("""
+CREATE TABLE IF NOT EXISTS todos (
+  id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL,
+  done INTEGER NOT NULL DEFAULT 0
+);
+""")
+
+
+def row(t):
+    return {"id": t["id"], "title": t["title"], "done": bool(t["done"])}
+
+
+def handle(request):
+    parts = request.path.strip("/").split("/")   # ["todos"] or ["todos", "3"]
+    if parts[0] != "todos":
+        return {"error": "try /todos"}, 404
+
+    if len(parts) == 1 and request.method == "GET":
+        todos = db.prepare("SELECT * FROM todos ORDER BY id").all().results
+        return {"todos": [row(t) for t in todos]}
+
+    if len(parts) == 1 and request.method == "POST":
+        title = (request.json() or {}).get("title")
+        if not title:
+            return {"error": "a to-do needs a title"}, 400
+        r = db.prepare("INSERT INTO todos (title) VALUES (?)").bind(title).run()
+        return {"id": r.meta["last_row_id"], "title": title, "done": False}, 201
+
+    todo_id = int(parts[1])
+    if request.method == "GET":
+        t = db.prepare("SELECT * FROM todos WHERE id = ?").bind(todo_id).first()
+        return row(t) if t else ({"error": "no such to-do"}, 404)
+
+    if request.method == "PATCH":
+        done = bool(request.json().get("done", True))
+        r = db.prepare("UPDATE todos SET done = ? WHERE id = ?").bind(done, todo_id).run()
+        if r.meta["changes"] == 0:
+            return {"error": "no such to-do"}, 404
+        return row(db.prepare("SELECT * FROM todos WHERE id = ?").bind(todo_id).first())
+
+    if request.method == "DELETE":
+        r = db.prepare("DELETE FROM todos WHERE id = ?").bind(todo_id).run()
+        return None if r.meta["changes"] else ({"error": "no such to-do"}, 404)
+
+    return {"error": "method not allowed"}, 405
+`,
+      js: `const json = (v, status = 200) => Response.json(v, { status });
+const row = (t) => ({ id: t.id, title: t.title, done: Boolean(t.done) });
+
+export default {
+  async fetch(request, env) {
+    await env.DB.exec(\`
+      CREATE TABLE IF NOT EXISTS todos (
+        id INTEGER PRIMARY KEY,
+        title TEXT NOT NULL,
+        done INTEGER NOT NULL DEFAULT 0
+      );\`);
+
+    const parts = new URL(request.url).pathname.split("/").filter(Boolean);
+    if (parts[0] !== "todos") return json({ error: "try /todos" }, 404);
+
+    if (parts.length === 1 && request.method === "GET") {
+      const { results } = await env.DB.prepare("SELECT * FROM todos ORDER BY id").all();
+      return json({ todos: results.map(row) });
+    }
+
+    if (parts.length === 1 && request.method === "POST") {
+      const { title } = await request.json();
+      if (!title) return json({ error: "a to-do needs a title" }, 400);
+      const { meta } = await env.DB.prepare("INSERT INTO todos (title) VALUES (?)").bind(title).run();
+      return json({ id: meta.last_row_id, title, done: false }, 201);
+    }
+
+    const id = Number(parts[1]);
+    if (request.method === "GET") {
+      const t = await env.DB.prepare("SELECT * FROM todos WHERE id = ?").bind(id).first();
+      return t ? json(row(t)) : json({ error: "no such to-do" }, 404);
+    }
+
+    if (request.method === "PATCH") {
+      const { done = true } = await request.json();
+      const { meta } = await env.DB.prepare("UPDATE todos SET done = ? WHERE id = ?").bind(done, id).run();
+      if (meta.changes === 0) return json({ error: "no such to-do" }, 404);
+      return json(row(await env.DB.prepare("SELECT * FROM todos WHERE id = ?").bind(id).first()));
+    }
+
+    if (request.method === "DELETE") {
+      const { meta } = await env.DB.prepare("DELETE FROM todos WHERE id = ?").bind(id).run();
+      return meta.changes ? new Response(null, { status: 204 }) : json({ error: "no such to-do" }, 404);
+    }
+
+    return json({ error: "method not allowed" }, 405);
+  },
+};
+`,
+    }],
+    tries: [
+      { method: "POST", url: "http://todos.lab.test/todos", body: `{"title": "Learn about durable objects"}` },
+      { method: "POST", url: "http://todos.lab.test/todos", body: `{"title": "'); DROP TABLE todos; --"}` },
+      { url: "http://todos.lab.test/todos" },
+      { method: "PATCH", url: "http://todos.lab.test/todos/1", body: `{"done": true}` },
+      { method: "DELETE", url: "http://todos.lab.test/todos/2", body: "" },
+    ],
+  },
+  {
+    id: "batch",
+    title: "Batches: all or nothing",
+    text: `<p>Moving money is two writes: take from one account, add to the other. If the second failed after the first, money would vanish. <code>batch([...])</code> runs several statements as <b>one transaction</b>: either all of them are kept, or none.</p>
+<p>A function cannot run <code>BEGIN</code> itself (try <code>/begin</code>: the answer is a 500, and the log says why). Lab holds no transaction open between calls, so a batch is the unit of all-or-nothing. A failed batch raises <code>DbError</code>; its <code>kind</code> is <code>"sql"</code> for the statements' own error (here, the <code>CHECK</code> that a balance never goes below zero), and nothing of it was kept.</p>
+<p>Move 30 from Ada to Grace, then try to move 500: the answer is 409 and the balances have not changed.</p>`,
+    fns: [{
+      name: "bank",
+      db: true,
+      py: `import lab_db as db
+from lab_db import DbError
+
+db.exec("""
+CREATE TABLE IF NOT EXISTS accounts (
+  name TEXT PRIMARY KEY,
+  balance INTEGER NOT NULL CHECK (balance >= 0)
+);
+INSERT OR IGNORE INTO accounts VALUES ('ada', 100), ('grace', 50);
+""")
+
+
+def balances():
+    return {a["name"]: a["balance"] for a in db.prepare("SELECT * FROM accounts").all().results}
+
+
+def handle(request):
+    if request.path == "/transfer" and request.method == "POST":
+        t = request.json()
+        take = db.prepare("UPDATE accounts SET balance = balance - ? WHERE name = ?")
+        give = db.prepare("UPDATE accounts SET balance = balance + ? WHERE name = ?")
+        try:
+            db.batch([
+                take.bind(t["amount"], t["from"]),
+                give.bind(t["amount"], t["to"]),
+            ])
+        except DbError as e:
+            return {"error": str(e), "kind": e.kind, "balances": balances()}, 409
+        return {"moved": t["amount"], "balances": balances()}
+
+    if request.path == "/begin":
+        db.prepare("BEGIN").run()      # refused: a batch is the transaction
+
+    return {"balances": balances()}
+`,
+      js: `export default {
+  async fetch(request, env) {
+    await env.DB.exec(\`
+      CREATE TABLE IF NOT EXISTS accounts (
+        name TEXT PRIMARY KEY,
+        balance INTEGER NOT NULL CHECK (balance >= 0)
+      );
+      INSERT OR IGNORE INTO accounts VALUES ('ada', 100), ('grace', 50);\`);
+
+    const balances = async () => {
+      const { results } = await env.DB.prepare("SELECT * FROM accounts").all();
+      return Object.fromEntries(results.map((a) => [a.name, a.balance]));
+    };
+    const { pathname } = new URL(request.url);
+
+    if (pathname === "/transfer" && request.method === "POST") {
+      const t = await request.json();
+      const take = env.DB.prepare("UPDATE accounts SET balance = balance - ? WHERE name = ?");
+      const give = env.DB.prepare("UPDATE accounts SET balance = balance + ? WHERE name = ?");
+      try {
+        await env.DB.batch([take.bind(t.amount, t.from), give.bind(t.amount, t.to)]);
+      } catch (e) {
+        return Response.json({ error: e.message, kind: e.kind, balances: await balances() }, { status: 409 });
+      }
+      return Response.json({ moved: t.amount, balances: await balances() });
+    }
+
+    if (pathname === "/begin") {
+      await env.DB.prepare("BEGIN").run();   // refused: a batch is the transaction
+    }
+
+    return Response.json({ balances: await balances() });
+  },
+};
+`,
+    }],
+    tries: [
+      { url: "http://bank.lab.test/" },
+      { method: "POST", url: "http://bank.lab.test/transfer", body: `{"from": "ada", "to": "grace", "amount": 30}` },
+      { method: "POST", url: "http://bank.lab.test/transfer", body: `{"from": "ada", "to": "grace", "amount": 500}` },
+      { url: "http://bank.lab.test/begin" },
+    ],
+  },
+  {
+    id: "d1",
+    title: "D1: a database shared by functions",
+    text: `<p>A function's own database belongs to it alone. When several functions need the same data, the tenant has <b>named databases</b>, as Cloudflare's D1 databases are: <code>db=users</code> on a function's line lets it use the database <code>users</code>, in Python as <code>lab_db.database("users")</code> and in JavaScript as <code>env.DATABASES.users</code>. Lab sends each call to the node that holds that database, from wherever the function runs.</p>
+<p>Here <code>signup</code> adds people to <code>users</code> and <code>directory</code> reads them. <code>exec(sql)</code> runs a migration: several statements, no parameters, in one transaction. A UNIQUE email turns a second signup into a 409.</p>
+<p>The <code>directory</code> function also has its own database (<code>db</code>) where it counts lookups: one function, both kinds. See both in the Databases tab.</p>`,
+    fns: [{
+      name: "signup",
+      databases: ["users"],
+      py: `import lab_db
+from lab_db import DbError
+
+users = lab_db.database("users")
+users.exec("""
+CREATE TABLE IF NOT EXISTS people (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  joined TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS people_name ON people (name);
+""")
+
+
+def handle(request):
+    if request.method != "POST":
+        return {"how": "POST a JSON body: {\\"name\\": ..., \\"email\\": ...}"}
+    p = request.json()
+    try:
+        r = users.prepare("INSERT INTO people (name, email) VALUES (?, ?)").bind(p["name"], p["email"]).run()
+    except DbError as e:
+        return {"error": "that email has signed up already", "detail": str(e)}, 409
+    return {"id": r.meta["last_row_id"], "welcome": p["name"]}, 201
+`,
+      js: `const MIGRATION = \`
+CREATE TABLE IF NOT EXISTS people (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  joined TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS people_name ON people (name);\`;
+
+export default {
+  async fetch(request, env) {
+    const users = env.DATABASES.users;
+    await users.exec(MIGRATION);
+    if (request.method !== "POST") {
+      return Response.json({ how: 'POST a JSON body: {"name": ..., "email": ...}' });
+    }
+    const p = await request.json();
+    try {
+      const { meta } = await users.prepare("INSERT INTO people (name, email) VALUES (?, ?)").bind(p.name, p.email).run();
+      return Response.json({ id: meta.last_row_id, welcome: p.name }, { status: 201 });
+    } catch (e) {
+      return Response.json({ error: "that email has signed up already", detail: e.message }, { status: 409 });
+    }
+  },
+};
+`,
+    }, {
+      name: "directory",
+      db: true,
+      databases: ["users"],
+      py: `import lab_db
+
+users = lab_db.database("users")   # shared with signup
+own = lab_db.database()            # this function's own (db on its line)
+own.exec("CREATE TABLE IF NOT EXISTS lookups (n INTEGER NOT NULL); INSERT INTO lookups SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM lookups);")
+
+
+def handle(request):
+    own.prepare("UPDATE lookups SET n = n + 1").run()
+    try:
+        people = users.prepare("SELECT id, name, joined FROM people ORDER BY name").all().results
+    except lab_db.DbError:
+        people = []   # no one has signed up yet: no table
+    return {
+        "people": people,
+        "lookups": own.prepare("SELECT n FROM lookups").first("n"),
+    }
+`,
+      js: `export default {
+  async fetch(request, env) {
+    const users = env.DATABASES.users;   // shared with signup
+    const own = env.DB;                  // this function's own (db on its line)
+    await own.exec("CREATE TABLE IF NOT EXISTS lookups (n INTEGER NOT NULL); INSERT INTO lookups SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM lookups);");
+    await own.prepare("UPDATE lookups SET n = n + 1").run();
+    let people = [];
+    try {
+      ({ results: people } = await users.prepare("SELECT id, name, joined FROM people ORDER BY name").all());
+    } catch {
+      // no one has signed up yet: no table
+    }
+    return Response.json({ people, lookups: await own.prepare("SELECT n FROM lookups").first("n") });
+  },
+};
+`,
+    }],
+    tries: [
+      { method: "POST", url: "http://signup.lab.test/", body: `{"name": "Ada Lovelace", "email": "ada@example.com"}` },
+      { method: "POST", url: "http://signup.lab.test/", body: `{"name": "Grace Hopper", "email": "grace@example.com"}` },
+      { method: "POST", url: "http://signup.lab.test/", body: `{"name": "Ada again", "email": "ada@example.com"}` },
+      { url: "http://directory.lab.test/" },
+    ],
+  },
+  {
+    id: "rooms",
+    title: "One object per name: chat rooms",
+    text: `<p>A Durable Object is usually one <b>per name</b>: a room, a user, a document. Every request for that name goes to the same object, so it can keep that name's state consistent without locks.</p>
+<p>On Lab, make that a function that owns the state, and have the others <code>call</code> it with the name in the path. Here <code>chat</code> is the public API; it checks the message and calls <code>room</code>, which keeps every room's messages in its own database, keyed by the room's name. Only <code>room</code> writes them, so it decides the order.</p>
+<p>Post to two rooms, then read one. Try a message that is too long: <code>chat</code> turns it away before it reaches the room.</p>`,
+    fns: [{
+      name: "chat",
+      calls: ["room"],
+      py: `from wasi_http import call
+
+
+def handle(request):
+    parts = request.path.strip("/").split("/")     # ["rooms", NAME]
+    if len(parts) != 2 or parts[0] != "rooms":
+        return {"try": "/rooms/lobby"}, 404
+    name = parts[1]
+    if request.method == "POST":
+        msg = request.json()
+        if len(msg.get("text", "")) > 200:
+            return {"error": "a message is at most 200 characters"}, 400
+        r = call("room", f"/{name}", "POST", body={"who": msg.get("who", "anon"), "text": msg["text"]})
+    else:
+        r = call("room", f"/{name}")
+    return r          # pass the room's answer on as it is
+`,
+      js: `export default {
+  async fetch(request) {
+    const parts = new URL(request.url).pathname.split("/").filter(Boolean);   // ["rooms", NAME]
+    if (parts.length !== 2 || parts[0] !== "rooms") return Response.json({ try: "/rooms/lobby" }, { status: 404 });
+    const name = parts[1];
+    if (request.method === "POST") {
+      const msg = await request.json();
+      if ((msg.text ?? "").length > 200) return Response.json({ error: "a message is at most 200 characters" }, { status: 400 });
+      return call("room", \`/\${name}\`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ who: msg.who ?? "anon", text: msg.text }),
+      });
+    }
+    return call("room", \`/\${name}\`);   // pass the room's answer on as it is
+  },
+};
+`,
+    }, {
+      name: "room",
+      db: true,
+      py: `import lab_db as db
+
+db.exec("""
+CREATE TABLE IF NOT EXISTS messages (
+  room TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  who TEXT NOT NULL,
+  text TEXT NOT NULL,
+  PRIMARY KEY (room, seq)
+);
+""")
+
+
+def handle(request):
+    room = request.path.strip("/")
+    if request.method == "POST":
+        m = request.json()
+        seq = db.prepare("SELECT coalesce(max(seq), 0) + 1 AS next FROM messages WHERE room = ?").bind(room).first("next")
+        db.prepare("INSERT INTO messages VALUES (?, ?, ?, ?)").bind(room, seq, m["who"], m["text"]).run()
+        return {"room": room, "seq": seq}, 201
+    msgs = db.prepare("SELECT seq, who, text FROM messages WHERE room = ? ORDER BY seq").bind(room).all().results
+    return {"room": room, "messages": msgs}
+`,
+      js: `export default {
+  async fetch(request, env) {
+    await env.DB.exec(\`
+      CREATE TABLE IF NOT EXISTS messages (
+        room TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        who TEXT NOT NULL,
+        text TEXT NOT NULL,
+        PRIMARY KEY (room, seq)
+      );\`);
+    const room = new URL(request.url).pathname.replace(/^\\/|\\/$/g, "");
+    if (request.method === "POST") {
+      const m = await request.json();
+      const seq = await env.DB.prepare("SELECT coalesce(max(seq), 0) + 1 AS next FROM messages WHERE room = ?").bind(room).first("next");
+      await env.DB.prepare("INSERT INTO messages VALUES (?, ?, ?, ?)").bind(room, seq, m.who, m.text).run();
+      return Response.json({ room, seq }, { status: 201 });
+    }
+    const { results } = await env.DB.prepare("SELECT seq, who, text FROM messages WHERE room = ? ORDER BY seq").bind(room).all();
+    return Response.json({ room, messages: results });
+  },
+};
+`,
+    }],
+    tries: [
+      { method: "POST", url: "http://chat.lab.test/rooms/lobby", body: `{"who": "ada", "text": "hello, lobby"}` },
+      { method: "POST", url: "http://chat.lab.test/rooms/lobby", body: `{"who": "grace", "text": "hi ada"}` },
+      { method: "POST", url: "http://chat.lab.test/rooms/garden", body: `{"who": "alan", "text": "anyone here?"}` },
+      { url: "http://chat.lab.test/rooms/lobby" },
+      { method: "POST", url: "http://chat.lab.test/rooms/lobby", body: `{"who": "spam", "text": "${"a".repeat(201)}"}` },
+    ],
+  },
+];
+
+export const LANGS = {
+  python: { title: "Python", file: "app.py", key: "py", mode: "python", program: "python", size: "25 MB" },
+  javascript: { title: "JavaScript", file: "app.js", key: "js", mode: "javascript", program: "qjs", size: "1.5 MB" },
+};

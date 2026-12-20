@@ -16,6 +16,11 @@
 //   this browser.
 // * If a script navigates the frame somewhere else anyway, the frame is put
 //   back and the browser says so.
+//
+// JSON is shown pretty-printed: coloured, each object and array folding
+// (<details>, so it needs no script), with a Raw view and the response's
+// headers. With `methods`, the bar also has a method and a request body,
+// for trying an API (the functions course).
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -26,19 +31,58 @@ const NAV = `<script>(()=>{const go=(m)=>parent.postMessage({lab:m},"*");
 document.addEventListener("click",(e)=>{const a=e.target.closest&&e.target.closest("a[href]");if(!a||e.defaultPrevented)return;const h=a.getAttribute("href");if(!h||h.startsWith("#")||h.startsWith("javascript:"))return;e.preventDefault();go({url:a.href});});
 document.addEventListener("submit",(e)=>{if(e.defaultPrevented)return;e.preventDefault();const f=e.target,d=new URLSearchParams(new FormData(f,e.submitter)).toString(),m=(f.getAttribute("method")||"get").toLowerCase();const u=f.getAttribute("action")||location.href;go(m==="post"?{url:u,method:"POST",body:d}:{url:u.split("?")[0]+"?"+d});});})();<\/script>`;
 
-export function makeBrowser(root, lab, { home = "http://hello-py.lab.test/" } = {}) {
+// A JSON value as folding, coloured HTML.
+const JSON_CSS = `body{font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0;color:#1f2328;background:#fff}
+.top{display:flex;gap:12px;align-items:center;padding:6px 12px;border-bottom:1px solid #d8dee4;background:#f6f8fa;font:12px system-ui,sans-serif;position:sticky;top:0}
+.top label{cursor:pointer;user-select:none}.top button{font:12px system-ui,sans-serif;background:none;border:1px solid #d0d7de;border-radius:5px;padding:2px 8px;cursor:pointer}
+.tree{padding:8px 12px}.raw{display:none;white-space:pre-wrap;word-break:break-word;padding:8px 12px;margin:0}
+#raw:checked~.tree{display:none}#raw:checked~.raw{display:block}
+details>summary{list-style:none;cursor:pointer;display:inline}details>summary::-webkit-details-marker{display:none}
+details>summary::before{content:"▾";display:inline-block;width:1em;color:#6e7781}details:not([open])>summary::before{content:"▸"}
+details:not([open])>summary .n{display:inline}.n{display:none;color:#6e7781;font-style:italic;margin:0 .3em}
+details:not([open])>summary .x{display:inline}.x{display:none}
+.kids{padding-left:1.6em;border-left:1px dotted #d0d7de;margin-left:.3em}.row{white-space:pre-wrap;word-break:break-word}.leaf{padding-left:1em}
+.k{color:#953800}.s{color:#0a3069}.num{color:#0550ae}.b{color:#8250df}.nl{color:#8250df;font-style:italic}.p{color:#6e7781}
+.hd{padding:6px 12px;border-bottom:1px solid #d8dee4;font-size:12px;color:#57606a}.hd summary{color:#57606a}.hd table{border-collapse:collapse;margin:4px 0 2px 1em}.hd td{padding:0 10px 0 0;vertical-align:top}.hd td:first-child{color:#953800}`;
+function jsonHtml(v, key, last) {
+  const k = key === undefined ? "" : `<span class="k">${esc(JSON.stringify(key))}</span><span class="p">: </span>`;
+  const comma = last ? "" : `<span class="p">,</span>`;
+  if (v === null || typeof v !== "object") {
+    const cls = v === null ? "nl" : typeof v === "string" ? "s" : typeof v === "number" ? "num" : "b";
+    return `<div class="row leaf">${k}<span class="${cls}">${esc(JSON.stringify(v))}</span>${comma}</div>`;
+  }
+  const arr = Array.isArray(v), entries = arr ? v.map((x, i) => [undefined, x]) : Object.entries(v);
+  const [o, c] = arr ? ["[", "]"] : ["{", "}"];
+  if (!entries.length) return `<div class="row leaf">${k}<span class="p">${o}${c}</span>${comma}</div>`;
+  const n = arr ? `${entries.length} item${entries.length === 1 ? "" : "s"}` : `${entries.length} key${entries.length === 1 ? "" : "s"}`;
+  const kids = entries.map(([kk, x], i) => jsonHtml(x, kk, i === entries.length - 1)).join("");
+  return `<details open class="row"><summary>${k}<span class="p">${o}</span><span class="n">${n}</span><span class="x p">${c}${last ? "" : ","}</span></summary><div class="kids">${kids}</div><span class="p">${c}</span>${comma}</details>`;
+}
+const headersHtml = (headers) => headers?.length ? `<details class="hd"><summary>Response headers (${headers.length})</summary><table>${headers.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table></details>` : "";
+export function jsonPage(value, text, headers) {
+  const fold = `<script>document.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>document.querySelectorAll(".tree details").forEach((d,i)=>d.open=b.dataset.f==="1"||i===0));<\/script>`;
+  return `<style>${JSON_CSS}</style><input type="checkbox" id="raw" hidden><div class="top"><b>JSON</b><label for="raw">Raw / Pretty</label><button type="button" data-f="0">Collapse</button><button type="button" data-f="1">Expand</button></div>${headersHtml(headers)}<div class="tree">${jsonHtml(value, undefined, true)}</div><pre class="raw">${esc(text)}</pre>${fold}`;
+}
+
+const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+export function makeBrowser(root, lab, { home = "http://hello-py.lab.test/", methods = false, intro = null } = {}) {
   root.innerHTML = `
-    <form class="br-bar" autocomplete="off">
+    <form class="br-bar" autocomplete="off">${methods ? `
+      <label class="sr" for="br-m">Method</label><select class="br-m" name="m" id="br-m">${METHODS.map((m) => `<option>${m}</option>`).join("")}</select>` : ""}
       <button type="button" class="br-b" data-a="back" title="Back" aria-label="Back">←</button>
       <button type="button" class="br-b" data-a="fwd" title="Forward" aria-label="Forward">→</button>
       <button type="button" class="br-b" data-a="reload" title="Reload" aria-label="Reload">↻</button>
       <label class="br-url"><span class="sr">Address</span><input name="u" spellcheck="false" placeholder="http://hello-py.lab.test/"></label>
       <button type="submit" class="br-go">Go</button>
-    </form>
+    </form>${methods ? `
+    <div class="br-body" hidden><label><span class="sr">Request body</span><textarea name="b" rows="3" spellcheck="false" placeholder='{"name": "Ada"}'></textarea></label><span class="br-ct">sent as application/json</span></div>` : ""}
     <iframe class="br-frame" title="lab browser" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"></iframe>
     <div class="br-st" aria-live="polite"></div>`;
   const form = root.querySelector("form");
   const input = form.elements.u;
+  const msel = form.elements.m, bodyBox = root.querySelector(".br-body"), bodyText = bodyBox?.querySelector("textarea");
+  const showBody = () => { if (bodyBox) bodyBox.hidden = msel.value === "GET"; };
+  msel?.addEventListener("change", showBody);
   const frame = root.querySelector("iframe");
   const status = root.querySelector(".br-st");
   const hist = [];
@@ -53,20 +97,20 @@ export function makeBrowser(root, lab, { home = "http://hello-py.lab.test/" } = 
     show(message("Blocked", "This page tried to open an address outside the lab. The lab browser only shows pages served inside the cluster."));
   });
 
-  async function get(url, method = "GET", body = null, accept = "text/html,application/xhtml+xml,*/*;q=0.8") {
+  async function get(url, method = "GET", body = null, accept = "text/html,application/xhtml+xml,*/*;q=0.8", ctype = "application/x-www-form-urlencoded") {
     let u = url;
     for (let hop = 0; hop < 5; hop++) {
       let p;
       try { p = new URL(u); } catch { return { error: `not an address: ${u}` }; }
       if (p.protocol !== "http:" && p.protocol !== "https:") return { error: `only http:// addresses (not ${p.protocol})` };
       const headers = [["Host", p.host], ["User-Agent", "lab-browser/1"], ["Accept", accept]];
-      if (body != null) headers.push(["Content-Type", "application/x-www-form-urlencoded"]);
+      if (body != null) headers.push(["Content-Type", ctype]);
       const r = await lab.net.request({ method, url: p.href, headers, body: body != null ? enc.encode(body) : new Uint8Array() }, { ns: lab.config.namespace });
       if (r.error) return { error: r.error.msg, url: p.href };
       const loc = r.res.headers.find(([k]) => k === "location")?.[1];
       if (loc && r.res.status >= 300 && r.res.status < 400) { u = new URL(loc, p.href).href; method = "GET"; body = null; continue; }
       const type = r.res.headers.find(([k]) => k === "content-type")?.[1] ?? "application/octet-stream";
-      return { url: p.href, status: r.res.status, type, body: r.res.body };
+      return { url: p.href, status: r.res.status, type, body: r.res.body, headers: r.res.headers };
     }
     return { error: "too many redirects" };
   }
@@ -124,15 +168,16 @@ export function makeBrowser(root, lab, { home = "http://hello-py.lab.test/" } = 
     return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${CSP}"><body style="font:15px/1.5 system-ui,sans-serif;margin:2rem;color:#333"><h2 style="margin:0 0 .5rem">${esc(title)}</h2><p>${esc(text)}</p>`;
   }
 
-  async function open(url, { method = "GET", body = null, push = true } = {}) {
+  async function open(url, { method = "GET", body = null, push = true, json = false } = {}) {
     url = url.trim();
     if (!url) return;
     if (!/^[a-z]+:\/\//i.test(url)) url = "http://" + url;
     const n = ++seq;
     input.value = url;
-    setStatus(`loading ${url}…`);
+    if (msel) { msel.value = METHODS.includes(method) ? method : "GET"; if (json && body != null) bodyText.value = body; showBody(); }
+    setStatus(`loading ${method === "GET" ? "" : method + " "}${url}…`);
     const t0 = performance.now();
-    const r = await get(url, method, body);
+    const r = await get(url, method, body, json ? "application/json, text/html;q=0.9, */*;q=0.8" : undefined, json ? "application/json" : undefined);
     if (n !== seq) return;
     if (push && !r.error) { hist.splice(at + 1); hist.push(r.url); at = hist.length - 1; }
     if (r.error) { show(message("This page can't be reached", r.error)); setStatus(r.error); return; }
@@ -143,16 +188,23 @@ export function makeBrowser(root, lab, { home = "http://hello-py.lab.test/" } = 
     if (t.includes("html")) html = await prepare(dec.decode(r.body), r.url);
     else if (t.startsWith("image/")) html = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${CSP}"><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#222"><img src="${dataUrl(t, r.body)}">`;
     else if (t.startsWith("text/") || t.includes("json") || t.includes("javascript") || t.includes("xml")) {
-      let s = dec.decode(r.body);
-      if (t.includes("json")) { try { s = JSON.stringify(JSON.parse(s), null, 2); } catch {} }
-      html = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${CSP}"><pre style="font:13px/1.45 ui-monospace,monospace;margin:1rem;white-space:pre-wrap">${esc(s)}</pre>`;
-    } else html = message(`${r.body.length} bytes of ${r.type}`, "The lab browser shows HTML, text, JSON and images.");
+      const s = dec.decode(r.body);
+      let v, ok = false;
+      if (t.includes("json")) { try { v = JSON.parse(s); ok = true; } catch {} }
+      html = ok ? `<!doctype html><meta http-equiv="Content-Security-Policy" content="${CSP}">${jsonPage(v, JSON.stringify(v, null, 2), r.headers)}`
+        : `<!doctype html><meta http-equiv="Content-Security-Policy" content="${CSP}"><style>${JSON_CSS}</style>${headersHtml(r.headers)}<pre style="font:13px/1.45 ui-monospace,monospace;margin:1rem;white-space:pre-wrap">${esc(s)}</pre>`;
+    } else if (!r.body.length) html = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${CSP}"><style>${JSON_CSS}</style>${headersHtml(r.headers)}<p style="font:14px system-ui,sans-serif;margin:1rem;color:#57606a">${r.status}: no body.</p>`;
+    else html = message(`${r.body.length} bytes of ${r.type}`, "The lab browser shows HTML, text, JSON and images.");
     if (n !== seq) return;
     show(html);
     setStatus(`${r.status} · ${r.type.split(";")[0]} · ${r.body.length} bytes · ${ms} ms`);
   }
 
-  form.addEventListener("submit", (e) => { e.preventDefault(); open(input.value); });
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const m = msel?.value ?? "GET";
+    open(input.value, m === "GET" ? {} : { method: m, body: bodyText.value, json: true });
+  });
   root.querySelector(".br-bar").addEventListener("click", (e) => {
     const a = e.target.closest("[data-a]")?.dataset.a;
     if (a === "back" && at > 0) open(hist[--at], { push: false });
@@ -166,7 +218,7 @@ export function makeBrowser(root, lab, { home = "http://hello-py.lab.test/" } = 
     const method = m.method === "POST" ? "POST" : "GET";
     open(m.url, { method, body: method === "POST" && typeof m.body === "string" ? m.body.slice(0, 65536) : null });
   });
-  show(message("Lab browser", `Pages served inside the cluster: try ${home} once the apps are deployed, or a service name such as http://hello-rb.demo/.`));
+  show(intro ?? message("Lab browser", `Pages served inside the cluster: try ${home} once the apps are deployed, or a service name such as http://hello-rb.demo/.`));
   input.value = home;
-  return { open, get url() { return hist[at] ?? null; } };
+  return { open, show, get url() { return hist[at] ?? null; }, get frame() { return frame; } };
 }

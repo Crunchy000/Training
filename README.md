@@ -7,11 +7,17 @@ Hands-on courses that run in the browser.
 | Course | Live | Source |
 |---|---|---|
 | Kubernetes: a cluster in your browser | <https://crunchy000.github.io/Training/kubernetes/> | [`kubernetes/`](kubernetes/README.md) |
+| Functions, durable objects and D1 | <https://crunchy000.github.io/Training/functions/> | [`functions/`](functions/README.md) |
 | Playgrounds: Python, Ruby and JavaScript | <https://crunchy000.github.io/Training/playground/> | [`playground/`](playground/) |
 
 The Kubernetes course is a simulated three-node cluster with real Python,
 Ruby and JavaScript (QuickJS) apps, compiled to WebAssembly and run by the
 browser. See [kubernetes/README.md](kubernetes/README.md).
+
+The functions course is Lab's functions platform, simulated in the page:
+Python and JavaScript functions that answer HTTP requests, call each other,
+and keep state in SQLite, with a browser that pretty-prints JSON. See
+[functions/README.md](functions/README.md).
 
 The playgrounds are short examples to read, run and change (`playground/lessons.js`),
 on the same three interpreters, each run in a Web Worker that is stopped

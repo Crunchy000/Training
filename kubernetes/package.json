@@ -2,9 +2,9 @@
   "name": "kubernetes-course",
   "private": true,
   "type": "module",
-  "description": "The course page's bundles, made by build.sh: web/yaml.js (js-yaml, for kubectl and yamllint), web/wasi-shim.js (@bjorn3/browser_wasi_shim, the WASI 0.1 host) and web/editor.js (CodeMirror 6).",
+  "description": "The course page's bundles, made by build.sh: web/yaml.js (js-yaml, for kubectl and yamllint), web/wasi-shim.js (@bjorn3/browser_wasi_shim, the WASI 0.1 host) and web/editor.js (CodeMirror 6) and web/sqlite.js with web/sqlite.wasm (sql.js, for the functions course).",
   "scripts": {
-    "build": "esbuild yaml.js --bundle --format=esm --minify --target=es2022 --outfile=web/yaml.js && esbuild wasi-shim.js --bundle --format=esm --minify --target=es2022 --outfile=web/wasi-shim.js && esbuild editor.js --bundle --format=esm --minify --target=es2022 --outfile=web/editor.js"
+    "build": "esbuild yaml.js --bundle --format=esm --minify --target=es2022 --outfile=web/yaml.js && esbuild wasi-shim.js --bundle --format=esm --minify --target=es2022 --outfile=web/wasi-shim.js && esbuild editor.js --bundle --format=esm --minify --target=es2022 --outfile=web/editor.js && esbuild sqlite.js --bundle --format=esm --minify --target=es2022 --outfile=web/sqlite.js && cp node_modules/sql.js/dist/sql-wasm-browser.wasm web/sqlite.wasm"
   },
   "devDependencies": {
     "@bjorn3/browser_wasi_shim": "0.4.2",
@@ -19,6 +19,7 @@
     "@codemirror/view": "6.44.2",
     "codemirror": "6.0.2",
     "esbuild": "0.28.2",
-    "js-yaml": "4.1.1"
+    "js-yaml": "4.1.1",
+    "sql.js": "^1.17.0"
   }
 }

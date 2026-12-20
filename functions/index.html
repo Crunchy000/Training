@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Functions, durable objects and D1</title>
+<meta name="description" content="Learn Lab's functions, their own databases (durable objects) and shared databases (D1) in Python and JavaScript, in your browser.">
+<link rel="stylesheet" href="fn.css">
+</head>
+<body>
+<header class="top">
+  <span class="crumb"><a href="../">Training</a> / Functions</span>
+  <nav class="langs" role="tablist" aria-label="Language">
+    <button type="button" role="tab" data-lang="python">Python</button>
+    <button type="button" role="tab" data-lang="javascript">JavaScript</button>
+  </nav>
+  <span class="grow"></span>
+  <span id="status" class="muted small" role="status">loading…</span>
+</header>
+<main class="fn">
+  <aside class="side" aria-label="Lessons">
+    <h1>Functions, durable objects and D1</h1>
+    <ol id="lessons" class="lessons"></ol>
+    <article class="lesson">
+      <h2 id="lesson-title"></h2>
+      <div id="lesson-text"></div>
+      <h3>Try</h3>
+      <ul id="tries" class="tries"></ul>
+    </article>
+  </aside>
+  <section class="work" aria-label="Code">
+    <div class="tabs" id="fn-tabs" role="tablist" aria-label="Functions"></div>
+    <div class="line"><span class="muted">tenant line</span> <code id="line"></code></div>
+    <div id="ed" class="ed"></div>
+    <div class="bar small">
+      <span class="muted">Each request runs the code as it is in the editor. Changes are kept in this browser.</span>
+      <span class="grow"></span>
+      <button type="button" id="reset-code" class="link">Reset the code</button>
+    </div>
+  </section>
+  <section class="right" aria-label="Browser">
+    <div id="browser" class="browser"></div>
+    <div class="panel">
+      <div class="ptabs" role="tablist" aria-label="Details">
+        <button type="button" role="tab" data-p="log" aria-selected="true">Log</button>
+        <button type="button" role="tab" data-p="db">Databases</button>
+        <span class="grow"></span>
+        <button type="button" id="reset-data" class="link small">Clear this lesson's data</button>
+      </div>
+      <div id="p-log" class="pbody log" aria-live="polite"><p class="muted">Each request's log appears here: what the functions printed, the calls they made and the SQL they ran.</p></div>
+      <div id="p-db" class="pbody" hidden><iframe id="db-frame" title="Databases" sandbox="allow-scripts"></iframe></div>
+    </div>
+  </section>
+</main>
+<script type="module" src="fn.js"></script>
+</body>
+</html>

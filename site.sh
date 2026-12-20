@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Stage the whole site into _site/, as GitHub Pages serves it: the landing
 # page (site/) at the root, the Kubernetes course at /kubernetes/ and the
-# playgrounds at /playground/. Run kubernetes/build.sh first.
+# playgrounds at /playground/ and the functions course at /functions/. Run kubernetes/build.sh first.
 #   ./site.sh [version]     stage (version: the cache-busting stamp, default "dev")
 #   ./site.sh serve         stage, then serve on http://localhost:8000
 set -euo pipefail
 cd "$(dirname "$0")"
-rm -rf _site && mkdir -p _site/kubernetes _site/playground
+rm -rf _site && mkdir -p _site/kubernetes _site/playground _site/functions/lib
 cp site/* _site/
 (cd kubernetes/web && cp *.html *.js *.css *.wasm *.img.gz ../../_site/kubernetes/ && cp -r kube ../../_site/kubernetes/)
 cp playground/*.html playground/*.css playground/*.js _site/playground/
+cp functions/*.html functions/*.css functions/*.js _site/functions/ && cp functions/lib/* _site/functions/lib/
 # Pages caches every file for 10 minutes: version each reference so a
 # browser never mixes a new page with old modules.
 if [[ "${1:-dev}" == serve ]]; then
