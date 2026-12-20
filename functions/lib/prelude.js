@@ -3,8 +3,8 @@
 // (core/guest/linux/jsrt/src/prelude.js) and of a Cloudflare Worker's:
 // Headers, Request, Response, URL, URLSearchParams, TextEncoder,
 // TextDecoder, setTimeout, crypto.randomUUID; `call` for the tenant's
-// other functions; env.DB and env.DATABASES for its databases, env.DOCS
-// for collections of JSON documents in them.
+// other functions; env.TABLES, env.SINGLETONS, env.DB and env.DATABASES
+// for its databases' tables of records and singletons.
 //
 // What a binding asks of the platform is written to a device file
 // (/dev/lab/db, /dev/lab/call) and the answer read back, at once.
@@ -267,205 +267,45 @@ async function fetch() {
   throw new TypeError("fetch: the course's functions make no outgoing requests: use call() for another function");
 }
 
-// ---- DB: the function's SQL databases, in the shape of a D1 binding -------
+// ---- DB: the function's databases (Lab's jsrt prelude, main 6c49e24, its
+// transport the page's): tables of records and singletons.
+// A call that failed: kind ("refused": its own error, nothing kept;
+// "retry": certainly not applied; "unknown": maybe applied), and from
+// the db task its code (LAB_NOT_FOUND, LAB_INVALID, ...: stable, to
+// match on), the batch's call it failed on (from 1) and a hint, which
+// the message ends with too.
 class DbError extends Error {
   constructor(message, kind, j = {}) {
     super(j.hint ? `${message}. Hint: ${j.hint}` : message);
-    this.name = "DbError"; this.kind = kind; this.retryable = kind === "retry";
-    this.code = j.code; this.statement = j.statement; this.hint = j.hint;
-  }
-}
-function dbParam(v) {
-  if (v === null || v === undefined) return null;
-  if (typeof v === "boolean") return v ? 1 : 0;
-  if (typeof v === "number") { if (!Number.isFinite(v)) throw new TypeError("db: a parameter is a finite number"); return v; }
-  if (typeof v === "bigint") return Number(v);
-  if (typeof v === "string") return v;
-  if (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) return { blob: b64(toBytes(v)) };
-  throw new TypeError(`db: a parameter is null, a number, a string, a boolean or bytes, not ${typeof v}`);
-}
-const dbValue = (v) => (v !== null && typeof v === "object" && typeof v.blob === "string" ? unb64(v.blob) : v);
-function dbCall(stmts, db) {
-  const req = { batch: stmts.map((s) => (s.docs ? s.docs : s.exec ? { sql: s.sql, exec: true } : { sql: s.sql, params: s.params })) };
-  if (db !== undefined) req.db = db;
-  const t0 = Date.now();
-  const r = down(exchange("/dev/lab/db", wire("POST", "/", [["content-type", "application/json"]], enc.encode(JSON.stringify(req)))));
-  const j = JSON.parse(dec.decode(r.body));
-  if (j.results) { const ms = Date.now() - t0; return j.results.map((x) => ({ x, ms })); }
-  throw new DbError(`db: ${j.error}`, j.kind, j);
-}
-function dbResult({ x, ms }) {
-  const results = x.rows.map((row) => { const o = {}; x.columns.forEach((c, i) => { o[c] = dbValue(row[i]); }); return o; });
-  return { success: true, results, meta: { changes: x.changes, last_row_id: x.last_row_id, changed_db: x.changes > 0, duration: ms, rows_read: x.rows.length, rows_written: x.changes } };
-}
-class PreparedStatement {
-  constructor(sql, params, db) {
-    if (typeof sql !== "string" || sql.length === 0) throw new TypeError("db: prepare takes the statement's SQL, a non-empty string");
-    this.sql = sql; this.params = params; this.db = db;
-  }
-  bind(...values) { return new PreparedStatement(this.sql, values.map(dbParam), this.db); }
-  async all() { return dbResult(dbCall([this], this.db)[0]); }
-  async run() { return this.all(); }
-  async first(column) {
-    const r = dbCall([this], this.db)[0].x;
-    if (r.rows.length === 0) return null;
-    if (column !== undefined) {
-      const i = r.columns.indexOf(column);
-      if (i < 0) throw new DbError(`db: no column ${column}`, "sql");
-      return dbValue(r.rows[0][i]);
-    }
-    return dbResult({ x: { ...r, rows: [r.rows[0]] }, ms: 0 }).results[0];
-  }
-  async raw(opts = {}) {
-    const r = dbCall([this], this.db)[0].x;
-    const rows = r.rows.map((row) => row.map(dbValue));
-    return opts.columnNames ? [r.columns, ...rows] : rows;
+    this.name = "DbError";
+    this.kind = kind;
+    this.retryable = kind === "retry";
+    this.code = j.code;
+    this.statement = j.statement;
+    this.hint = j.hint;
   }
 }
 const dbs = new Map();
+// One database's binding: `name` undefined for the function's first.
 function database(name) {
   if (name !== undefined && (typeof name !== "string" || !/^[a-z0-9-]{1,64}$/.test(name))) throw new TypeError("db: a database's name is 1 to 64 of a-z, 0-9 and -");
   if (dbs.has(name)) return dbs.get(name);
   const d = Object.freeze({
-    prepare(sql) { return new PreparedStatement(sql, [], name); },
-    async batch(stmts) {
-      if (!Array.isArray(stmts) || stmts.length === 0) throw new TypeError("db: batch takes a non-empty array of prepared statements");
-      for (const s of stmts) {
-        if (!(s instanceof PreparedStatement)) throw new TypeError("db: batch takes prepared statements (DB.prepare)");
-        if (s.db !== name) throw new TypeError("db: a batch's statements are all prepared on the database it runs on");
-      }
-      return dbCall(stmts, name).map(dbResult);
-    },
-    async exec(sql) {
-      if (typeof sql !== "string" || sql.trim().length === 0) throw new TypeError("db: exec takes SQL text, a non-empty string");
-      const o = dbCall([{ sql, exec: true }], name)[0];
-      return { count: o.x.count, duration: o.ms };
-    },
     database,
-    collection(c) { return collection(name, c); },
-    docsSql(q, ...p) { return docsSql(name, q, ...p); },
     // A table of records in this database, and calls on several at once.
     table(t) { return table(name, t); },
     transaction(calls) { return transaction(name, calls); },
-    // Its singletons.
+    // Its singletons (below).
     get singletons() { return singletons(name); },
   });
   dbs.set(name, d);
   return d;
 }
 const DB = database(undefined);
-const DATABASES = new Proxy(Object.freeze(Object.create(null)), { get(_, k) { return typeof k === "string" ? database(k) : undefined; } });
+const DATABASES = new Proxy(Object.freeze(Object.create(null)), {
+  get(_, k) { return typeof k === "string" ? database(k) : undefined; },
+});
 
-// ---- Collections of JSON documents, in the shape of MongoDB's driver ------
-// (Lab's jsrt prelude): env.DOCS.users (the function's first database), or
-// env.DATABASES.shop.collection("orders"). A collection is made on its
-// first write; each call is one database call, kept by Lab's native
-// document store (here: docstore.wasm, the same code).
-function docsKeys(k, what) {
-  // {age: -1, name: 1} (in its order), "age", or [["age", -1], ...].
-  if (typeof k === "string") return [[k, 1]];
-  if (Array.isArray(k)) return k.map((p) => (Array.isArray(p) ? p : [p, 1]));
-  if (k !== null && typeof k === "object") return Object.entries(k);
-  throw new TypeError(`db: ${what} is {field: 1 or -1, ...}`);
-}
-function docsFilter(f) {
-  if (f === undefined || f === null) return {};
-  if (typeof f !== "object" || Array.isArray(f)) throw new TypeError("db: a filter is an object: {} for every document, {age: 36}, {age: {$gt: 30}}");
-  return f;
-}
-function docsText(d, what) {
-  if (d === null || typeof d !== "object" || Array.isArray(d)) throw new TypeError(`db: ${what} is an object`);
-  return JSON.stringify(d);
-}
-// A row of a find: [_id, the document's JSON text without its _id].
-const docOf = (row) => Object.assign({ _id: row[0] }, JSON.parse(row[1]));
-class Cursor {
-  constructor(c, filter, o) { this.c = c; this.filter = docsFilter(filter); this.o = { ...o }; }
-  sort(k) { this.o.sort = k; return this; }
-  skip(n) { this.o.skip = n; return this; }
-  limit(n) { this.o.limit = n; return this; }
-  async toArray() {
-    const e = { docs: this.c.name, find: this.filter };
-    if (this.o.sort !== undefined) e.sort = docsKeys(this.o.sort, "sort");
-    if (this.o.skip) e.skip = this.o.skip;
-    if (this.o.limit) e.limit = this.o.limit;
-    return this.c.call(e).rows.map(docOf);
-  }
-  async *[Symbol.asyncIterator]() { for (const d of await this.toArray()) yield d; }
-}
-class Collection {
-  constructor(db, name) {
-    if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name)) throw new TypeError("db: a collection's name is a letter or _, then letters, digits and _ (at most 64)");
-    this.db = db;
-    this.name = name;
-  }
-  call(e) { return dbCall([{ docs: e }], this.db)[0].x; }
-  async insertOne(doc) {
-    const x = this.call({ docs: this.name, insert: `[${docsText(doc, "a document")}]` });
-    return { acknowledged: true, insertedId: x.rows[0][0] };
-  }
-  async insertMany(docs) {
-    if (!Array.isArray(docs) || docs.length === 0) throw new TypeError("db: insertMany takes a non-empty array of documents");
-    const x = this.call({ docs: this.name, insert: `[${docs.map((d) => docsText(d, "a document")).join(",")}]` });
-    return { acknowledged: true, insertedCount: x.rows.length, insertedIds: Object.fromEntries(x.rows.map((r, i) => [i, r[0]])) };
-  }
-  find(filter, options = {}) { return new Cursor(this, filter, options); }
-  async findOne(filter, options = {}) {
-    const r = await new Cursor(this, filter, { ...options, limit: 1 }).toArray();
-    return r.length ? r[0] : null;
-  }
-  async countDocuments(filter) { return this.call({ docs: this.name, count: docsFilter(filter) }).rows[0][0]; }
-  async update(filter, update, options, many) {
-    if (update === null || typeof update !== "object" || Array.isArray(update)) throw new TypeError("db: an update is an object of operators: {$set: {...}}");
-    return updated(this.call({ docs: this.name, update: docsFilter(filter), with: update, many, upsert: !!(options && options.upsert) }));
-  }
-  updateOne(filter, update, options) { return this.update(filter, update, options, false); }
-  updateMany(filter, update, options) { return this.update(filter, update, options, true); }
-  async replaceOne(filter, doc, options) {
-    return updated(this.call({ docs: this.name, replace: docsFilter(filter), with: docsText(doc, "a document"), upsert: !!(options && options.upsert) }));
-  }
-  async deleteOne(filter) { return { acknowledged: true, deletedCount: this.call({ docs: this.name, delete: docsFilter(filter), many: false }).rows[0][0] }; }
-  async deleteMany(filter) { return { acknowledged: true, deletedCount: this.call({ docs: this.name, delete: docsFilter(filter), many: true }).rows[0][0] }; }
-  // The index's name, as MongoDB makes it (age_1).
-  async createIndex(keys, options = {}) { return this.call({ docs: this.name, index: docsKeys(keys, "an index"), unique: !!options.unique }).rows[0][0]; }
-  async dropIndex(name) { return this.call({ docs: this.name, drop_index: name }).rows[0][0] === 1; }
-  async drop() { return this.call({ docs: this.name, drop: true }).rows[0][0] === 1; }
-}
-function updated(x) {
-  const [matched, modified, id] = x.rows[0];
-  return { acknowledged: true, matchedCount: matched, modifiedCount: modified, upsertedCount: id === null ? 0 : 1, upsertedId: id };
-}
-const colls = new Map();
-function collection(db, name) {
-  const k = `${db === undefined ? "" : db}/${name}`;
-  if (!colls.has(k)) colls.set(k, new Collection(db, name));
-  return colls.get(k);
-}
-// SQL over a database's collections (a PROTOTYPE, in the course only: its
-// name may change): env.DOCS.sql("SELECT title FROM books WHERE year > ?",
-// 2000), a read-only SELECT on one collection, its columns field paths.
-// An array of row objects; for SELECT *, the documents.
-async function docsSql(db, sql, ...params) {
-  if (typeof sql !== "string" || !sql.trim()) throw new TypeError("db: sql takes a SELECT, a non-empty string");
-  const x = dbCall([{ docs: { docs_sql: sql, params: params.map(dbParam) } }], db)[0].x;
-  return x.rows.map((row) => {
-    if (x.columns.length === 1 && x.columns[0] === "*") return row[0];
-    const o = {};
-    x.columns.forEach((c, i) => { o[c] = dbValue(row[i]); });
-    return o;
-  });
-}
-const DOCS = new Proxy(Object.freeze(Object.create(null)), { get(_, k) { return k === "sql" ? (q, ...p) => docsSql(undefined, q, ...p) : typeof k === "string" ? collection(undefined, k) : undefined; } });
-
-// console.log of objects as a Worker's console shows them.
-const show = (v) => (typeof v === "string" ? v : v instanceof Error ? `${v.name}: ${v.message}` : (() => { try { return JSON.stringify(v, (k, x) => (typeof x === "bigint" ? `${x}n` : x instanceof Uint8Array ? `Uint8Array(${x.length})` : x)) ?? String(v); } catch { return String(v); } })());
-const line = (args) => args.map(show).join(" ") + "\n";
-const console = {
-  log: (...a) => std.out.puts(line(a)), info: (...a) => std.out.puts(line(a)), debug: (...a) => std.out.puts(line(a)),
-  warn: (...a) => std.err.puts(line(a)), error: (...a) => std.err.puts(line(a)),
-};
-
-// From Lab PR 402's jsrt prelude, its transport the page's.
 // ---- Tables of records (DOCSTORE.md, "The API"), in the shape of
 // Airtable's API and its JS client: env.TABLES.Tasks (the function's
 // first database), or env.DATABASES.shop.table("Tasks"). Each call is
@@ -628,10 +468,19 @@ function singletons(db) {
   });
 }
 const SINGLETONS = singletons(undefined);
+
+// console.log of objects as a Worker's console shows them.
+const show = (v) => (typeof v === "string" ? v : v instanceof Error ? `${v.name}: ${v.message}` : (() => { try { return JSON.stringify(v, (k, x) => (typeof x === "bigint" ? `${x}n` : x instanceof Uint8Array ? `Uint8Array(${x.length})` : x)) ?? String(v); } catch { return String(v); } })());
+const line = (args) => args.map(show).join(" ") + "\n";
+const console = {
+  log: (...a) => std.out.puts(line(a)), info: (...a) => std.out.puts(line(a)), debug: (...a) => std.out.puts(line(a)),
+  warn: (...a) => std.err.puts(line(a)), error: (...a) => std.err.puts(line(a)),
+};
+
 export function makeEnv() {
-  return Object.freeze(Object.assign(Object.create(null), { DB, DATABASES, DOCS, TABLES, SINGLETONS }));
+  return Object.freeze(Object.assign(Object.create(null), { DB, DATABASES, TABLES, SINGLETONS }));
 }
 
-Object.assign(globalThis, { TextEncoder, TextDecoder, URL, URLSearchParams, Headers, Request, Response, setTimeout, clearTimeout, crypto, console, call, fetch, DB, DATABASES, DOCS, DbError });
+Object.assign(globalThis, { TextEncoder, TextDecoder, URL, URLSearchParams, Headers, Request, Response, setTimeout, clearTimeout, crypto, console, call, fetch, DB, DATABASES, DbError });
 export const env = makeEnv();
 export { b64, unb64, dec };

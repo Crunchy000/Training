@@ -126,6 +126,18 @@ pub fn is_rest(target: &str) -> bool {
     target.starts_with("/v0/") || is_singleton(target)
 }
 
+/// The database a target names: its base (`None`: `_`, the function's
+/// own).
+pub fn base(target: &str) -> Result<Option<String>, Fail> {
+    let path = target.split_once('?').map_or(target, |(p, _)| p);
+    let rest = path.strip_prefix("/v0/").or_else(|| path.strip_prefix("/singleton/")).ok_or_else(|| bad("a target is /v0/BASE/... or /singleton/BASE/..."))?;
+    match unescape(rest.split('/').next().unwrap_or(""))?.as_str() {
+        "" => Err(bad("a target names its database: /v0/BASE/... (BASE _ for the function's own)")),
+        "_" => Ok(None),
+        b => Ok(Some(b.to_string())),
+    }
+}
+
 /// Whether a target is a singleton's.
 pub fn is_singleton(target: &str) -> bool {
     target.starts_with("/singleton/")
@@ -193,8 +205,8 @@ pub fn parse(method: &str, target: &str, body: &[u8]) -> Result<Call, Fail> {
         ("POST", 2, _) if segs[1] == "batch" => {
             let b = body_json()?;
             let calls = b.get("calls").and_then(|c| c.as_array()).ok_or_else(|| bad("a batch is {\"calls\": [...]}"))?;
-            if calls.is_empty() || calls.len() > crate::wire::MAX_STATEMENTS {
-                return Err(Fail::new("LAB_TOO_BIG", format!("a batch holds 1 to {} calls", crate::wire::MAX_STATEMENTS)));
+            if calls.is_empty() || calls.len() > crate::wire::MAX_CALLS {
+                return Err(Fail::new("LAB_TOO_BIG", format!("a batch holds 1 to {} calls", crate::wire::MAX_CALLS)));
             }
             one(calls.clone(), Shape::Batch)
         }
@@ -310,6 +322,10 @@ mod tests {
         for (m, t, b) in [("POST", "/singleton/_/counter", "{}"), ("PUT", "/singleton/_/c/n", "{}"), ("POST", "/singleton/_/c/n", ""), ("POST", "/singleton/_/c/n", r#"{"op": "add", "answer": 1}"#)] {
             assert!(parse_singleton(m, t, b.as_bytes()).is_err(), "{m} {t} {b}");
         }
+        assert_eq!(base("/singleton/shop/c/n").unwrap().as_deref(), Some("shop"));
+        assert_eq!(base("/v0/_/T?x=1").unwrap(), None);
+        assert_eq!(base("/v0/a%20b/T").unwrap().as_deref(), Some("a b"));
+        assert!(base("/v0//T").is_err() && base("/x/_/T").is_err());
         assert!(is_rest("/singleton/_/c/n") && is_singleton("/singleton/_/c/n") && !is_singleton("/v0/_/T"));
     }
 

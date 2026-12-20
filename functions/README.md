@@ -15,30 +15,26 @@ between functions", "Databases"), simulated in the browser. Six lessons, each in
    `lab_db.counter`, ...)
 6. Singletons: state (`get(kind, name).apply` with `when`), rooms and locks
 
-Tables and singletons follow Lab PR 402 (`core/DOCSTORE.md`, "The API" and
+Tables and singletons follow Lab main (PR 402, which also took SQL out of
+Lab) (`core/DOCSTORE.md`, "The API" and
 "Singletons"): each call is a REST request on the db link
 (`/v0/BASE/TABLE[/RECORD]`, `/v0/BASE/batch`, `/singleton/BASE/KIND/NAME`),
 parsed by the db task's own `rest.rs` and run on Lab's native document
 store (`docstore/`, below), as on Lab. `lib/prelude.js` and `lib/lab_db.py`
-carry PR 402's bindings, with only their transport changed.
+are Lab's (main 6c49e24), with only their transport changed.
 
-Set aside, kept in `lessons.js` with `hidden: true` (delete that line to
-bring one back):
-
-* the SQLite lessons (a function's own database, a to-do API, batches,
-  shared D1-style databases, chat rooms), still checked in Node;
-* Documents: MongoDB-style collections (`env.DOCS`), replaced by tables
-  (still run on the native store, and checked in Node);
-* SQL over documents (`docsql.js`), on hold while Lab's SQL API is; its
-  engine follows Lab's preview shape (`sql(text, [values], { scan })` ->
-  `{ columns, rows, plan }`) but reads SQLite tables, so it does not see
-  the native store's collections; its lesson isn't updated or checked.
+Set aside, kept in `lessons.js` with `hidden: true`: the SQLite lessons
+(a function's own database, a to-do API, batches, shared D1-style
+databases, chat rooms), MongoDB-style documents, and SQL over documents
+(`docsql.js`, on hold). Lab has none of those APIs any more (no SQL, no
+collections), so neither does the page: they would need rewriting to
+come back.
 
 Requests go through a browser (the Kubernetes course's, `../kubernetes/web/kube/browser.js`)
 with a method and a body for APIs; JSON answers are pretty-printed and fold,
 with a Raw view and the response headers. The Log tab shows what each
 function printed, the calls it made and each database call; the Databases
-tab shows each collection's documents and each durable object's state.
+tab shows each table's records and each singleton's state.
 
 ## How it works
 
@@ -46,31 +42,29 @@ tab shows each collection's documents and each durable object's state.
   (`python.wasm`) or QuickJS (`qjs.wasm`), synchronously, in a worker
   (`worker.js`). The function's files are at `/app`, the runtime at `/lab`.
 * What a function asks of the platform it writes to a device file and reads
-  the answer back: `/dev/lab/db` (a batch of SQL, answered as Lab's db task
-  answers), `/dev/lab/call` (an HTTP request for another function, run in
+  the answer back: `/dev/lab/db` (the db link: a table's or a singleton's
+  REST call, answered as Lab's db task answers), `/dev/lab/call` (an HTTP request for another function, run in
   the same worker), `/dev/lab/respond`.
 * `lib/wasi_http.py` and `lib/lab_db.py` are Lab's own, with only their
   transport changed; `lib/prelude.js` gives JavaScript the same bindings in
-  the shape of Lab's jsrt prelude and a Cloudflare Worker's (`env.DB`,
-  `env.DATABASES.NAME`, `call`, `Request`, `Response`, `URL`, ...).
-* Documents and durable objects are kept in Lab's native document store:
+  the shape of Lab's jsrt prelude and a Cloudflare Worker's (`env.TABLES`,
+  `env.SINGLETONS`, `env.DATABASES.NAME`, `call`, `Request`, `Response`,
+  `URL`, ...).
+* Tables and singletons are kept in Lab's native document store:
   `docstore/lab/` is Lab's `core/guest/linux/docstore` crate, its source
-  unchanged (`docstore/update.sh LAB` copies it, with the verified
-  `dockeys.rs` and `sha256.rs` it takes from Lab's `core/src/`), and
-  `docstore/src/lib.rs` runs it on the crate's in-memory `Bucket` (an S3
+  unchanged, with the db task's `rest.rs`, `native.rs`, `wire.rs` and
+  `fail.rs` (`docstore/update.sh LAB` copies them, and the verified
+  `dockeys.rs` and `sha256.rs` the store takes from Lab's `core/src/`).
+  `docstore/src/lib.rs` runs them on the crate's in-memory `Bucket` (an S3
   of the page's own), built to `docstore.wasm` (`docstore/build.sh`, Rust
-  with the `wasm32-unknown-unknown` target). So a collection is keys in a
-  log of commits and sorted runs, as on S3, not a table; a filter means
-  what it means on Lab and fails with the same code; and a batch that
-  mixes SQL and document calls is refused, as Lab's db task refuses it
-  (`LAB_MIXED`).
-* SQL (the set-aside lessons) runs on SQLite (sql.js, bundled by
-  `kubernetes/build.sh` into `sqlite.js` and `sqlite.wasm`).
-* What a request changed is saved to IndexedDB (each SQL database, and
-  the store's bucket under `docstore`), so the data outlives a reload;
-  "Clear this lesson's data" empties it. Rules as on Lab: a batch is one
-  transaction of 1 to 100 statements; `BEGIN`, `ATTACH` and a PRAGMA that
-  sets something are refused; 32 calls and 32 database calls a request.
+  with the `wasm32-unknown-unknown` target). So a REST call is parsed,
+  run and answered by Lab's own code: a record is keys in a log of
+  commits and sorted runs, as on S3, and an error has Lab's code.
+* What a request changed is saved to IndexedDB (the store's bucket,
+  under `docstore`), so the data outlives a reload;
+  "Clear this lesson's data" empties it. Rules as on Lab: a transaction is
+  1 to 100 calls, a write up to 10 records, a page up to 100; 32 calls and
+  32 database calls a request.
 * A request that runs over 15 seconds stops the worker; the next starts a
   new one with the databases as last saved.
 * Outgoing `fetch` and object storage are not simulated.

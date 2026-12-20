@@ -121,24 +121,16 @@ function logRequest(req, r, log, trace) {
   if (box.querySelector("p.muted")) box.replaceChildren();
   const u = new URL(req.url);
   const lines = [`<p class="req">${esc(req.method)} ${esc(u.host + u.pathname + u.search)} ${r ? `<span class="s${String(r.status)[0]}">${r.status}</span> <span class="muted">${r.ms} ms</span>` : ""}</p>`];
-  // The calls and SQL, then what was printed (each tagged by function).
+  // The calls and database calls, then what was printed (each tagged by function).
   for (const t of trace) {
     if (t.kind === "call") lines.push(t.error ? `<p class="bad"><span class="fnn">${esc(t.fn)}</span> call ${esc(t.to)}: ${esc(t.error)}</p>` : `<p class="call"><span class="fnn">${esc(t.fn)}</span> → call ${esc(t.to)} ${esc(t.method)} ${esc(t.path)} <span class="s${String(t.status)[0]}">${t.status}</span> <span class="muted">${t.ms} ms</span></p>`);
-    else if (t.kind === "rest") {
+    else {
       // A table's or a singleton's call on the db link: METHOD /v0/..., its body, its answer.
       const tgt = (() => { try { return decodeURIComponent(t.what); } catch { return t.what; } })();
       const body = t.body ? ` <span class="muted">${esc(t.body.length > 200 ? t.body.slice(0, 200) + "…" : t.body)}</span>` : "";
       const n = t.answer?.records ? `${t.answer.records.length} record${t.answer.records.length === 1 ? "" : "s"}` : t.answer?.results ? `${t.answer.results.length} results` : JSON.stringify(t.answer ?? null).slice(0, 120);
       const res = t.error ? `<span class="bad">✗ ${esc(t.error)}</span>` : `<span class="s2">${t.status}</span> <span class="muted">${esc(n)} · ${t.ms} ms</span>`;
       lines.push(`<p class="sql"><span class="fnn">${esc(t.fn)}</span> db ${esc(tgt)}${t.own ? "" : ` <span class="muted">(${esc(t.db)})</span>`}${body} ${res}</p>`);
-    }
-    else if (t.kind === "do") lines.push(t.error ? `<p class="bad"><span class="fnn">${esc(t.fn)}</span> ${esc(t.what)}: ${esc(t.error)}</p>` : `<p class="call"><span class="fnn">${esc(t.fn)}</span> → ${esc(t.what)}(${esc(t.args.map((a) => JSON.stringify(a)).join(", "))}) <span class="muted">= ${esc(JSON.stringify(t.result).slice(0, 200))} · ${t.ms} ms</span></p>`);
-    else {
-      const one = (s, ps) => esc(s.trim().replace(/\s+/g, " ")) + (ps?.length ? ` <span class="muted">← ${esc(JSON.stringify(ps))}</span>` : "");
-      // A document call, then the SQL Lab made of it (muted, beneath it).
-      const what = t.sql.map((s, i) => one(s, t.params?.[i]) + (t.made?.[i] ?? []).map(([q, ps]) => `<br><span class="made">↳ ${one(q, ps)}</span>`).join("")).join("<br>");
-      const res = t.error ? `<span class="bad">✗ ${esc(t.error)}</span>` : `<span class="muted">${t.rows} row${t.rows === 1 ? "" : "s"}, ${t.changes} changed</span>`;
-      lines.push(`<p class="sql"><span class="fnn">${esc(t.fn)}</span> ${t.sql.length > 1 ? "batch" : "sql"} on ${esc(t.db)}${t.own ? " (its own)" : ""}: ${what} ${res}</p>`);
     }
   }
   for (const l of log) lines.push(`<p class="${l.stream === "err" ? "err" : "out"}"><span class="fnn">${esc(l.fn)}</span> ${esc(l.text)}</p>`);

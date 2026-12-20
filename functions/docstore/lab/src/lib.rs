@@ -2,15 +2,19 @@
 //!
 //! One sorted keyspace, shared by every tenant's databases on a log, kept
 //! as a log of numbered records (each put only if its number is free) and
-//! levels of sorted runs. MongoDB-style collections, secondary indexes and
-//! multi-document transactions on top, checked optimistically: any node
-//! may write, and a commit is refused if a newer record changed anything
-//! it read.
+//! levels of sorted runs. Documents, secondary indexes and multi-document
+//! transactions on top, checked optimistically: any node may write, and a
+//! commit is refused if a newer record changed anything it read; and on
+//! them the API, tables of records in the shape of Airtable's and
+//! singletons.
 //!
 //! * [`keys`]: where a tenant's database sits in the keyspace (the
 //!   verified `dockeys`), and order-preserving keys for documents and
 //!   index entries within it.
 //! * [`query`]: filters, updates, sorts and projections.
+//! * [`docs`]: documents in collections, the layer under the API.
+//! * [`tables`]: tables of records, the API (`db::rest` over REST).
+//! * [`objects`]: singletons, one state per kind and name.
 //!
 //! No I/O: the db task gives it a store and a clock ([`store::Env`]).
 
@@ -40,7 +44,6 @@ pub mod query;
 pub mod sst;
 pub mod store;
 pub mod tables;
-pub mod wire;
 
 /// What every module uses of `alloc`.
 pub(crate) mod prelude {

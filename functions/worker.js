@@ -4,22 +4,19 @@
 // a request runs too long (an endless loop), and starts a new one with
 // the databases as they were last saved.
 import { makePlatform } from "./platform.js";
-import initSqlJs from "../kubernetes/sqlite.js";
 
 const V = new URL(import.meta.url).search;
 const LIB = ["run.py", "wasi_http.py", "lab_db.py", "run.js", "prelude.js"];
 let platform = null;
 
 async function init({ programs, saved }) {
-  const sqlWasm = new URL("../kubernetes/" + "sqlite.wasm", import.meta.url).href;
-  // Lab's native document store (docstore/), for tables, singletons and documents.
+  // Lab's native document store (docstore/), for tables of records and singletons.
   const storeWasm = new URL("./" + "docstore.wasm", import.meta.url).href;
-  const [SQL, docstore, ...texts] = await Promise.all([
-    initSqlJs({ locateFile: () => sqlWasm }),
+  const [docstore, ...texts] = await Promise.all([
     WebAssembly.compileStreaming(fetch(storeWasm)),
     ...LIB.map(async (f) => { const r = await fetch(new URL(`./lib/${f}${V}`, import.meta.url)); if (!r.ok) throw new Error(`lib/${f}: ${r.status}`); return r.text(); }),
   ]);
-  platform = makePlatform({ programs: { ...programs, docstore }, SQL, lib: Object.fromEntries(LIB.map((f, i) => [f, texts[i]])), saved });
+  platform = makePlatform({ programs: { ...programs, docstore }, lib: Object.fromEntries(LIB.map((f, i) => [f, texts[i]])), saved });
 }
 
 onmessage = async ({ data: m }) => {

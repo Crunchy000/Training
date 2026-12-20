@@ -10,8 +10,8 @@ cd "$(dirname "$0")"
 rm -rf lab && mkdir -p lab/src lab/core
 cp "$lab"/core/guest/linux/docstore/src/*.rs lab/src/
 cp "$lab"/core/src/dockeys.rs "$lab"/core/src/sha256.rs lab/core/
-# And the db task's REST calls and errors (rest.rs, fail.rs), for lib.rs.
-mkdir -p lab/db && cp "$lab"/core/guest/linux/db/src/rest.rs "$lab"/core/guest/linux/db/src/fail.rs lab/db/
+# And the db task's REST calls, errors and answers (rest.rs, fail.rs, native.rs, wire.rs), for lib.rs.
+mkdir -p lab/db && cp "$lab"/core/guest/linux/db/src/{rest,fail,native,wire}.rs lab/db/
 sed -i 's|#\[path = "../../../../src/\([a-z0-9]*\.rs\)"\]|#[path = "../core/\1"]|' lab/src/lib.rs
 # Its Cargo.toml, without [workspace] (it is a dependency here).
 grep -v '^\[workspace\]$' "$lab"/core/guest/linux/docstore/Cargo.toml > lab/Cargo.toml
