@@ -2,7 +2,7 @@
 // run and change, in the order a beginner would meet the ideas.
 export const LANGS = {
   python: {
-    title: "Python", about: "CPython 3.12 with its standard library", wasm: "python.wasm", file: "/main.py", argv: ["python", "/main.py"], mode: "python", size: "25 MB",
+    title: "Python", about: "CPython 3.12 with its standard library", program: "python", file: "/main.py", argv: ["python", "/main.py"], mode: "python", size: "25 MB",
     lessons: [
       ["Hello", `# Press Run (or Ctrl/Cmd-Enter). Change the text and run it again.
 print("Hello, world!")
@@ -93,7 +93,7 @@ for line in lines:
     ],
   },
   ruby: {
-    title: "Ruby", about: "CRuby 3.4 (core classes; no standard library or gems)", wasm: "ruby.wasm", file: "/main.rb", argv: ["ruby", "--disable-gems", "/main.rb"], mode: "ruby", size: "25 MB",
+    title: "Ruby", about: "CRuby 3.4 with its standard library (no gems)", program: "ruby", file: "/main.rb", argv: ["ruby", "--disable-gems", "/main.rb"], mode: "ruby", size: "36 MB",
     lessons: [
       ["Hello", `# Press Run (or Ctrl/Cmd-Enter). Change the text and run it again.
 puts "Hello, world!"
@@ -168,6 +168,18 @@ rescue ArgumentError => e
   puts "error: #{e.message}"
 end
 `],
+      ["Standard library", `require "json"
+require "set"
+require "date"
+require "time"
+
+data = JSON.parse('{"langs": ["ruby", "python", "js"]}')
+puts JSON.pretty_generate(data)
+puts Set.new([3, 1, 3, 2]).sort.inspect
+puts Date.new(2026, 12, 25).strftime("%A %-d %B %Y")
+puts Time.at(0).utc.iso8601
+puts Math.sqrt(2).round(4)
+`],
       ["Input", `# Type lines in the Input box below, then Run.
 lines = STDIN.read.lines(chomp: true)
 puts "#{lines.size} lines"
@@ -176,7 +188,7 @@ lines.each { |line| puts line.reverse }
     ],
   },
   javascript: {
-    title: "JavaScript", about: "QuickJS-ng 0.18 (the language, plus print, console.log and the std and os modules; no DOM)", wasm: "qjs.wasm", file: "/main.js", argv: ["qjs", "--std", "/main.js"], mode: "javascript", size: "1.5 MB",
+    title: "JavaScript", about: "QuickJS-ng 0.18 (the language, plus print, console.log and the std and os modules; no DOM)", program: "qjs", file: "/main.js", argv: ["qjs", "--std", "/main.js"], mode: "javascript", size: "1.5 MB",
     lessons: [
       ["Hello", `// Press Run (or Ctrl/Cmd-Enter). Change the text and run it again.
 console.log("Hello, world!");

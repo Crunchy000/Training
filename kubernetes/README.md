@@ -29,7 +29,7 @@ manifests are parsed with js-yaml (pinned), so standard YAML works
 unchanged.
 
 **Real:** the programs in the containers. `python` is CPython 3.12, `ruby`
-is CRuby 3.4 and `qjs` is QuickJS-ng 0.18, each an unmodified prebuilt
+is CRuby 3.4 (with its standard library; no gems) and `qjs` is QuickJS-ng 0.18, each an unmodified prebuilt
 WASI 0.1 build compiled to WebAssembly, run by the browser itself. Their
 WASI calls (files, clock, stdin and stdout, environment) are answered by
 [`@bjorn3/browser_wasi_shim`](https://github.com/bjorn3/browser_wasi_shim)
@@ -62,7 +62,7 @@ no longer uses any of it.
 | `web/vfs.js` | The disk: one byte string per container, and its limits (64 MiB, 16 MiB a file, 4096 entries) |
 | `web/shell.js` | Pipes, redirects and quoting |
 | `web/term.js` | The terminal (xterm.js) and the disk saved in IndexedDB |
-| `fetch.sh` | Fetches `python.wasm`, `ruby.wasm` and `qjs.wasm` into `web/`, pinned by URL and SHA-256 (not committed) |
+| `fetch.sh`, `pack.mjs` | Fetch `python.wasm`, `ruby.wasm` and `qjs.wasm` into `web/`, pinned by URL and SHA-256, and pack Ruby's standard library into `web/ruby-lib.img.gz`, a disk image mounted read-only when ruby runs (none committed) |
 | `yaml.js`, `wasi-shim.js`, `editor.js`, `package.json` | The page's libraries (js-yaml, browser_wasi_shim, CodeMirror 6), pinned in `package-lock.json` and bundled into `web/` by `build.sh` |
 | `test/coreutils.mjs` | The coreutils, the shell, the disk limits and the three interpreters, under Node |
 | `test/kube.mjs`, `test/pip.mjs`, `test/kube-storage.mjs`, `test/kube-nodes.mjs`, `test/kube-course.mjs` | The lab under Node |

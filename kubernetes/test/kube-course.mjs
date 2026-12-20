@@ -3,20 +3,19 @@
 // checks must all be met; a stage's checks are not met before its work is
 // done; and the troubleshooting stage's broken app answers once its four
 // mistakes are fixed.
-// Usage: node test/kube-course.mjs [web/python.wasm web/ruby.wasm web/qjs.wasm]
+// Usage: node test/kube-course.mjs [web]
 import { readFileSync } from "node:fs";
-import { makeTasks } from "../web/host.js";
+import { makeTasks, loadProgram } from "../web/host.js";
 import { inlineNode } from "../web/kube/node.js";
 import { makeLab } from "../web/kube/cli.js";
 import { diskIo, SAMPLE_FILES, SAMPLE_DIRS } from "../web/kube/samples.js";
 import { WORKERS } from "../web/kube/cluster.js";
 import { STAGES, labState } from "../web/kube/course.js";
 
-const [pyP, rbP, qjsP] = process.argv.slice(2).length ? process.argv.slice(2) : ["web/python.wasm", "web/ruby.wasm", "web/qjs.wasm"];
+const web = process.argv[2] ?? "web";
 const enc = new TextEncoder(), dec = new TextDecoder();
-const files = { python: pyP, ruby: rbP, qjs: qjsP };
 const compiled = {};
-const bundles = (n) => (compiled[n] ??= WebAssembly.compile(readFileSync(files[n])));
+const bundles = (n) => (compiled[n] ??= loadProgram(n, (f) => readFileSync(`${web}/${f}`)));
 const sh = makeTasks(inlineNode("shell", bundles));
 const runners = Object.fromEntries(WORKERS.map((w) => [w, inlineNode(w, bundles)]));
 // The cluster's clock can be moved on (a CronJob's next minute).

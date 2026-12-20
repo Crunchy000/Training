@@ -3,6 +3,7 @@
 // (../kubernetes/: fetched on first use), run in a worker (worker.js) that
 // is stopped if a program runs longer than LIMIT_MS.
 import { LANGS } from "./lessons.js";
+import { loadProgram } from "../kubernetes/host.js";
 
 const RUNTIME = "../kubernetes/";
 const LIMIT_MS = 10_000, MAX_OUT = 200_000;
@@ -21,9 +22,7 @@ function program(name) {
   return (compiled[name] ??= (async () => {
     const L = LANGS[name];
     $("status").textContent = `fetching ${L.title} (${L.size}, first run only)…`;
-    const r = await fetch(RUNTIME + L.wasm);
-    if (!r.ok) throw new Error(`${L.wasm}: ${r.status}`);
-    return /wasm/.test(r.headers.get("content-type") ?? "") && WebAssembly.compileStreaming ? WebAssembly.compileStreaming(r) : WebAssembly.compile(await r.arrayBuffer());
+    return loadProgram(L.program, async (f) => { const r = await fetch(RUNTIME + f); if (!r.ok) throw new Error(`${f}: ${r.status}`); return r.arrayBuffer(); });
   })().catch((e) => { delete compiled[name]; throw e; }));
 }
 let worker = null, seq = 0, sent = new Set();
@@ -52,8 +51,8 @@ async function run() {
   const L = LANGS[lang], code = ed.text;
   save(lang, at, code);
   try {
-    const module = await program(lang);
-    if (!worker || !sent.has(lang)) { await call({ op: "program", name: lang, module }); sent.add(lang); }
+    const bundle = await program(lang);
+    if (!worker || !sent.has(lang)) { await call({ op: "program", name: lang, bundle }); sent.add(lang); }
     $("status").textContent = "running…";
     const t0 = performance.now();
     let timer;

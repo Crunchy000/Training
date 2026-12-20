@@ -3,7 +3,7 @@
 max-age=600, so a browser can mix a new index.html with old modules).
 
 Every relative reference to a .js or .css file gets ?v=<version> (the
-commit), and every .wasm gets ?v=<hash of its bytes>, so the large
+commit), and every .wasm and .img.gz gets ?v=<hash of its bytes>, so the large
 interpreters are fetched again only when they change.
 
   python3 stamp.py _site <version>
@@ -15,11 +15,11 @@ import sys
 
 site, version = pathlib.Path(sys.argv[1]), sys.argv[2][:12]
 binv = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()[:12]
-        for p in site.rglob("*.wasm")}
+        for p in site.rglob("*") if p.name.endswith((".wasm", ".img.gz"))}
 
 code = re.compile(r"""(["'])(\.\.?/(?:[\w-]+/)*[\w-]+\.(?:js|css))\1""")
 page = re.compile(r"""((?:src|href)=")((?!https?:|//)(?:[\w-]+/)*[\w-]+\.(?:js|css))(")""")
-binary = re.compile(r"""(["'])([\w-]+\.wasm)\1""")
+binary = re.compile(r"""(["'])([\w-]+\.(?:wasm|img\.gz))\1""")
 
 for p in list(site.rglob("*.js")) + list(site.rglob("*.html")):
     s = p.read_text()

@@ -6,16 +6,38 @@
 //   makeHost(bundles).run(argv, { stdin, disk, env }) -> { code, stdout, stderr, disk, trapped }
 //   makeHost(bundles).put(disk, path, data, append)   -> { err, disk }
 //
-// `bundles(name)` returns (a promise of) the compiled WebAssembly.Module
-// for "python", "ruby" or "qjs". Programs run in the caller's thread; the
-// page runs them in Web Workers (kube/node.js) so a time limit can stop one.
+// `bundles(name)` returns (a promise of) the program "python", "ruby" or
+// "qjs" as `loadProgram` makes it: { module, mounts }. Programs run in the
+// caller's thread; the page runs them in Web Workers (kube/node.js) so a
+// time limit can stop one.
 import { runWasm } from "./wasi.js";
 import { runApplet, APPLETS } from "./coreutils.js";
 import { putFile } from "./vfs.js";
 import { makeShell } from "./shell.js";
 
 const enc = new TextEncoder();
-export const PROGRAMS = { python: "python.wasm", ruby: "ruby.wasm", qjs: "qjs.wasm" };
+// Each program's files (beside the page): its WebAssembly binary and, for
+// Ruby, its standard library: a gzipped disk image mounted read-only at
+// `path` whenever ruby runs.
+export const PROGRAMS = {
+  python: { wasm: "python.wasm" },
+  ruby: { wasm: "ruby.wasm", lib: { file: "ruby-lib.img.gz", path: "usr/local/lib/ruby/3.4.0" } },
+  qjs: { wasm: "qjs.wasm" },
+};
+
+// Load a program: `read(file)` returns (a promise of) the file's bytes.
+// The result can be posted to a worker.
+export async function loadProgram(name, read) {
+  const p = PROGRAMS[name];
+  if (!p) throw new Error(`no such program: ${name}`);
+  const [wasm, lib] = await Promise.all([read(p.wasm), p.lib ? read(p.lib.file) : null]);
+  const mounts = [];
+  if (lib) {
+    const raw = new Response(new Blob([lib]).stream().pipeThrough(new DecompressionStream("gzip")));
+    mounts.push({ path: p.lib.path, image: new Uint8Array(await raw.arrayBuffer()) });
+  }
+  return { module: await WebAssembly.compile(wasm), mounts };
+}
 export { APPLETS };
 
 // The program a command name runs: "python", "ruby", "qjs", "coreutils" or null.
@@ -34,8 +56,8 @@ export function makeHost(bundles) {
       const prog = programOf(argv[0]);
       try {
         if (prog === "coreutils" || !prog) return await runApplet(argv, { stdin, disk, env: env ?? {} });
-        const mod = await bundles(prog);
-        return await runWasm(mod, argv, { stdin, disk, env: env ?? {} });
+        const { module, mounts } = await bundles(prog);
+        return await runWasm(module, argv, { stdin, disk, env: env ?? {}, mounts });
       } catch (e) {
         return { code: 134, stdout: new Uint8Array(), stderr: enc.encode(`${argv[0]}: ${e?.message ?? e}\n`), trapped: true, disk };
       }

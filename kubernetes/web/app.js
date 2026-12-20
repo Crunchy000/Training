@@ -5,7 +5,7 @@
 // WASI 0.1 builds, run by wasi.js), each fetched the first time it is
 // used. Commands run in a Web Worker that is stopped if one runs past its
 // time limit; the files are one disk image, saved in this browser.
-import { makeTasks, PROGRAMS } from "./host.js";
+import { makeTasks, loadProgram } from "./host.js";
 import { makeShell } from "./shell.js";
 import { makeConsole, diskGet, diskPut, wireWipe } from "./term.js";
 import { makeCourse } from "./kube/course.js";
@@ -31,7 +31,7 @@ commands: base64 basename cat comm cp cut date dirname echo env expr factor
   rg PATTERN [PATH] searches files (recursively), grep PATTERN FILE... too
 interpreters (prebuilt WASI 0.1 builds, compiled to WebAssembly, fetched on first use):
   python   CPython 3.12 with its standard library (25 MB): python -c '...', python f.py
-  ruby     CRuby 3.4, no standard library (25 MB): ruby -e '...', ruby f.rb
+  ruby     CRuby 3.4 with its standard library, no gems (36 MB): ruby -e '...', ruby f.rb
   qjs      QuickJS-ng 0.18 (1.5 MB), std and os as globals: qjs -e '...', qjs f.js
   pip      install, list, show, uninstall: pure-Python wheels from PyPI
 kubernetes lab (k8s/README.txt has a walkthrough):
@@ -391,9 +391,7 @@ try {
   const compiled = {};
   const bundles = (name) => (compiled[name] ??= (async () => {
     st("st-main", [b("loading"), tx(` · fetching ${name}…`)]);
-    const r = await fetch(PROGRAMS[name]);
-    if (!r.ok) throw new Error(`${PROGRAMS[name]}: ${r.status}`);
-    const m = await (WebAssembly.compileStreaming && /wasm/.test(r.headers.get("content-type") ?? "") ? WebAssembly.compileStreaming(r) : r.arrayBuffer().then((x) => WebAssembly.compile(x)));
+    const m = await loadProgram(name, async (f) => { const r = await fetch(f); if (!r.ok) throw new Error(`${f}: ${r.status}`); return r.arrayBuffer(); });
     st("st-main", [b("ready")]);
     return m;
   })().catch((e) => { delete compiled[name]; throw e; }));

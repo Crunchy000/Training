@@ -3,17 +3,17 @@
 // installed package imported in the container, a package built from a
 // source archive, a namespace package, and the errors. With PIP_LIVE=1 it
 // also installs Flask from the real PyPI and serves a request with it.
-// Usage: node test/pip.mjs [web/python.wasm web/ruby.wasm web/qjs.wasm]
+// Usage: node test/pip.mjs [web]
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { makeTasks } from "../web/host.js";
+import { makeTasks, loadProgram } from "../web/host.js";
 import { inlineNode } from "../web/kube/node.js";
 import { makeLab } from "../web/kube/cli.js";
 import { diskIo, SAMPLE_FILES } from "../web/kube/samples.js";
 import { WORKERS } from "../web/kube/cluster.js";
 import { pipConfig, parseVersion, satisfies, markerTrue, parseRequirement, zip, unzip, untgz, resolve } from "../web/kube/pip.js";
 
-const [pyP, rbP, qjsP] = process.argv.slice(2).length ? process.argv.slice(2) : ["web/python.wasm", "web/ruby.wasm", "web/qjs.wasm"];
+const web = process.argv[2] ?? "web";
 const enc = new TextEncoder(), dec = new TextDecoder();
 let bad = 0;
 function report(ok, what, detail = "") {
@@ -94,9 +94,8 @@ report(picked.map((p) => `${p.name}-${p.version}`).join(" ") === "labgreet-1.2.0
   "resolve: skips a compiled-only release, follows Requires-Dist (marker false: skipped), builds a source-only package", picked.map((p) => `${p.name}-${p.version}`).join(" "));
 
 // The lab: docker build with RUN pip install, run it.
-const files = { python: pyP, ruby: rbP, qjs: qjsP };
 const compiled = {};
-const bundles = (n) => (compiled[n] ??= WebAssembly.compile(readFileSync(files[n])));
+const bundles = (n) => (compiled[n] ??= loadProgram(n, (f) => readFileSync(`${web}/${f}`)));
 const sh = makeTasks(inlineNode("shell", bundles));
 const runners = Object.fromEntries(WORKERS.map((w) => [w, inlineNode(w, bundles)]));
 const lab = makeLab({ runners, buildNode: inlineNode("build", bundles), io: diskIo((a) => sh.exec(a)) });

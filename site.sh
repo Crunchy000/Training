@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 rm -rf _site && mkdir -p _site/kubernetes _site/playground
 cp site/* _site/
-(cd kubernetes/web && cp *.html *.js *.css *.wasm ../../_site/kubernetes/ && cp -r kube ../../_site/kubernetes/)
+(cd kubernetes/web && cp *.html *.js *.css *.wasm *.img.gz ../../_site/kubernetes/ && cp -r kube ../../_site/kubernetes/)
 cp playground/*.html playground/*.css playground/*.js _site/playground/
 # Pages caches every file for 10 minutes: version each reference so a
 # browser never mixes a new page with old modules.

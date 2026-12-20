@@ -6,8 +6,8 @@
 //   node.run(program, argv, { stdin, disk, env, limits }) -> { code, stdout, stderr, disk, trapped }
 //   node.put(disk, path, data, append) -> { err, disk }
 //
-// `bundles(name)` returns the compiled WebAssembly.Module for a program
-// ("python", "ruby", "qjs"), fetched and compiled once per page. The
+// `bundles(name)` returns a program ("python", "ruby", "qjs") as
+// ../host.js's loadProgram makes it, fetched and compiled once per page. The
 // coreutils need none: they are JavaScript (../coreutils.js).
 import { makeHost } from "../host.js";
 import { putFile } from "../vfs.js";
@@ -60,7 +60,7 @@ export function workerNode(name, bundles, { graceMs = 1000, onRestart = () => {}
   async function ensure(program) {
     if (!worker) start();
     if (program === "coreutils" || !program) return;
-    if (!loaded.has(program)) loaded.set(program, bundles(program).then((module) => call({ op: "program", name: program, module })));
+    if (!loaded.has(program)) loaded.set(program, bundles(program).then((bundle) => call({ op: "program", name: program, bundle })));
     await loaded.get(program);
   }
   async function send(program, msg, timeMs) {

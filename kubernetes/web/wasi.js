@@ -1,4 +1,5 @@
-// Run a WASI 0.1 program (python.wasm, ruby.wasm, qjs.wasm) on a disk.
+// Run a WASI 0.1 program (python.wasm, ruby.wasm, qjs.wasm) on a disk,
+// with read-only library files beside it (Ruby's standard library).
 //
 // The WASI calls are answered by @bjorn3/browser_wasi_shim (bundled into
 // wasi-shim.js by build.sh) over an in-memory copy of the disk: the
@@ -30,16 +31,53 @@ function toTree(fs) {
   };
   return build("");
 }
-function fromTree(root) {
+// `skip`: directories that are not the disk's (mounts, and the parents
+// made for them, which are kept only if the program put something there).
+function fromTree(root, skip = new Map()) {
   const fs = new Fs();
   const walk = (m, pre) => {
+    let n = 0;
     for (const [k, v] of m) {
-      const n = pre ? `${pre}/${k}` : k;
-      if (v instanceof Directory) { fs.m.set(n, { dir: true }); walk(v.contents, n); } else fs.m.set(n, { data: v.data });
+      const name = pre ? `${pre}/${k}` : k, how = skip.get(v);
+      if (how === "mount") continue;
+      if (v instanceof Directory) { const kids = walk(v.contents, name); if (how === "made" && !kids) continue; fs.m.set(name, { dir: true }); } else fs.m.set(name, { data: v.data });
+      n++;
     }
+    return n;
   };
   walk(root, "");
+  for (const [k, e] of [...fs.m]) if (e.dir && k) for (let p = k; p.includes("/");) { p = p.slice(0, p.lastIndexOf("/")); if (!fs.m.has(p)) fs.m.set(p, { dir: true }); }
   return fs;
+}
+
+// A program's read-only library files (Ruby's standard library): a disk
+// image turned into a tree once per thread and laid into every run's
+// files at `path`. It is not part of the disk, before or after.
+const mounted = new WeakMap();
+function mountTree(image) {
+  let t = mounted.get(image);
+  if (!t) {
+    const fs = new Fs(image);
+    const build = (n) => new Directory(new Map(fs.list(n).map((k) => { const c = n ? `${n}/${k}` : k; return [k, fs.isDir(c) ? build(c) : new File(fs.read(c), { readonly: true })]; })));
+    mounted.set(image, (t = build("")));
+  }
+  return t;
+}
+function addMounts(root, mounts) {
+  const skip = new Map();
+  for (const { path, image } of mounts) {
+    const parts = path.split("/").filter(Boolean), last = parts.pop();
+    let m = root, parent = null;
+    for (const p of parts) {
+      let d = m.get(p);
+      if (!(d instanceof Directory)) { d = new Directory(new Map()); d.parent = parent; m.set(p, d); skip.set(d, "made"); }
+      parent = d; m = d.contents;
+    }
+    const t = mountTree(image);
+    t.parent = parent;
+    m.set(last, t); skip.set(t, "mount");
+  }
+  return skip;
 }
 function overLimits(fs) {
   if (fs.m.size > LIMITS.entries) return `more than ${LIMITS.entries} files and directories`;
@@ -88,11 +126,13 @@ function pollOneoff(w) {
   };
 }
 
-// Run `module` with argv and env ({ K: V }) on `disk`, with `stdin`.
+// Run `module` with argv and env ({ K: V }) on `disk`, with `stdin` and
+// read-only `mounts` ([{ path, image }]).
 // Returns { code, stdout, stderr, disk, trapped }.
-export async function runWasm(module, argv, { stdin = new Uint8Array(), disk = null, env = {} } = {}) {
+export async function runWasm(module, argv, { stdin = new Uint8Array(), disk = null, env = {}, mounts = [] } = {}) {
   const out = [], err = [];
   const root = toTree(new Fs(disk));
+  const skip = addMounts(root, mounts);
   const fds = [
     new OpenFile(new File(stdin)),
     new ConsoleStdout((d) => out.push(d.slice())),
@@ -111,7 +151,7 @@ export async function runWasm(module, argv, { stdin = new Uint8Array(), disk = n
     err.push(enc.encode(`\n${argv[0]}: the program stopped (${e?.message ?? e})\n`));
   }
   if (trapped) return { code, stdout: cat(out), stderr: cat(err), disk, trapped };
-  const fs = fromTree(root);
+  const fs = fromTree(root, skip);
   const over = overLimits(fs);
   if (over) return { code: code || 1, stdout: cat(out), stderr: cat([...err, enc.encode(`${argv[0]}: disk full (${over}); its file changes were dropped\n`)]), disk };
   return { code, stdout: cat(out), stderr: cat(err), disk: fs.toDisk() };

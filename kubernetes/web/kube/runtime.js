@@ -25,7 +25,8 @@ const enc = new TextEncoder(), dec = new TextDecoder();
 
 // Applets whose non-option arguments are paths (resolved against WORKDIR).
 const PATH_APPLETS = new Set("base64 cat comm cp cut fold head ls mkdir mv nl od paste rm rmdir sort tac tail tee touch uniq wc".split(" "));
-// Extra arguments a program always gets: Ruby has no gems, and QuickJS's
+// Extra arguments a program always gets: Ruby runs without RubyGems
+// (its standard library is mounted, see ../host.js), and QuickJS's
 // std and os modules are globals (std.getenv, std.in, os.readdir...).
 export const BUNDLE_ARGS = { ruby: ["--disable-gems"], qjs: ["--std"] };
 export { APPLETS, programOf };
@@ -33,7 +34,7 @@ export { APPLETS, programOf };
 // Base images: what each provides. Their files are made by `baseDisk`.
 export const BASES = {
   python: { programs: ["python", "coreutils"], tags: ["3.12", "3.12-wasi", "latest"], env: { PYTHONUNBUFFERED: "1", PYTHONDONTWRITEBYTECODE: "1", PYTHON_VERSION: "3.12.0" }, cmd: ["python3"], about: "CPython 3.12 (WASI 0.1, with its standard library) and the lab's coreutils" },
-  ruby: { programs: ["ruby", "coreutils"], tags: ["3.4", "latest"], env: { RUBY_VERSION: "3.4" }, cmd: ["ruby", "-e", "puts RUBY_DESCRIPTION"], about: "CRuby 3.4 (WASI 0.1, no standard library) and the lab's coreutils" },
+  ruby: { programs: ["ruby", "coreutils"], tags: ["3.4", "latest"], env: { RUBY_VERSION: "3.4" }, cmd: ["ruby", "-e", "puts RUBY_DESCRIPTION"], about: "CRuby 3.4 (WASI 0.1, with its standard library, no gems) and the lab's coreutils" },
   quickjs: { programs: ["qjs", "coreutils"], tags: ["0.18", "latest"], env: { QJS_VERSION: "0.18.0" }, cmd: ["qjs", "-e", "print('QuickJS ' + (std.getenv('QJS_VERSION') ?? ''))"], about: "QuickJS-ng 0.18 (WASI 0.1; std and os as globals) and the lab's coreutils" },
   busybox: { programs: ["coreutils"], tags: ["latest"], env: {}, cmd: ["uname", "-a"], about: "the lab's coreutils" },
   scratch: { programs: [], tags: [], env: {}, cmd: [], about: "empty" },

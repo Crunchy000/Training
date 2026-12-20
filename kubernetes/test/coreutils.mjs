@@ -2,16 +2,15 @@
 // output the GNU ones give, the shell's pipes and redirects, the disk
 // limits, and the three WASI programs (python, ruby, qjs) reading and
 // writing the same disk.
-// Usage: node test/coreutils.mjs [web/python.wasm web/ruby.wasm web/qjs.wasm]
+// Usage: node test/coreutils.mjs [web]
 import { readFileSync } from "node:fs";
-import { makeTasks, makeHost } from "../web/host.js";
+import { makeTasks, makeHost, loadProgram } from "../web/host.js";
 import { inlineNode } from "../web/kube/node.js";
 import { Fs, LIMITS, putFile } from "../web/vfs.js";
 
-const [pyP, rbP, qjsP] = process.argv.slice(2).length ? process.argv.slice(2) : ["web/python.wasm", "web/ruby.wasm", "web/qjs.wasm"];
-const files = { python: pyP, ruby: rbP, qjs: qjsP };
+const web = process.argv[2] ?? "web";
 const compiled = {};
-const bundles = (n) => (compiled[n] ??= WebAssembly.compile(readFileSync(files[n])));
+const bundles = (n) => (compiled[n] ??= loadProgram(n, (f) => readFileSync(`${web}/${f}`)));
 const enc = new TextEncoder(), dec = new TextDecoder();
 const sh = makeTasks(inlineNode("shell", bundles));
 
@@ -103,6 +102,10 @@ report(c === 0 && /^py 3\.12\.\d+ \['b', 'f\.txt', 't', 'tee\.txt'\]\n$/.test(o)
 report(o === "written by python\n", "a file python wrote is on the disk for the next command", o + e);
 [o, e, c] = await run("ruby --disable-gems -e 'puts RUBY_VERSION; puts File.read(\"/a/from-py.txt\")'");
 report(c === 0 && /^3\.4\.\d+\nwritten by python\n$/.test(o), "ruby reads it", o + e);
+[o, e, c] = await run("ruby --disable-gems -e 'require \"json\"; require \"set\"; puts JSON.generate(Set[2, 1].sort); File.write(\"/a/rb.txt\", \"x\")'");
+report(c === 0 && o === "[1,2]\n", "ruby's standard library (json, set) is there", o + e);
+[o, e, c] = await run("ls /");
+report(o === "a\nhello.py\n", "the mounted library is not on the disk afterwards", o + e);
 [o, e, c] = await run("qjs --std -e 'print(std.loadFile(\"/a/from-py.txt\").trim(), 6 * 7)'");
 report(c === 0 && o === "written by python 42\n", "qjs reads it", o + e);
 [o, e, c] = await run("echo 'some input' | python -c 'import sys; print(sys.stdin.read().upper(), end=\"\")'");

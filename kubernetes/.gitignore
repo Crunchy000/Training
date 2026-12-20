@@ -2,6 +2,7 @@
 /node_modules/
 # Fetched by fetch.sh
 /web/*.wasm
+/web/*.img.gz
 # Bundled by build.sh
 /web/yaml.js
 /web/wasi-shim.js

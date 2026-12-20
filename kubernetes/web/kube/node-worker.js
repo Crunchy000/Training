@@ -12,7 +12,7 @@ const host = makeHost((name) => {
 onmessage = async ({ data: m }) => {
   try {
     if (m.op === "program") {
-      modules[m.name] = m.module instanceof WebAssembly.Module ? m.module : await WebAssembly.compile(m.module);
+      modules[m.name] = m.bundle;
       postMessage({ id: m.id, r: true });
     } else if (m.op === "run") {
       host.run(m.argv, { stdin: m.stdin, disk: m.disk, env: m.env })

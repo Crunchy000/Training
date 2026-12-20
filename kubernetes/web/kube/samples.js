@@ -110,7 +110,7 @@ EXPOSE 8080
 CMD ["python", "app.py"]
 `;
 
-const APP_RB = `# hello-rb: a tiny web app with no gems and no standard library.
+const APP_RB = `# hello-rb: a tiny web app with no gems.
 #
 # In the lab each request runs this file once as a task (CGI). Under real
 # Docker it serves HTTP itself with a TCPServer.
