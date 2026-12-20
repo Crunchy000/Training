@@ -1,0 +1,74 @@
+name: kubernetes
+# Build the Kubernetes course (kubernetes/), run its checks under Node and
+# in headless Chromium, and publish the site to GitHub Pages: site/ at the
+# root, the course at /kubernetes/. Pull requests build and test only.
+#
+# One-time setting: Settings > Pages > Build and deployment > Source:
+# "GitHub Actions".
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kubernetes-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Cache the interpreters (python.wasm, ruby.wasm, qjs.wasm)
+        uses: actions/cache@v4
+        with:
+          path: kubernetes/.cache
+          key: interpreters-${{ hashFiles('kubernetes/fetch.sh') }}
+      - name: Build, and the Node checks
+        working-directory: kubernetes
+        run: ./build.sh
+      - name: In a browser, the course page (three node workers)
+        working-directory: kubernetes
+        run: |
+          npm install --no-save --prefix /tmp/pw playwright@1.63.0
+          /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
+          NODE_PATH=/tmp/pw/node_modules node test/browser-kube.mjs
+      - name: Stage the site
+        run: |
+          mkdir -p _site/kubernetes
+          cp site/* _site/
+          (cd kubernetes/web && cp *.html *.js *.css *.wasm ../../_site/kubernetes/ && cp -r kube ../../_site/kubernetes/)
+          # Pages caches every file for 10 minutes: version each reference so a
+          # browser never mixes a new page with old modules.
+          python3 kubernetes/stamp.py _site/kubernetes "$GITHUB_SHA"
+          ls -lR _site
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
