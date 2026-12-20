@@ -116,6 +116,7 @@ export function makePlatform({ programs, lib, saved = {} }) {
   function lineOf(fn) {
     const parts = [fn.name, `tenant=${tenant}`, fn.lang === "python" ? "python" : "jsrt"];
     if (fn.calls?.length) parts.push(`call=${fn.calls.join(",")}`);
+    if (fn.vars && Object.keys(fn.vars).length) parts.push(`env=${fn.name}.env`);
     if (fn.db && fn.databases?.length) parts.push("db", `db=${fn.databases.join(",")}`);
     else if (fn.db) parts.push("db");
     else if (fn.databases?.length) parts.push(`db=${fn.databases.join(",")}`);
@@ -146,7 +147,10 @@ export function makePlatform({ programs, lib, saved = {} }) {
     const stdin = enc.encode(JSON.stringify({ method: req.method, path: req.path, headers: req.headers, body: b64(req.body), url: req.url }));
     const py = fn.lang === "python";
     const argv = py ? ["python", "-S", "/lab/run.py"] : ["qjs", "--std", "/lab/run.js"];
-    const w = new WASI(argv, ["HOME=/tmp", "PYTHONDONTWRITEBYTECODE=1", `LAB_FUNCTION=${fn.name}`], [new OpenFile(new File(stdin)), new ConsoleStdout(out), new ConsoleStdout(err), new PreopenDirectory("/", root)], { debug: false });
+    // Its environment (env= on its line): `vars`, named in LAB_VARS for JS's env.
+    const vars = Object.entries(fn.vars ?? {}).map(([k, v]) => `${k}=${v}`);
+    if (vars.length) vars.push(`LAB_VARS=${Object.keys(fn.vars).join(",")}`);
+    const w = new WASI(argv, ["HOME=/tmp", "PYTHONDONTWRITEBYTECODE=1", `LAB_FUNCTION=${fn.name}`, ...vars], [new OpenFile(new File(stdin)), new ConsoleStdout(out), new ConsoleStdout(err), new PreopenDirectory("/", root)], { debug: false });
     let code;
     try {
       const inst = new WebAssembly.Instance(py ? programs.python : programs.qjs, { wasi_snapshot_preview1: w.wasiImport });
@@ -246,6 +250,9 @@ export function makePlatform({ programs, lib, saved = {} }) {
         r = { status: 404, headers: [["content-type", "application/json"]], body: enc.encode(JSON.stringify({ error: `no function at ${u.host}`, functions: known })), ms: 0 };
       } else {
         const hs = headers.map(([k, v]) => [k.toLowerCase(), v]).filter(([k]) => k !== "host");
+        // http://USER:PASSWORD@NAME.lab.test/: Basic credentials, as curl -u sends them.
+        if (u.username && !hs.some(([k]) => k === "authorization")) hs.push(["authorization", `Basic ${btoa(`${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`)}`]);
+        u.username = ""; u.password = "";
         r = run(fn, { method: method.toUpperCase(), path: u.pathname + u.search, url: u.href, headers: [["host", u.host], ...hs, ...(body.length ? [["content-length", String(body.length)]] : [])], body }, ctx);
       }
       const save = {};

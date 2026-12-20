@@ -39,7 +39,7 @@ const lib = Object.fromEntries(readdirSync(join(site, "functions/lib")).map((f) 
 const fnsOf = (L, lang) => L.fns.map((f) => ({ ...f, lang, files: { ...(f[`${KEY[lang]}Files`] ?? {}), [FILE[lang]]: f[KEY[lang]] } }));
 const expectOf = (L) => EXPECT[L.id] ?? L.expect;   // an example's are in its example.json
 const langsOf = (L) => L.langs ?? ["python", "javascript"];
-const ask = (p, t) => p.request({ method: t.method ?? "GET", url: t.url, headers: t.body ? [["content-type", "application/json"]] : [], body: enc.encode(t.body ?? "") });
+const ask = (p, t) => p.request({ method: t.method ?? "GET", url: t.url, headers: t.body ? [["content-type", t.form ? "application/x-www-form-urlencoded" : "application/json"]] : [], body: enc.encode(t.body ?? "") });
 const text = (r) => dec.decode(r.body);
 let p = makePlatform({ programs, lib });
 for (const lang of ["python", "javascript"]) {
@@ -129,6 +129,13 @@ for (const lang of ["python", "javascript"]) {
     p.deploy("refund", [{ name: "r", lang: "javascript", db: true, files: { "app.js": `export default { async fetch(q, env) { const e = await env.TABLES.Events.create({ Left: 0 }); const t = await env.TABLES.Tickets.create({ Buyer: "ada" }); const refund = () => env.DB.transaction([{ table: "Tickets", delete: [t.id] }, { table: "Events", update: [{ id: e.id, increment: { Left: 1 } }] }]); await refund(); let code; try { await refund(); } catch (x) { code = x.code; } return Response.json({ code, left: (await env.TABLES.Events.find(e.id)).fields.Left }); } };` } }]);
     const r = JSON.parse(text(ask(p, { url: "http://r.lab.test/" })));
     report(r.code === "LAB_NOT_FOUND" && r.left === 1, "a refund done twice gives the seat back once", JSON.stringify(r));
+  }
+
+  {
+    // The Hono blog's needs: crypto.subtle.digest (SHA-256), env vars, Basic credentials from the address.
+    p.deploy("bits", [{ name: "d", lang: "javascript", vars: { GREETING: "hi" }, files: { "app.js": `export default { async fetch(r, env) { const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("abc")))].map((b) => b.toString(16).padStart(2, "0")).join(""); return Response.json({ h, g: env.GREETING, a: r.headers.get("authorization") }); } };` } }]);
+    const d = JSON.parse(text(ask(p, { url: "http://u:p%40ss@d.lab.test/" })));
+    report(d.h === "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" && d.g === "hi" && d.a === `Basic ${btoa("u:p@ss")}`, "crypto.subtle.digest is SHA-256; env= vars reach env; USER:PASSWORD@ is Basic auth", JSON.stringify(d));
   }
 
   // Saved tables and singletons come back; reset drops them.

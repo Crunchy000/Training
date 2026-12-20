@@ -14,7 +14,7 @@ Most of them also run in the browser, as lessons of the
 |---|---|---|---|---|
 | 1 | [Hit counter badge](hit-counter/) | Singletons: a counter for each page, a limiter for each visitor, an SVG answer | JS, Python | Yes |
 | 2 | [Link shortener](link-shortener/) | A table, filters, atomic `increment`, a slug claimed with a singleton, redirects | JS, Python | Yes |
-| 3 | Blog on Hono | A real app with a framework: routes, HTML templates, middleware, an admin area | JS | Coming next |
+| 3 | [Blog on Hono](blog-hono/) | A real app with a framework: routes, HTML templates, middleware, forms, an admin area behind Basic auth | JS | Yes |
 | 4 | Blog on Flask | The same blog in Python, through the WSGI adapter | Python | After Flask lands on Lab |
 | 5 | [Ticket booth](ticket-booth/) | Transactions, `increment` with `when`, never overselling | JS, Python | Yes |
 | 6 | Paste bin | Object storage for bodies, a table for the index | JS, Python | Planned |

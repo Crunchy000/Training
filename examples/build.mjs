@@ -10,10 +10,11 @@
 //   id, title, order      the lesson's id and title, and where it goes
 //   summary               the lesson's text (HTML), above a link to the write-up
 //   langs                 ["python", "javascript"] (default), or only one
-//   fns                   [{ name, dir, db, databases, calls, files }]: each
+//   fns                   [{ name, dir, db, databases, calls, vars, files }]: each
 //                         function's code is DIR/app.py and DIR/app.js (dir
 //                         defaults to "."); `files` names more files of the
-//                         function, beside app.js / app.py, by language
+//                         function, beside app.js / app.py, by language;
+//                         `vars` its environment (env= on its line)
 //   tries                 the requests to try, in order: { method, url, body }
 //   expect                the status each try answers (the course's checks)
 //   expectPage            the same in the page's browser, if it differs
@@ -36,7 +37,7 @@ for (const name of readdirSync(here).sort()) {
   const fns = ex.fns.map((f) => {
     const fdir = join(dir, f.dir ?? ".");
     const fn = { name: f.name };
-    for (const k of ["db", "databases", "calls"]) if (f[k] !== undefined) fn[k] = f[k];
+    for (const k of ["db", "databases", "calls", "vars"]) if (f[k] !== undefined) fn[k] = f[k];
     for (const lang of langs) {
       const p = join(fdir, FILE[lang]);
       if (!existsSync(p)) throw new Error(`${name}: ${f.name} has no ${FILE[lang]} (${p})`);

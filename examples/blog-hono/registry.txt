@@ -1,0 +1,8 @@
+# The tenant's line for the blog. `db` gives it its own database (the
+# tables Posts and Comments, and the comments' limiters); `env=` is a file
+# with ADMIN_USER=... and ADMIN_PASSWORD=... for the admin pages.
+blog tenant=20 key=KEY code=/app db env=/secrets/20/blog.env jsrt blog
+#
+# To share one database with the Flask blog, both lines say db=blog instead:
+# blog      tenant=20 key=KEY code=/app db=blog env=/secrets/20/blog.env jsrt blog
+# blog-py   tenant=20 key=KEY code=/app db=blog env=/secrets/20/blog.env python /app/app.py

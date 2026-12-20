@@ -79,7 +79,7 @@ function functions() {
   const L = LANGS[lang];
   // An example's function may have more files than app.py / app.js (a
   // framework, vendored): they are deployed beside it, as they are.
-  return LESSONS[at].fns.map((f, i) => ({ name: f.name, lang, db: !!f.db, databases: f.databases ?? [], calls: f.calls ?? [], files: { ...(f[`${L.key}Files`] ?? {}), [L.file]: srcOf(lang, at, i) } }));
+  return LESSONS[at].fns.map((f, i) => ({ name: f.name, lang, db: !!f.db, databases: f.databases ?? [], calls: f.calls ?? [], vars: f.vars ?? {}, files: { ...(f[`${L.key}Files`] ?? {}), [L.file]: srcOf(lang, at, i) } }));
 }
 async function deploy() {
   if (!worker) start();
@@ -160,6 +160,7 @@ function showFn(i, save = true) {
   for (const b of $("fn-tabs").children) b.setAttribute("aria-selected", String(+b.dataset.i === i));
   const parts = [f.name, `tenant=${tenant()}`, lang === "python" ? "python" : "jsrt"];
   if (f.calls?.length) parts.push(`call=${f.calls.join(",")}`);
+  if (f.vars) parts.push(`env=${f.name}.env`);
   if (f.db) parts.push("db");
   if (f.databases?.length) parts.push(`db=${f.databases.join(",")}`);
   $("line").textContent = parts.join(" ");
@@ -215,7 +216,8 @@ function open(l, i, push = true) {
 }
 const intro = () => `<!doctype html><meta http-equiv="Content-Security-Policy" content="${CSP}"><body style="font:15px/1.5 system-ui,sans-serif;margin:1.5rem;color:#333"><h2 style="margin:0 0 .5rem">${esc(LESSONS[at].title)}</h2><p>This browser sends its requests to the lesson's functions, running in this page. Pick one of the requests under <b>Try</b>, or type an address such as <code>${esc(LESSONS[at].tries[0].url)}</code>.</p>`;
 function tryIt(t) {
-  browser.open(t.url, t.method && t.method !== "GET" ? { method: t.method, body: t.body ?? "", json: true } : {});
+  // A try's body is JSON, or a form's fields with `form: true`.
+  browser.open(t.url, t.method && t.method !== "GET" ? { method: t.method, body: t.body ?? "", json: !t.form } : {});
 }
 // #LANG/N (the Nth lesson) or #LANG/ID (a lesson by its id: the examples' write-ups link to theirs).
 const fromHash = () => {

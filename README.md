@@ -22,8 +22,8 @@ and keep state in SQLite, with a browser that pretty-prints JSON. See
 
 The example apps (`examples/`) are small, complete apps on Lab's
 functions, each with a walkthrough: a hit counter badge, a link shortener
-and a ticket booth so far, in JavaScript and Python. Each also runs in the
-functions course page, as a lesson under Examples. See
+and a ticket booth in JavaScript and Python, and a blog on Hono. Each
+also runs in the functions course page, as a lesson under Examples. See
 [examples/README.md](examples/README.md).
 
 The playgrounds are short examples to read, run and change (`playground/lessons.js`),

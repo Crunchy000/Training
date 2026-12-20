@@ -72,6 +72,11 @@ tab shows each table's records and each singleton's state.
   32 database calls a request.
 * A request that runs over 15 seconds stops the worker; the next starts a
   new one with the databases as last saved.
+* A function may have an environment (`vars`, its line's `env=` file:
+  `env.NAME` in both languages) and more files than its `app.js` (the
+  Hono blog's `hono.js`). `http://USER:PASSWORD@NAME.lab.test/` sends
+  Basic credentials, as curl's `-u` does. `crypto.subtle.digest` has
+  SHA-256, which Hono's `basicAuth` uses.
 * Outgoing `fetch` and object storage are not simulated. A request for an
   address outside `*.lab.test` (where a redirect leads) gets a page saying
   where it would have gone.
