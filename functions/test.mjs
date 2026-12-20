@@ -253,6 +253,19 @@ for (const lang of ["python", "javascript"]) {
   }
 }
 {
+  // Each language lists its own examples; switching language on a blog opens the other blog.
+  const at = (id) => VISIBLE.findIndex((l) => l.id === id);
+  const listed = () => page.locator("#lessons li").allTextContents();
+  await page.evaluate((k) => window.__fn.open("python", k), at("ex-blog-flask"));
+  const py = await listed();
+  await page.click('.langs button[data-lang="javascript"]');
+  const js = await listed(), switched = await page.evaluate(() => location.hash);
+  await page.evaluate((k) => window.__fn.open("python", k, false), at("ex-blog-hono"));
+  const linked = await page.evaluate(() => location.hash);
+  report(py.includes("Blog on Flask") && !py.includes("Blog on Hono") && js.includes("Blog on Hono") && !js.includes("Blog on Flask") && py.includes("Paste bin") && js.includes("Paste bin") && switched === "#javascript/ex-blog-hono" && linked === "#javascript/ex-blog-hono",
+    "each language lists its own examples; switching language on a blog opens the other blog", JSON.stringify({ py, js, switched, linked }));
+}
+{
   await page.evaluate(() => window.__fn.open("python", 0));
   await tryAt(1);
   const tree = frame().locator(".tree");

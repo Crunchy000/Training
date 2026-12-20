@@ -15,6 +15,9 @@
 //   id, title, order      the lesson's id and title, and where it goes
 //   summary               the lesson's text (HTML), above a link to the write-up
 //   langs                 ["python", "javascript"] (default), or only one
+//   twin                  for an example in one language, the id of the
+//                         same app in the other (the page opens it when
+//                         the language is switched)
 //   fns                   [{ name, dir, db, databases, calls, fetch, obj,
 //                         tail, vars, files, packages }]: each function's
 //                         line (db, db=, call=, fetch=, obj=, tail=), `vars`
@@ -74,7 +77,7 @@ for (const name of readdirSync(here).sort()) {
   lessons.push({
     order: ex.order ?? 99,
     lesson: {
-      id: ex.id, title: ex.title, group: "Examples", langs,
+      id: ex.id, title: ex.title, group: "Examples", langs, ...(ex.twin ? { twin: ex.twin } : {}),
       text: `${ex.summary}\n<p class="readme"><a href="${readme}#readme" target="_blank" rel="noopener">Read the walkthrough</a>: the code explained, how to deploy it on Lab, and exercises.</p>`,
       readme, fns, tries: ex.tries, expect: ex.expect, ...(ex.expectPage ? { expectPage: ex.expectPage } : {}),
     },

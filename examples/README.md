@@ -8,7 +8,8 @@ code, shows how to deploy it on Lab, and ends with exercises.
 
 Most of them also run in the browser, as lessons of the
 [functions course](https://crunchy000.github.io/Training/functions/), under
-**Examples**.
+**Examples**, in the languages they're written in: the Flask blog is
+listed under Python and the Hono blog under JavaScript.
 
 | # | Example | What it shows | Languages | Runs in the course page |
 |---|---|---|---|---|

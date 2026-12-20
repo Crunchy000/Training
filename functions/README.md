@@ -17,7 +17,9 @@ between functions", "Databases"), simulated in the browser. Six lessons, each in
 
 After them come the **example apps** (`../examples/`, built into
 `examples.js` by `../examples/build.mjs`): each a small app with a
-walkthrough, run here as a lesson.
+walkthrough, run here as a lesson. Each language lists its own: the
+examples in both, and the blogs in theirs (Flask under Python, Hono under
+JavaScript). Switching language on a blog opens the other one.
 
 Tables and singletons follow Lab main (PR 402, which also took SQL out of
 Lab) (`core/DOCSTORE.md`, "The API" and

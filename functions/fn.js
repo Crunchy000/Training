@@ -190,22 +190,21 @@ function open(l, i, push = true) {
   keep();
   lang = LANGS[l] ? l : "python";
   at = Math.min(Math.max(0, i | 0), LESSONS.length - 1);
-  const L = LESSONS[at];
-  // An example written in one language only opens in that one.
-  const langs = L.langs ?? Object.keys(LANGS);
+  // An example in one language only (the blogs: Flask in Python, Hono in
+  // JavaScript) is listed in that language only. Asked for in the other
+  // (by switching language, or a link), it opens in its own language.
+  const langs = LESSONS[at].langs ?? Object.keys(LANGS);
   if (!langs.includes(lang)) lang = langs[0];
-  for (const b of document.querySelectorAll(".langs button")) {
-    b.setAttribute("aria-selected", String(b.dataset.lang === lang));
-    b.disabled = !langs.includes(b.dataset.lang);
-    b.title = b.disabled ? `This example is in ${LANGS[langs[0]].title} only` : "";
-  }
-  // The lessons, then the examples under a heading of their own.
-  $("lessons").replaceChildren(...LESSONS.flatMap((x, k) => {
+  const L = LESSONS[at];
+  for (const b of document.querySelectorAll(".langs button")) b.setAttribute("aria-selected", String(b.dataset.lang === lang));
+  // The lessons in this language, then the examples under a heading of their own.
+  const shown = LESSONS.map((x, k) => [x, k]).filter(([x]) => inLang(x, lang));
+  $("lessons").replaceChildren(...shown.flatMap(([x, k], n) => {
     const li = document.createElement("li"), b = document.createElement("button");
     b.type = "button"; b.textContent = x.title; b.dataset.i = k;
     if (k === at) b.setAttribute("aria-current", "true");
     li.append(b);
-    if (x.group && x.group !== LESSONS[k - 1]?.group) {
+    if (x.group && x.group !== shown[n - 1]?.[0].group) {
       const h = document.createElement("li");
       h.className = "group"; h.textContent = x.group;
       return [h, li];
@@ -230,7 +229,7 @@ function open(l, i, push = true) {
   fnAt = 0;
   showFn(0, false);
   document.title = `${L.title} · Functions, tables and singletons (${LANGS[lang].title})`;
-  if (push) history.replaceState(null, "", `#${lang}/${L.group ? L.id : at + 1}`);
+  if (push || lang !== l) history.replaceState(null, "", `#${lang}/${L.group ? L.id : at + 1}`);
   if (browser) { browser.show(intro()); document.querySelector("#browser .br-url input").value = L.tries[0].url; }
   if (!$("p-db").hidden) showDatabases();
 }
@@ -247,7 +246,16 @@ const fromHash = () => {
   return [m[1], byId >= 0 ? byId : (+m[2] || 1) - 1];
 };
 
-document.querySelector(".langs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) open(b.dataset.lang, at); });
+const inLang = (x, l) => (x.langs ?? Object.keys(LANGS)).includes(l);
+// Switching language on an example the other language hasn't opens its
+// twin there (the Flask blog for the Hono one), or else the first example.
+const switchTo = (l) => {
+  const L = LESSONS[at];
+  if (inLang(L, l)) return at;
+  const twin = LESSONS.findIndex((x) => x.id === L.twin);
+  return twin >= 0 && inLang(LESSONS[twin], l) ? twin : LESSONS.findIndex((x) => x.group === L.group && inLang(x, l));
+};
+document.querySelector(".langs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) open(b.dataset.lang, switchTo(b.dataset.lang)); });
 $("lessons").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) open(lang, +b.dataset.i); });
 $("fn-tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) showFn(+b.dataset.i); });
 $("tries").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) tryIt(LESSONS[at].tries[+b.dataset.k]); });

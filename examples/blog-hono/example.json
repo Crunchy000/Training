@@ -2,6 +2,7 @@
   "id": "ex-blog-hono",
   "order": 3,
   "title": "Blog on Hono",
+  "twin": "ex-blog-flask",
   "langs": ["javascript"],
   "summary": "<p>A real app with a framework: a blog on <b>Hono</b>, with its posts and comments in <b>tables</b>. Hono's routes and middleware, HTML from <code>html``</code> templates (which escape what they're given), a form for comments with a <b>limiter</b> per name, view counts with <code>increment</code>, and an admin area behind Hono's <code>basicAuth</code>, its password from the function's environment. A post is deleted with its comments in one <b>transaction</b>.</p>\n<p>Hono is bundled by esbuild into <code>hono.js</code>, beside <code>app.js</code> (it isn't in the editor). Seed two posts, read one and comment on it, then open the admin pages: the browser sends <code>admin:lab</code> from the address as Basic credentials, as curl's <code>-u</code> does.</p>",
   "fns": [{ "name": "blog", "db": true, "vars": { "ADMIN_USER": "admin", "ADMIN_PASSWORD": "lab" }, "files": { "javascript": ["hono.js"] } }],

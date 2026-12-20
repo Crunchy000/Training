@@ -138,6 +138,7 @@ export const EXAMPLES = [
   "langs": [
    "javascript"
   ],
+  "twin": "ex-blog-flask",
   "text": "<p>A real app with a framework: a blog on <b>Hono</b>, with its posts and comments in <b>tables</b>. Hono's routes and middleware, HTML from <code>html``</code> templates (which escape what they're given), a form for comments with a <b>limiter</b> per name, view counts with <code>increment</code>, and an admin area behind Hono's <code>basicAuth</code>, its password from the function's environment. A post is deleted with its comments in one <b>transaction</b>.</p>\n<p>Hono is bundled by esbuild into <code>hono.js</code>, beside <code>app.js</code> (it isn't in the editor). Seed two posts, read one and comment on it, then open the admin pages: the browser sends <code>admin:lab</code> from the address as Basic credentials, as curl's <code>-u</code> does.</p>\n<p class=\"readme\"><a href=\"https://github.com/Crunchy000/Training/tree/main/examples/blog-hono#readme\" target=\"_blank\" rel=\"noopener\">Read the walkthrough</a>: the code explained, how to deploy it on Lab, and exercises.</p>",
   "readme": "https://github.com/Crunchy000/Training/tree/main/examples/blog-hono",
   "fns": [
@@ -234,6 +235,7 @@ export const EXAMPLES = [
   "langs": [
    "python"
   ],
+  "twin": "ex-blog-hono",
   "text": "<p>The same blog as on Hono, on <b>Flask</b>: the same tables, routes and admin area, so the two can share one database. Flask's routes and <code>before_request</code>/<code>after_request</code> hooks, <b>Jinja</b> templates (which escape what they print), a form for comments with a <b>limiter</b> per name, view counts with <code>increment</code>, and an admin area behind Basic credentials checked against the function's environment. <code>handle = wsgi(app)</code> is the one line between Flask and Lab.</p>\n<p>Flask and its packages sit beside <code>app.py</code>, with the templates in <code>templates/</code> (they aren't in the editor; the first request takes a moment while Python reads them). Seed two posts, read one and comment on it, then open the admin pages: the browser sends <code>admin:lab</code> from the address as Basic credentials, as curl's <code>-u</code> does.</p>\n<p class=\"readme\"><a href=\"https://github.com/Crunchy000/Training/tree/main/examples/blog-flask#readme\" target=\"_blank\" rel=\"noopener\">Read the walkthrough</a>: the code explained, how to deploy it on Lab, and exercises.</p>",
   "readme": "https://github.com/Crunchy000/Training/tree/main/examples/blog-flask",
   "fns": [

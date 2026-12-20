@@ -2,6 +2,7 @@
   "id": "ex-blog-flask",
   "order": 4,
   "title": "Blog on Flask",
+  "twin": "ex-blog-hono",
   "langs": ["python"],
   "summary": "<p>The same blog as on Hono, on <b>Flask</b>: the same tables, routes and admin area, so the two can share one database. Flask's routes and <code>before_request</code>/<code>after_request</code> hooks, <b>Jinja</b> templates (which escape what they print), a form for comments with a <b>limiter</b> per name, view counts with <code>increment</code>, and an admin area behind Basic credentials checked against the function's environment. <code>handle = wsgi(app)</code> is the one line between Flask and Lab.</p>\n<p>Flask and its packages sit beside <code>app.py</code>, with the templates in <code>templates/</code> (they aren't in the editor; the first request takes a moment while Python reads them). Seed two posts, read one and comment on it, then open the admin pages: the browser sends <code>admin:lab</code> from the address as Basic credentials, as curl's <code>-u</code> does.</p>",
   "fns": [{
