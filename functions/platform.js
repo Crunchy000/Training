@@ -236,7 +236,12 @@ export function makePlatform({ programs, lib, saved = {} }) {
       const name = u.hostname.endsWith(".lab.test") ? u.hostname.slice(0, -".lab.test".length) : null;
       const fn = name && fns.get(name);
       let r;
-      if (!fn) {
+      if (!name) {
+        // An address out of the lab, such as where a redirect leads: the
+        // course reaches no other site, so it says where it would have gone.
+        const esc = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+        r = { status: 200, headers: [["content-type", "text/html; charset=utf-8"]], body: enc.encode(`<!doctype html><title>Outside the lab</title><body style="font:15px/1.5 system-ui,sans-serif;margin:2rem;color:#333"><h2 style="margin:0 0 .5rem">Outside the lab</h2><p>This browser only reaches the lesson's functions. On the internet it would now open <a href="${esc(u.href)}">${esc(u.href)}</a>.</p>`), ms: 0 };
+      } else if (!fn) {
         const known = [...fns.keys()].map((n) => `http://${n}.lab.test/`);
         r = { status: 404, headers: [["content-type", "application/json"]], body: enc.encode(JSON.stringify({ error: `no function at ${u.host}`, functions: known })), ms: 0 };
       } else {

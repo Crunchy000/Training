@@ -1,5 +1,6 @@
 """Run a Python function for one request, as Lab's serve.py does for each
-connection: load /app/app.py, call its `handle(request)` (sync or async),
+connection: load /app/app.py, call its `handle(request)` or
+`handle(request, env)` (sync or async; `env` as JS's: wasi_http.Env),
 and turn what it returns into a response (wasi_http.to_response).
 
 The course's simulation gives the request on stdin (JSON) and takes the
@@ -53,7 +54,7 @@ def main():
         handle = getattr(app, "handle", None)
         if handle is None:
             raise RuntimeError("app.py defines no handle(request)")
-        result = handle(req)
+        result = handle(req, wasi_http.env) if wasi_http._wants_env(handle) else handle(req)
         if hasattr(result, "send") and hasattr(result, "throw"):
             result = drive(result)
         resp = to_response(result)

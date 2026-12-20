@@ -1,4 +1,4 @@
-# Lab's core/guest/linux/python/cap/lib/lab_db.py (main, 116e78e), with
+# Lab's core/guest/linux/python/cap/lib/lab_db.py (main, e3de38f), with
 # only its link to the db task changed: the course's /dev/lab/db.
 """The function's databases (DOCSTORE.md; CAPABI.md, "Databases"): tables
 of records in the shape of Airtable's API, and singletons.
@@ -51,7 +51,7 @@ import time as _time
 
 import wasi_http as _http
 
-__all__ = ["DbError", "Database", "Table", "database", "table", "transaction", "Singleton", "singleton", "counter", "sequence", "limiter", "lock", "room"]
+__all__ = ["DbError", "Database", "Table", "database", "table", "transaction", "Singleton", "Singletons", "singleton", "counter", "sequence", "limiter", "lock", "room"]
 
 _EAGAIN, _EBUSY, _EDQUOT, _ENOTCAPABLE = 6, 10, 19, 76
 
@@ -101,6 +101,12 @@ class Database:
     def singleton(self, kind, name):
         """A singleton of this database (`Singleton`)."""
         return Singleton(kind, name, self.name)
+
+    @property
+    def singletons(self):
+        """This database's singletons by kind (`Singletons`), as JS's
+        `env.DATABASES.shop.singletons`."""
+        return Singletons(self.name)
 
     def __getitem__(self, name):
         return self.table(name)
@@ -380,3 +386,35 @@ def lock(name):
 
 def room(name):
     return Singleton("room", name)
+
+
+class Singletons:
+    """A database's singletons by kind, as JS's `env.SINGLETONS`:
+    `counter("hits")`, `sequence`, `limiter(name, capacity, per_second)`,
+    `lock`, `room`, and `get(kind, name)` for any kind."""
+
+    __slots__ = ("db",)
+
+    def __init__(self, db=None):
+        self.db = db
+
+    def get(self, kind, name):
+        return Singleton(kind, name, self.db)
+
+    def counter(self, name):
+        return Singleton("counter", name, self.db)
+
+    def sequence(self, name):
+        return Singleton("sequence", name, self.db)
+
+    def limiter(self, name, capacity, per_second):
+        return Singleton("limiter", name, self.db, capacity=capacity, per_second=per_second)
+
+    def lock(self, name):
+        return Singleton("lock", name, self.db)
+
+    def room(self, name):
+        return Singleton("room", name, self.db)
+
+    def __repr__(self):
+        return f"Singletons({self.db!r})"

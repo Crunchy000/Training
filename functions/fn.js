@@ -77,7 +77,9 @@ let deployed = null;
 function functions() {
   keep();
   const L = LANGS[lang];
-  return LESSONS[at].fns.map((f, i) => ({ name: f.name, lang, db: !!f.db, databases: f.databases ?? [], calls: f.calls ?? [], files: { [L.file]: srcOf(lang, at, i) } }));
+  // An example's function may have more files than app.py / app.js (a
+  // framework, vendored): they are deployed beside it, as they are.
+  return LESSONS[at].fns.map((f, i) => ({ name: f.name, lang, db: !!f.db, databases: f.databases ?? [], calls: f.calls ?? [], files: { ...(f[`${L.key}Files`] ?? {}), [L.file]: srcOf(lang, at, i) } }));
 }
 async function deploy() {
   if (!worker) start();
@@ -168,12 +170,26 @@ function open(l, i, push = true) {
   lang = LANGS[l] ? l : "python";
   at = Math.min(Math.max(0, i | 0), LESSONS.length - 1);
   const L = LESSONS[at];
-  for (const b of document.querySelectorAll(".langs button")) b.setAttribute("aria-selected", String(b.dataset.lang === lang));
-  $("lessons").replaceChildren(...LESSONS.map((x, k) => {
+  // An example written in one language only opens in that one.
+  const langs = L.langs ?? Object.keys(LANGS);
+  if (!langs.includes(lang)) lang = langs[0];
+  for (const b of document.querySelectorAll(".langs button")) {
+    b.setAttribute("aria-selected", String(b.dataset.lang === lang));
+    b.disabled = !langs.includes(b.dataset.lang);
+    b.title = b.disabled ? `This example is in ${LANGS[langs[0]].title} only` : "";
+  }
+  // The lessons, then the examples under a heading of their own.
+  $("lessons").replaceChildren(...LESSONS.flatMap((x, k) => {
     const li = document.createElement("li"), b = document.createElement("button");
     b.type = "button"; b.textContent = x.title; b.dataset.i = k;
     if (k === at) b.setAttribute("aria-current", "true");
-    li.append(b); return li;
+    li.append(b);
+    if (x.group && x.group !== LESSONS[k - 1]?.group) {
+      const h = document.createElement("li");
+      h.className = "group"; h.textContent = x.group;
+      return [h, li];
+    }
+    return [li];
   }));
   $("lesson-title").textContent = L.title;
   $("lesson-text").innerHTML = L.text;
@@ -193,7 +209,7 @@ function open(l, i, push = true) {
   fnAt = 0;
   showFn(0, false);
   document.title = `${L.title} · Functions, tables and singletons (${LANGS[lang].title})`;
-  if (push) history.replaceState(null, "", `#${lang}/${at + 1}`);
+  if (push) history.replaceState(null, "", `#${lang}/${L.group ? L.id : at + 1}`);
   if (browser) { browser.show(intro()); document.querySelector("#browser .br-url input").value = L.tries[0].url; }
   if (!$("p-db").hidden) showDatabases();
 }
@@ -201,7 +217,13 @@ const intro = () => `<!doctype html><meta http-equiv="Content-Security-Policy" c
 function tryIt(t) {
   browser.open(t.url, t.method && t.method !== "GET" ? { method: t.method, body: t.body ?? "", json: true } : {});
 }
-const fromHash = () => { const m = /^#(\w+)(?:\/(\d+))?/.exec(location.hash); return m ? [m[1], (+m[2] || 1) - 1] : ["python", 0]; };
+// #LANG/N (the Nth lesson) or #LANG/ID (a lesson by its id: the examples' write-ups link to theirs).
+const fromHash = () => {
+  const m = /^#(\w+)(?:\/([\w-]+))?/.exec(location.hash);
+  if (!m) return ["python", 0];
+  const byId = LESSONS.findIndex((l) => l.id === m[2]);
+  return [m[1], byId >= 0 ? byId : (+m[2] || 1) - 1];
+};
 
 document.querySelector(".langs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) open(b.dataset.lang, at); });
 $("lessons").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) open(lang, +b.dataset.i); });

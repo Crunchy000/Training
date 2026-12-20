@@ -1,0 +1,21 @@
+{
+  "id": "ex-link-shortener",
+  "order": 2,
+  "title": "Link shortener",
+  "summary": "<p>Short links as records in a <b>table</b>: make one, follow it, and count its clicks with an atomic <code>increment</code>, so no click is lost when two land at once. Tables have no unique indexes yet, so each slug is <b>claimed with a singleton</b> first: only the first claim of a name can win.</p>\n<p>Make a link with a slug and one without, try to take the same slug again, then follow it twice (the browser follows the redirect out of the lab) and list the links by clicks.</p>",
+  "fns": [{ "name": "short", "db": true }],
+  "tries": [
+    { "method": "POST", "url": "http://short.lab.test/api/links", "body": "{\"url\": \"https://crunchy000.github.io/Training/\", \"slug\": \"training\"}" },
+    { "method": "POST", "url": "http://short.lab.test/api/links", "body": "{\"url\": \"https://github.com/Crunchy000/Training\"}" },
+    { "method": "POST", "url": "http://short.lab.test/api/links", "body": "{\"url\": \"https://example.com/\", \"slug\": \"training\"}" },
+    { "method": "POST", "url": "http://short.lab.test/api/links", "body": "{\"url\": \"not a link\"}" },
+    { "url": "http://short.lab.test/training" },
+    { "url": "http://short.lab.test/training" },
+    { "url": "http://short.lab.test/1" },
+    { "url": "http://short.lab.test/api/links" },
+    { "url": "http://short.lab.test/api/links/training" },
+    { "url": "http://short.lab.test/nope" }
+  ],
+  "expect": [201, 201, 409, 400, 302, 302, 302, 200, 200, 404],
+  "expectPage": [201, 201, 409, 400, 200, 200, 200, 200, 200, 404]
+}

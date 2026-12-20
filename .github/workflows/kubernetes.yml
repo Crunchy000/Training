@@ -52,6 +52,8 @@ jobs:
           NODE_PATH=/tmp/pw/node_modules node test/browser-kube.mjs
       - name: Lab's native document store for the functions course (functions/docstore, to docstore.wasm)
         run: rustup target add wasm32-unknown-unknown && functions/docstore/build.sh
+      - name: The example apps are built into the functions course (examples/build.mjs)
+        run: node examples/build.mjs --check
       - name: Stage the site
         run: ./site.sh "$GITHUB_SHA" && ls -lR _site
       - name: In a browser, the playgrounds (each language runs an example)

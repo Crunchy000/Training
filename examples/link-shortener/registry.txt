@@ -1,0 +1,5 @@
+# The tenant's line for the shortener (one of these, for the language you
+# deploy). `db` gives it its own database: the table Links, and the
+# singletons that claim slugs and number them.
+short tenant=20 key=KEY code=/app db jsrt short
+short tenant=20 key=KEY code=/app db python /app/app.py

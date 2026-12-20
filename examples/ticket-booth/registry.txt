@@ -1,0 +1,4 @@
+# The tenant's line for the booth (one of these, for the language you
+# deploy). `db` gives it its own database: the tables Events and Tickets.
+booth tenant=20 key=KEY code=/app db jsrt booth
+booth tenant=20 key=KEY code=/app db python /app/app.py

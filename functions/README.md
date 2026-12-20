@@ -15,6 +15,10 @@ between functions", "Databases"), simulated in the browser. Six lessons, each in
    `lab_db.counter`, ...)
 6. Singletons: state (`get(kind, name).apply` with `when`), rooms and locks
 
+After them come the **example apps** (`../examples/`, built into
+`examples.js` by `../examples/build.mjs`): each a small app with a
+walkthrough, run here as a lesson.
+
 Tables and singletons follow Lab main (PR 402, which also took SQL out of
 Lab) (`core/DOCSTORE.md`, "The API" and
 "Singletons"): each call is a REST request on the db link
@@ -46,7 +50,8 @@ tab shows each table's records and each singleton's state.
   REST call, answered as Lab's db task answers), `/dev/lab/call` (an HTTP request for another function, run in
   the same worker), `/dev/lab/respond`.
 * `lib/wasi_http.py` and `lib/lab_db.py` are Lab's own, with only their
-  transport changed; `lib/prelude.js` gives JavaScript the same bindings in
+  transport changed (a Python handler may be `handle(request, env)`, with
+  `env.TABLES`, `env.DB`, `env.SINGLETONS` and `env.DATABASES` as JS's); `lib/prelude.js` gives JavaScript the same bindings in
   the shape of Lab's jsrt prelude and a Cloudflare Worker's (`env.TABLES`,
   `env.SINGLETONS`, `env.DATABASES.NAME`, `call`, `Request`, `Response`,
   `URL`, ...).
@@ -67,7 +72,9 @@ tab shows each table's records and each singleton's state.
   32 database calls a request.
 * A request that runs over 15 seconds stops the worker; the next starts a
   new one with the databases as last saved.
-* Outgoing `fetch` and object storage are not simulated.
+* Outgoing `fetch` and object storage are not simulated. A request for an
+  address outside `*.lab.test` (where a redirect leads) gets a page saying
+  where it would have gone.
 
 `node functions/test.mjs _site` (after `docstore/build.sh` and `./site.sh`, with Playwright)
 checks every lesson's requests in Node and in Chromium.

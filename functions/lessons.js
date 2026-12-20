@@ -3,8 +3,11 @@
 // browser. `fns[].db` is `db` on the function's tenant line (its own
 // database: a durable object), `databases` is `db=NAME,...` (shared ones,
 // as D1's are), `calls` is `call=NAME,...`, and a lesson with `hidden` is kept but not
-// shown.
-export const LESSONS = [
+// shown. The example apps (examples/, built into examples.js) come after
+// the lessons.
+import { EXAMPLES } from "./examples.js";
+
+const COURSE = [
   {
     id: "hello",
     title: "A function",
@@ -1258,6 +1261,7 @@ def handle(request):
     ],
   },
 ];
+export const LESSONS = [...COURSE, ...EXAMPLES];
 
 export const LANGS = {
   python: { title: "Python", file: "app.py", key: "py", mode: "python", program: "python", size: "25 MB" },

@@ -20,6 +20,9 @@ button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2p
 .lessons button { counter-increment: n; width: 100%; text-align: left; font: inherit; font-size: 14px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
 .lessons button::before { content: counter(n) ". "; color: var(--muted); }
 .lessons button[aria-current="true"] { border-color: var(--accent); }
+.lessons li.group { margin: 10px 0 2px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.langs button:disabled { opacity: .4; cursor: not-allowed; }
+.lesson p.readme a { color: var(--accent); }
 .lesson { font-size: 14px; }
 .lesson h2 { font-size: 17px; margin: 0 0 6px; }
 .lesson h3 { font-size: 14px; margin: 14px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }

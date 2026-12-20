@@ -69,7 +69,7 @@ import os as _os
 import time as _time
 from urllib.parse import parse_qsl as _parse_qsl, urljoin as _urljoin, urlsplit as _urlsplit
 
-__all__ = ["Fields", "Request", "Response", "IncomingResponse", "HTTPError", "WebSocket", "to_response", "send", "fetch", "call"]
+__all__ = ["Fields", "Request", "Response", "IncomingResponse", "HTTPError", "WebSocket", "Env", "env", "to_response", "send", "fetch", "call"]
 
 
 class Fields:
@@ -288,6 +288,127 @@ def to_response(result):
             return body
         return Response(b"" if body is None else body, status, headers)
     return Response(result)
+
+
+# ---- the handler's env ------------------------------------------------------
+
+
+class _Tables:
+    """`env.TABLES.Tasks` (or `env.TABLES["Tasks"]`): a table of the
+    function's first database."""
+
+    __slots__ = ()
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return self[name]
+
+    def __getitem__(self, name):
+        import lab_db
+        return lab_db.table(name)
+
+    def __repr__(self):
+        return "TABLES"
+
+
+class _Databases:
+    """`env.DATABASES.shop` (or `env.DATABASES["my-shop"]`): one of the
+    databases the function's line names."""
+
+    __slots__ = ()
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return self[name]
+
+    def __getitem__(self, name):
+        import lab_db
+        return lab_db.database(name)
+
+    def __repr__(self):
+        return "DATABASES"
+
+
+class Env:
+    """What a JS function gets as `fetch(request, env, ctx)`'s env: the
+    function's environment (its line's `env=` file) as attributes, and its
+    bindings, which win over a variable of the same name:
+
+        env.GREETING                      env["GREETING"], env.get("GREETING", "hi")
+        env.OBJECTS                       its object storage (lab_objects: get, put, ...)
+        env.DB                            its first database (lab_db.Database)
+        env.DATABASES.shop                another its line names
+        env.TABLES.Tasks                  a table of its first database
+        env.SINGLETONS.counter("hits")    its first database's singletons
+
+    The variables are read when asked, so a layer sees its own. A name it
+    has not is an AttributeError (or KeyError), as in Python, not JS's
+    undefined: `env.get(name)` for maybe."""
+
+    __slots__ = ()
+    _BINDINGS = ("OBJECTS", "DB", "DATABASES", "TABLES", "SINGLETONS")
+
+    def _binding(self, name):
+        if name == "OBJECTS":
+            import lab_objects
+            return lab_objects
+        if name == "DB":
+            import lab_db
+            return lab_db.database()
+        if name == "DATABASES":
+            return _Databases()
+        if name == "TABLES":
+            return _Tables()
+        import lab_db
+        return lab_db.Singletons()
+
+    def __getattr__(self, name):
+        try:
+            return self[name]
+        except KeyError:
+            raise AttributeError(f"env has no {name!r}") from None
+
+    def __getitem__(self, name):
+        if name in self._BINDINGS:
+            return self._binding(name)
+        return _os.environ[name]
+
+    def get(self, name, default=None):
+        try:
+            return self[name]
+        except KeyError:
+            return default
+
+    def __contains__(self, name):
+        return name in self._BINDINGS or name in _os.environ
+
+    def keys(self):
+        return sorted(set(_os.environ) | set(self._BINDINGS))
+
+    def __iter__(self):
+        return iter(self.keys())
+
+    def __repr__(self):
+        return f"Env({', '.join(self.keys())})"
+
+
+env = Env()
+
+
+def _wants_env(f):
+    """Whether a handler takes the env: `handle(request, env)`, a second
+    positional parameter."""
+    skip = 0
+    if hasattr(f, "__func__"):  # a bound method: its self is given
+        f, skip = f.__func__, 1
+    elif not hasattr(f, "__code__") and hasattr(type(f), "__call__") and hasattr(type(f).__call__, "__code__"):
+        f, skip = type(f).__call__, 1  # an object with __call__
+    co = getattr(f, "__code__", None)
+    if co is None:
+        return False
+    return bool(co.co_flags & 0x04) or co.co_argcount - skip >= 2  # *args, or two
 
 
 # ---- outgoing requests (wasi:http `client.send`) ----------------------------

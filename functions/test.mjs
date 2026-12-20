@@ -36,15 +36,17 @@ const KEY = { python: "py", javascript: "js" }, FILE = { python: "app.py", javas
 // ---- 1. the platform, in Node ----------------------------------------------
 const programs = { python: new WebAssembly.Module(readFileSync(join(site, "kubernetes/python.wasm"))), qjs: new WebAssembly.Module(readFileSync(join(site, "kubernetes/qjs.wasm"))), docstore: new WebAssembly.Module(readFileSync(join(site, "functions/docstore.wasm"))) };
 const lib = Object.fromEntries(readdirSync(join(site, "functions/lib")).map((f) => [f, readFileSync(join(site, "functions/lib", f), "utf8")]));
-const fnsOf = (L, lang) => L.fns.map((f) => ({ ...f, lang, files: { [FILE[lang]]: f[KEY[lang]] } }));
+const fnsOf = (L, lang) => L.fns.map((f) => ({ ...f, lang, files: { ...(f[`${KEY[lang]}Files`] ?? {}), [FILE[lang]]: f[KEY[lang]] } }));
+const expectOf = (L) => EXPECT[L.id] ?? L.expect;   // an example's are in its example.json
+const langsOf = (L) => L.langs ?? ["python", "javascript"];
 const ask = (p, t) => p.request({ method: t.method ?? "GET", url: t.url, headers: t.body ? [["content-type", "application/json"]] : [], body: enc.encode(t.body ?? "") });
 const text = (r) => dec.decode(r.body);
 let p = makePlatform({ programs, lib });
 for (const lang of ["python", "javascript"]) {
-  for (const L of LESSONS.filter((l) => EXPECT[l.id])) {   // the set-aside lessons (SQL, documents) no longer run, as on Lab
+  for (const L of LESSONS.filter((l) => expectOf(l) && langsOf(l).includes(lang))) {   // the set-aside lessons (SQL, documents) no longer run, as on Lab
     p.deploy(`${lang}-${L.id}`, fnsOf(L, lang));
     const got = L.tries.map((t) => ask(p, t));
-    const want = EXPECT[L.id];
+    const want = expectOf(L);
     report(JSON.stringify(got.map((r) => r.status)) === JSON.stringify(want), `node ${lang}: ${L.title}`, got.map((r, i) => `${r.status} (want ${want[i]}) ${text(r).slice(0, 200)}\n${r.log.map((l) => l.text).join("\n")}`).join("\n"));
   }
 }
@@ -108,6 +110,27 @@ for (const lang of ["python", "javascript"]) {
     report(v.fields.Votes === 2 && c.fields.Owner === "ada" && /ada has it/.test(text(got[9])), `${lang}: increment counts each vote; update with when lets one claim win`, text(got[7]) + text(got[8]) + text(got[9]));
   }
 
+  // What the examples (examples/) promise, beyond their tries' statuses.
+  for (const lang of ["python", "javascript"]) {
+    const B = LESSONS.find((l) => l.id === "ex-ticket-booth");
+    p.deploy(`booth-${lang}`, fnsOf(B, lang));
+    B.tries.slice(0, 4).forEach((t) => ask(p, t));   // an event of 2 seats, both sold, a third refused
+    const db = p.inspect()["booth (its own)"].tables;
+    report(db.Tickets.length === 2 && db.Events[0].fields.Left === 0, `${lang} ticket booth: a sale refused when sold out writes no ticket`, JSON.stringify(db));
+    const S = LESSONS.find((l) => l.id === "ex-link-shortener");
+    p.deploy(`short-${lang}`, fnsOf(S, lang));
+    const made = S.tries.slice(0, 2).map((t) => JSON.parse(text(ask(p, t))));
+    ask(p, S.tries[4]);
+    const after = JSON.parse(text(ask(p, { url: "http://short.lab.test/api/links/training" })));
+    report(made[1].slug === "1" && after.clicks === 1 && ask(p, S.tries[4]).headers.some(([k, v]) => k === "location" && v === "https://crunchy000.github.io/Training/"), `${lang} link shortener: a made-up slug, a redirect to the link, a click counted`, JSON.stringify([made, after]));
+  }
+  {
+    // A refund's transaction (the booth's): a delete of a ticket already gone fails it whole.
+    p.deploy("refund", [{ name: "r", lang: "javascript", db: true, files: { "app.js": `export default { async fetch(q, env) { const e = await env.TABLES.Events.create({ Left: 0 }); const t = await env.TABLES.Tickets.create({ Buyer: "ada" }); const refund = () => env.DB.transaction([{ table: "Tickets", delete: [t.id] }, { table: "Events", update: [{ id: e.id, increment: { Left: 1 } }] }]); await refund(); let code; try { await refund(); } catch (x) { code = x.code; } return Response.json({ code, left: (await env.TABLES.Events.find(e.id)).fields.Left }); } };` } }]);
+    const r = JSON.parse(text(ask(p, { url: "http://r.lab.test/" })));
+    report(r.code === "LAB_NOT_FOUND" && r.left === 1, "a refund done twice gives the seat back once", JSON.stringify(r));
+  }
+
   // Saved tables and singletons come back; reset drops them.
   const T = LESSONS.find((l) => l.id === "tables");
   p.deploy("keep", fnsOf(T, "javascript"));
@@ -156,11 +179,12 @@ async function tryAt(k) {
 for (const lang of ["python", "javascript"]) {
   for (let i = 0; i < VISIBLE.length; i++) {
     const L = VISIBLE[i];
+    if (!langsOf(L).includes(lang)) continue;
     await page.evaluate(([l, k]) => window.__fn.open(l, k), [lang, i]);
     await page.click(".ptabs [data-p='log']");
     const got = [];
     for (let k = 0; k < L.tries.length; k++) got.push((await tryAt(k)).split(" ")[0]);
-    report(JSON.stringify(got.map(Number)) === JSON.stringify(EXPECT[L.id]), `page ${lang}: ${L.title}`, got.join(" "));
+    report(JSON.stringify(got.map(Number)) === JSON.stringify(L.expectPage ?? expectOf(L)), `page ${lang}: ${L.title}`, got.join(" "));
   }
 }
 {
