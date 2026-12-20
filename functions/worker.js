@@ -12,7 +12,7 @@ let platform = null;
 
 async function init({ programs, saved }) {
   const sqlWasm = new URL("../kubernetes/" + "sqlite.wasm", import.meta.url).href;
-  // Lab's native document store (docstore/), for documents and durable objects.
+  // Lab's native document store (docstore/), for tables, singletons and documents.
   const storeWasm = new URL("./" + "docstore.wasm", import.meta.url).href;
   const [SQL, docstore, ...texts] = await Promise.all([
     initSqlJs({ locateFile: () => sqlWasm }),
