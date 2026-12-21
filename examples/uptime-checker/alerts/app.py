@@ -1,4 +1,4 @@
-"""alerts: probe's tail function. Lab's tail task posts probe's log here
+"""alerts: probe's tail function. Lemmas's tail task posts probe's log here
 in batches (POST /tail), each line with its time and grouped by run:
 
   {"function": "probe", "dropped_lines": 0, "lost_bytes": 0, "events": [
@@ -40,7 +40,7 @@ def handle(request, env):
     if env.get("ALERT_URL"):
         text = "\n".join(f"{a['Site']} is down: {a['Problem']}" for a in alerts)
         res = fetch(env.ALERT_URL, method="POST", body={"text": text})
-        # Anything but a 2xx and Lab counts the batch as dropped, and backs off.
+        # Anything but a 2xx and Lemmas counts the batch as dropped, and backs off.
         if not res.ok:
             return f"the webhook answered {res.status_code}", 502
     return Response(b"", 204)

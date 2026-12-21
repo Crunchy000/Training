@@ -2,7 +2,7 @@
 
 A function that sells a fixed number of seats, and never one more, however
 many people buy at the same moment. It's the classic oversell bug. This
-example shows two of Lab's tools for it, **conditional writes** and
+example shows two of Lemmas's tools for it, **conditional writes** and
 **transactions**, both on tables.
 
 | Request | Answer |
@@ -15,8 +15,8 @@ example shows two of Lab's tools for it, **conditional writes** and
 
 Code: [`app.js`](app.js) and [`app.py`](app.py), which do the same thing.
 
-**Try it in the browser:** [JavaScript](https://crunchy000.github.io/Training/functions/#javascript/ex-ticket-booth)
-or [Python](https://crunchy000.github.io/Training/functions/#python/ex-ticket-booth).
+**Try it in the browser:** [JavaScript](https://crunchy000.github.io/Lab/functions/#javascript/ex-ticket-booth)
+or [Python](https://crunchy000.github.io/Lab/functions/#python/ex-ticket-booth).
 
 ## What it shows
 
@@ -26,8 +26,8 @@ or [Python](https://crunchy000.github.io/Training/functions/#python/ex-ticket-bo
   nothing.
 - An update with `increment` and `when` inside a transaction: take a seat
   only while one is left.
-- The errors to expect and what they mean: `LAB_CONDITION` (a `when` that
-  didn't hold) and `LAB_NOT_FOUND` (a record that isn't there), from
+- The errors to expect and what they mean: `LEMMAS_CONDITION` (a `when` that
+  didn't hold) and `LEMMAS_NOT_FOUND` (a record that isn't there), from
   `e.code` in both languages.
 
 ## The code
@@ -61,7 +61,7 @@ The first call takes the seat:
 - `increment: {Left: -1}` subtracts one inside the write, so two sales
   can't both read 1 and write 0.
 - `when: {Left: {">": 0}}` is checked against the record as it is at that
-  moment. If it doesn't hold, the call fails with `LAB_CONDITION` (a 409),
+  moment. If it doesn't hold, the call fails with `LEMMAS_CONDITION` (a 409),
   and since it's in a transaction, the ticket isn't created either.
 
 If another node commits to the same event in the meantime, the commit
@@ -78,12 +78,12 @@ await env.DB.transaction([
 ```
 
 Two refunds of the same ticket at once both find it, but only one can
-delete it. The other's delete fails with `LAB_NOT_FOUND`, so its whole
+delete it. The other's delete fails with `LEMMAS_NOT_FOUND`, so its whole
 transaction fails, and the seat isn't given back twice.
 
 ### Errors
 
-A failed call raises `DbError` in both languages, with `code` (`LAB_...`),
+A failed call raises `DbError` in both languages, with `code` (`LEMMAS_...`),
 `kind` (`refused`, `retry` or `unknown`) and, for a transaction,
 `statement`: which of its calls failed. `refused` means nothing was written. `retry` (a 503) means
 certainly not applied, so it's safe to try again. `unknown` (a 504) means
@@ -91,7 +91,7 @@ the store didn't confirm the commit, so it may or may not have happened.
 The booth catches the two codes it expects and lets anything else become a
 500.
 
-## Run it on Lab
+## Run it on Lemmas
 
 1. **The tenant line** ([`registry.txt`](registry.txt)):
 
@@ -99,14 +99,14 @@ The booth catches the two codes it expects and lets anything else become a
    booth tenant=20 key=KEY code=/app db jsrt booth
    ```
 
-2. **Deploy** this folder: `lab --deploy http://DEPLOY-SERVICE:8090 --key
+2. **Deploy** this folder: `lemmas --deploy http://DEPLOY-SERVICE:8090 --key
    booth.key --as booth deploy .`
 
 3. **Try to oversell it.** Make an event with 10 seats and send 50 buys
    at once:
 
    ```sh
-   B=https://booth.lab.example.com
+   B=https://booth.lemmas.example.com
    curl -s -X POST $B/events -d '{"name": "launch", "seats": 10}'
    seq 50 | xargs -P 50 -I{} curl -s -o /dev/null -w '%{http_code}\n' \
      -X POST $B/events/launch/tickets -d '{"buyer": "buyer{}"}' | sort | uniq -c
@@ -115,19 +115,19 @@ The booth catches the two codes it expects and lets anything else become a
    curl -s $B/events/launch          # {"left": 0, "sold": 10, ...}
    ```
 
-4. **Check from outside.** `lab db` reads the function's database,
+4. **Check from outside.** `lemmas db` reads the function's database,
    `fn:booth`:
 
    ```sh
-   lab db records fn:booth Tickets '{"Event": "launch"}' --fields Buyer | wc -l    # 10
+   lemmas db records fn:booth Tickets '{"Event": "launch"}' --fields Buyer | wc -l    # 10
    ```
 
 5. **Snapshot before a sale opens.** If something goes wrong, you can put
    the database back exactly as it was:
 
    ```sh
-   lab db snapshot fn:booth before-launch
-   lab db restore fn:booth --from before-launch --yes
+   lemmas db snapshot fn:booth before-launch
+   lemmas db restore fn:booth --from before-launch --yes
    ```
 
 ## Exercises

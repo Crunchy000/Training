@@ -98,7 +98,7 @@ fn unescape(s: &str) -> Result<String, Fail> {
 }
 
 fn bad(m: impl Into<String>) -> Fail {
-    Fail::new("LAB_BAD_REQUEST", m.into())
+    Fail::new("LEMMAS_BAD_REQUEST", m.into())
 }
 
 /// What answers a call: as the store does, or its one record.
@@ -206,7 +206,7 @@ pub fn parse(method: &str, target: &str, body: &[u8]) -> Result<Call, Fail> {
             let b = body_json()?;
             let calls = b.get("calls").and_then(|c| c.as_array()).ok_or_else(|| bad("a batch is {\"calls\": [...]}"))?;
             if calls.is_empty() || calls.len() > crate::wire::MAX_CALLS {
-                return Err(Fail::new("LAB_TOO_BIG", format!("a batch holds 1 to {} calls", crate::wire::MAX_CALLS)));
+                return Err(Fail::new("LEMMAS_TOO_BIG", format!("a batch holds 1 to {} calls", crate::wire::MAX_CALLS)));
             }
             one(calls.clone(), Shape::Batch)
         }
@@ -251,7 +251,7 @@ pub fn parse(method: &str, target: &str, body: &[u8]) -> Result<Call, Fail> {
             one(vec![json!({"table": table()?, "delete": ids})], Shape::Whole)
         }
         ("DELETE", 3, Some(id)) => one(vec![json!({"table": table()?, "delete": [id]})], Shape::One),
-        _ => Err(Fail::new("LAB_BAD_REQUEST", format!("{method} {path} is not a call this API takes (/v0/BASE/TABLE[/RECORD])"))),
+        _ => Err(Fail::new("LEMMAS_BAD_REQUEST", format!("{method} {path} is not a call this API takes (/v0/BASE/TABLE[/RECORD])"))),
     }
 }
 

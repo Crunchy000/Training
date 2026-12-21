@@ -1,13 +1,13 @@
-# Example apps for Lab functions
+# Example apps for Lemmas functions
 
-Small, complete apps built on what Lab gives a function: tables of records,
+Small, complete apps built on what Lemmas gives a function: tables of records,
 singletons, object storage, outgoing requests, calls between functions,
 tail functions, and snapshots. Each one is a folder with its code, the
 tenant line it needs, and a walkthrough (its `README.md`) that explains the
-code, shows how to deploy it on Lab, and ends with exercises.
+code, shows how to deploy it on Lemmas, and ends with exercises.
 
 Most of them also run in the browser, as lessons of the
-[functions course](https://crunchy000.github.io/Training/functions/), under
+[functions course](https://crunchy000.github.io/Lab/functions/), under
 **Examples**, in the languages they're written in: the Flask blog is
 listed under Python and the Hono blog under JavaScript.
 
@@ -16,7 +16,7 @@ listed under Python and the Hono blog under JavaScript.
 | 1 | [Hit counter badge](hit-counter/) | Singletons: a counter for each page, a limiter for each visitor, an SVG answer | JS, Python | Yes |
 | 2 | [Link shortener](link-shortener/) | A table, filters, atomic `increment`, a slug claimed with a singleton, redirects | JS, Python | Yes |
 | 3 | [Blog on Hono](blog-hono/) | A real app with a framework: routes, HTML templates, middleware, forms, an admin area behind Basic auth | JS | Yes |
-| 4 | [Blog on Flask](blog-flask/) | The same blog in Python, through Lab's WSGI adapter, with Jinja templates; it can share a database with the Hono blog | Python | Yes (on Lab it needs Lab PR 407) |
+| 4 | [Blog on Flask](blog-flask/) | The same blog in Python, through Lemmas's WSGI adapter, with Jinja templates; it can share a database with the Hono blog | Python | Yes (on Lemmas it needs Lemmas PR 407) |
 | 5 | [Ticket booth](ticket-booth/) | Transactions, `increment` with `when`, never overselling | JS, Python | Yes |
 | 6 | [Paste bin](paste-bin/) | Object storage for the text, a table for the index, a put that never overwrites | JS, Python | Yes |
 | 7 | [Uptime checker](uptime-checker/) | Four functions: `call()` between them, outgoing `fetch`, a tail function that turns log lines into alerts, a shared database | JS, Python | Yes |
@@ -37,7 +37,7 @@ In both languages `env` has the same bindings:
 | An outgoing request (`fetch=`) | `fetch(url)` | `wasi_http.fetch(url)` |
 | Its environment (`env=` file) | `env.GREETING` | `env.GREETING` |
 
-Lab's own docs are the reference: `core/DOCSTORE.md` in the Lab repository
+Lemmas's own docs are the reference: `core/DOCSTORE.md` in the Lemmas repository
 for tables, singletons and snapshots, and `core/CAPABI.md` for everything
 else a function can reach.
 

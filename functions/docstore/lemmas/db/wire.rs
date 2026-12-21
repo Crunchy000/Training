@@ -8,10 +8,10 @@
 //!          POST /v0/shop/Tasks HTTP/1.1\r\ncontent-length: N\r\n\r\n{"fields": {...}}
 //! answer   HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\n\r\n
 //!          {"id": "rec...", "createdTime": "...", "fields": {...}}
-//!          (400) {"error": "...", "kind": "refused", "code": "LAB_INVALID", "hint": "..."}
-//!          (404) {"error": "...", "kind": "refused", "code": "LAB_NOT_FOUND", "hint": "..."}
-//!          (503) {"error": "...", "kind": "retry", "code": "LAB_RETRY", "hint": "..."}
-//!          (504) {"error": "...", "kind": "unknown", "code": "LAB_UNKNOWN", "hint": "..."}
+//!          (400) {"error": "...", "kind": "refused", "code": "LEMMAS_INVALID", "hint": "..."}
+//!          (404) {"error": "...", "kind": "refused", "code": "LEMMAS_NOT_FOUND", "hint": "..."}
+//!          (503) {"error": "...", "kind": "retry", "code": "LEMMAS_RETRY", "hint": "..."}
+//!          (504) {"error": "...", "kind": "unknown", "code": "LEMMAS_UNKNOWN", "hint": "..."}
 //! ```
 //!
 //! `code` is stable, for a program to match on (`db::fail`); `statement`
@@ -61,10 +61,10 @@ pub fn http_answer(a: &Answer) -> Vec<u8> {
 pub fn status(a: &Answer) -> &'static str {
     match a {
         Answer::Json(_) => "200 OK",
-        Answer::Fail(f) if f.code == "LAB_NOT_FOUND" => "404 Not Found",
-        Answer::Fail(f) if f.code == "LAB_NO_DATABASE" || f.code == "LAB_FORBIDDEN" => "403 Forbidden",
-        Answer::Fail(f) if f.code == "LAB_QUOTA" => "422 Unprocessable Entity",
-        Answer::Fail(f) if f.code == "LAB_REPLAY" || f.code == "LAB_CONDITION" => "409 Conflict",
+        Answer::Fail(f) if f.code == "LEMMAS_NOT_FOUND" => "404 Not Found",
+        Answer::Fail(f) if f.code == "LEMMAS_NO_DATABASE" || f.code == "LEMMAS_FORBIDDEN" => "403 Forbidden",
+        Answer::Fail(f) if f.code == "LEMMAS_QUOTA" => "422 Unprocessable Entity",
+        Answer::Fail(f) if f.code == "LEMMAS_REPLAY" || f.code == "LEMMAS_CONDITION" => "409 Conflict",
         Answer::Fail(_) => "400 Bad Request",
         Answer::Retry(_) => "503 Service Unavailable",
         Answer::Unknown(_) => "504 Gateway Timeout",
@@ -87,7 +87,7 @@ pub fn encode_answer(a: &Answer) -> Vec<u8> {
             }
         }
         Answer::Retry(e) | Answer::Unknown(e) => {
-            let (kind, code) = if matches!(a, Answer::Retry(_)) { ("retry", "LAB_RETRY") } else { ("unknown", "LAB_UNKNOWN") };
+            let (kind, code) = if matches!(a, Answer::Retry(_)) { ("retry", "LEMMAS_RETRY") } else { ("unknown", "LEMMAS_UNKNOWN") };
             m.insert("error", J::String(e.clone()));
             m.insert("kind", J::String(kind.into()));
             m.insert("code", J::String(code.into()));
@@ -147,5 +147,5 @@ pub fn pick(t: &Tag, want: Option<&str>) -> Result<String, Fail> {
         return Ok(k.clone());
     }
     let names: Vec<&str> = t.keys.iter().map(|k| k.split_once('.').map_or(k.as_str(), |(_, n)| n)).collect();
-    Err(Fail::new("LAB_NO_DATABASE", alloc::format!("this function has no database {want} (its line gives it {})", names.join(", "))))
+    Err(Fail::new("LEMMAS_NO_DATABASE", alloc::format!("this function has no database {want} (its line gives it {})", names.join(", "))))
 }

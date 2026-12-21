@@ -1,31 +1,31 @@
-// A simulated Lab functions platform, in the page: functions written in
+// A simulated Lemmas functions platform, in the page: functions written in
 // Python or JavaScript answer HTTP requests, call each other, and keep
-// state in tables of records and singletons, with the APIs Lab's runtimes give them
-// (Lab's core/CAPABI.md: "Calls between functions", "Databases").
+// state in tables of records and singletons, with the APIs Lemmas's runtimes give them
+// (Lemmas's core/CAPABI.md: "Calls between functions", "Databases").
 //
 // Each request runs its function from scratch, as a fresh clone of a
-// template does on Lab: python.wasm (CPython 3.12) or qjs.wasm (QuickJS)
+// template does on Lemmas: python.wasm (CPython 3.12) or qjs.wasm (QuickJS)
 // on an in-memory file system holding the function's files at /app and
-// the runtime at /lab. What the function asks of the platform it writes
+// the runtime at /lemmas. What the function asks of the platform it writes
 // to a device file and reads the answer back from it, synchronously:
 //
-//   /dev/lab/db       the db link: tables' and singletons' REST calls (lab_db / env.TABLES)
-//   /dev/lab/call     an HTTP request for another function (call())
-//   /dev/lab/fetch    an outgoing request (fetch()): the course's internet
-//                     is the tenant's own functions, at http://NAME.lab.test/
-//   /dev/lab/obj      an object call (env.OBJECTS / lab_objects): the
+//   /dev/lemmas/db       the db link: tables' and singletons' REST calls (lemmas_db / env.TABLES)
+//   /dev/lemmas/call     an HTTP request for another function (call())
+//   /dev/lemmas/fetch    an outgoing request (fetch()): the course's internet
+//                     is the tenant's own functions, at http://NAME.lemmas.test/
+//   /dev/lemmas/obj      an object call (env.OBJECTS / lemmas_objects): the
 //                     tenant's object storage, kept as the store's bucket is
-//   /dev/lab/respond  the function's response
+//   /dev/lemmas/respond  the function's response
 //
 // A function whose line names a tail (`tail`) has its log posted to that
-// function after each request, as Lab's tail task posts it in batches.
+// function after each request, as Lemmas's tail task posts it in batches.
 //
-// The answers are the wire answers Lab's db task and egress task give, so
-// the runtime libraries (lib/) are Lab's own, with only their transport
-// changed. Tables of records and singletons are kept as on Lab, in Lab's
+// The answers are the wire answers Lemmas's db task and egress task give, so
+// the runtime libraries (lib/) are Lemmas's own, with only their transport
+// changed. Tables of records and singletons are kept as on Lemmas, in Lemmas's
 // own native document store (docstore/, built as docstore.wasm) on an
 // in-memory bucket, and what a request changed is saved through `save`
-// (the page keeps it in IndexedDB). As on Lab since its PR 402, there is
+// (the page keeps it in IndexedDB). As on Lemmas since its PR 402, there is
 // no SQL.
 //
 // It runs in a worker (worker.js) in the page, and in Node for the tests.
@@ -67,13 +67,13 @@ function parseWire(bytes) {
 function wireResponse(status, headers, body) {
   let head = `HTTP/1.1 ${status} ${REASONS[status] ?? "Status"}\r\n`;
   for (const [k, v] of headers) if (k !== "content-length" && k !== "transfer-encoding") head += `${k}: ${v}\r\n`;
-  // Chunked, as Lab's egress and db tasks answer.
+  // Chunked, as Lemmas's egress and db tasks answer.
   const chunk = body.length ? [enc.encode(`${body.length.toString(16)}\r\n`), body, enc.encode("\r\n")] : [];
   return cat([enc.encode(head + "transfer-encoding: chunked\r\n\r\n"), ...chunk, enc.encode("0\r\n\r\n")]);
 }
 const jsonAnswer = (v, status = 200) => wireResponse(status, [["content-type", "application/json"]], enc.encode(JSON.stringify(v)));
 
-// Lab's native document store (docstore/: Lab's core/guest/linux/docstore,
+// Lemmas's native document store (docstore/: Lemmas's core/guest/linux/docstore,
 // built for the page as docstore.wasm), on an in-memory bucket. `saved` is
 // the bucket as last saved (its JSON, as bytes). call({ op, db, ... }) is
 // one of its calls (docstore/src/lib.rs); dump() the bucket, to save.
@@ -95,8 +95,8 @@ export function docstoreRunner(mod, saved) {
 }
 
 // The platform: `programs` are compiled WebAssembly.Modules ({ python,
-// qjs, docstore }: docstore.wasm, Lab's native document store); `lib` the
-// runtime's files ({ "path": text } under /lab); `saved` what was kept
+// qjs, docstore }: docstore.wasm, Lemmas's native document store); `lib` the
+// runtime's files ({ "path": text } under /lemmas); `saved` what was kept
 // from before ({ STORE: the store's bucket }).
 export const STORE = "docstore", OBJECTS = "objects";
 export function makePlatform({ programs, lib, saved = {} }) {
@@ -105,7 +105,7 @@ export function makePlatform({ programs, lib, saved = {} }) {
   const objects = new Map(saved[OBJECTS] ? Object.entries(JSON.parse(dec.decode(saved[OBJECTS]))) : []);
   const dumpObjects = () => enc.encode(JSON.stringify(Object.fromEntries(objects)));
   // A tree of files from { "path/to/file": text }: the runtime's (read
-  // only) at /lab, a function's at /app (an example's may have folders,
+  // only) at /lemmas, a function's at /app (an example's may have folders,
   // the Flask blog's packages).
   const tree = (files, readonly) => {
     const root = new Map();
@@ -164,14 +164,14 @@ export function makePlatform({ programs, lib, saved = {} }) {
       ["fetch", new Device((bytes) => fetchDevice(fn, bytes, counts, ctx))],
       ["obj", new Device((bytes) => objDevice(fn, bytes, counts, ctx))],
     ]);
-    const root = new Map([["app", tree(fn.files, false)], ["lab", libTree()], ["dev", new Directory(new Map([["lab", new Directory(devices)]]))], ["tmp", new Directory(new Map())]]);
+    const root = new Map([["app", tree(fn.files, false)], ["lemmas", libTree()], ["dev", new Directory(new Map([["lemmas", new Directory(devices)]]))], ["tmp", new Directory(new Map())]]);
     const stdin = enc.encode(JSON.stringify({ method: req.method, path: req.path, headers: req.headers, body: b64(req.body), url: req.url }));
     const py = fn.lang === "python";
-    const argv = py ? ["python", "-S", "/lab/run.py"] : ["qjs", "--std", "/lab/run.js"];
-    // Its environment (env= on its line): `vars`, named in LAB_VARS for JS's env.
+    const argv = py ? ["python", "-S", "/lemmas/run.py"] : ["qjs", "--std", "/lemmas/run.js"];
+    // Its environment (env= on its line): `vars`, named in LEMMAS_VARS for JS's env.
     const vars = Object.entries(fn.vars ?? {}).map(([k, v]) => `${k}=${v}`);
-    if (vars.length) vars.push(`LAB_VARS=${Object.keys(fn.vars).join(",")}`);
-    const w = new WASI(argv, ["HOME=/tmp", "PYTHONDONTWRITEBYTECODE=1", `LAB_FUNCTION=${fn.name}`, ...vars], [new OpenFile(new File(stdin)), new ConsoleStdout(out), new ConsoleStdout(err), new PreopenDirectory("/", root)], { debug: false });
+    if (vars.length) vars.push(`LEMMAS_VARS=${Object.keys(fn.vars).join(",")}`);
+    const w = new WASI(argv, ["HOME=/tmp", "PYTHONDONTWRITEBYTECODE=1", `LEMMAS_FUNCTION=${fn.name}`, ...vars], [new OpenFile(new File(stdin)), new ConsoleStdout(out), new ConsoleStdout(err), new PreopenDirectory("/", root)], { debug: false });
     let code;
     try {
       const inst = new WebAssembly.Instance(py ? programs.python : programs.qjs, { wasi_snapshot_preview1: w.wasiImport });
@@ -191,20 +191,20 @@ export function makePlatform({ programs, lib, saved = {} }) {
     return { status: response.status, headers: response.headers, body: unb64(response.body), ms };
   }
 
-  // /dev/lab/db: the db link. Lab's db task takes REST calls on it:
+  // /dev/lemmas/db: the db link. Lemmas's db task takes REST calls on it:
   // tables of records and singletons (restCall).
   function dbDevice(fn, bytes, counts, ctx) {
     const t0 = performance.now();
     let m;
-    try { m = parseWire(bytes); } catch (e) { return jsonAnswer({ error: e.message, kind: "refused", code: "LAB_BAD_REQUEST" }, 400); }
+    try { m = parseWire(bytes); } catch (e) { return jsonAnswer({ error: e.message, kind: "refused", code: "LEMMAS_BAD_REQUEST" }, 400); }
     const [method, target = ""] = m.line.split(" ");
     if (target.startsWith("/v0/") || target.startsWith("/singleton/")) return restCall(fn, databasesOf(fn), method, target, m.body, counts, ctx, t0);
     const error = "a request is /v0/BASE/TABLE (tables of records) or /singleton/BASE/KIND/NAME";
     ctx.trace.push({ fn: fn.name, kind: "rest", db: "?", what: `${method} ${target}`, error });
-    return jsonAnswer({ error, kind: "refused", code: "LAB_BAD_REQUEST" }, 400);
+    return jsonAnswer({ error, kind: "refused", code: "LEMMAS_BAD_REQUEST" }, 400);
   }
 
-  // The db link's REST calls (Lab PR 402): tables of records,
+  // The db link's REST calls (Lemmas PR 402): tables of records,
   // /v0/BASE/TABLE[/RECORD] and /v0/BASE/batch, and singletons,
   // /singleton/BASE/KIND/NAME. BASE is _ for the function's own database
   // (its line's first), else a name its line gives it.
@@ -227,10 +227,10 @@ export function makePlatform({ programs, lib, saved = {} }) {
     return jsonAnswer(r.body ?? { error: r.error, kind: "sql", code: r.code }, r.status ?? 400);
   }
 
-  // /dev/lab/fetch: "METHOD URL HTTP/1.1", headers, body, as Lab's egress
+  // /dev/lemmas/fetch: "METHOD URL HTTP/1.1", headers, body, as Lemmas's egress
   // task takes it (fetch= on the line, a count per request). The course
   // reaches no other site, so its internet is the tenant's functions at
-  // http://NAME.lab.test/ (a tail's isn't public).
+  // http://NAME.lemmas.test/ (a tail's isn't public).
   function fetchDevice(fn, bytes, counts, ctx) {
     const t0 = performance.now();
     const refuse = (code, why, to = "?") => { ctx.trace.push({ fn: fn.name, kind: "fetch", to, error: why }); return enc.encode(`LAB-ERR ${code} ${why}\r\n`); };
@@ -241,9 +241,9 @@ export function makePlatform({ programs, lib, saved = {} }) {
     try { u = new URL(target); } catch { return refuse("HTTP-request-URI-invalid", `${target}: not a URL`); }
     if (!fn.fetch) return refuse("HTTP-request-denied", "this function may make no outgoing requests (no fetch= on its tenant's line)", u.host);
     if (++counts.fetch > fn.fetch) return refuse("HTTP-request-denied", `too many subrequests: this request has made all its tenant allows (fetch=${fn.fetch})`, u.host);
-    const name = u.hostname.endsWith(".lab.test") ? u.hostname.slice(0, -".lab.test".length) : null;
+    const name = u.hostname.endsWith(".lemmas.test") ? u.hostname.slice(0, -".lemmas.test".length) : null;
     const callee = name && fns.get(name);
-    if (!callee || tails.has(name)) return refuse("destination-not-found", `${u.host}: the course's internet is this lesson's functions, at http://NAME.lab.test/`, u.host);
+    if (!callee || tails.has(name)) return refuse("destination-not-found", `${u.host}: the course's internet is this lesson's functions, at http://NAME.lemmas.test/`, u.host);
     if (ctx.depth + 1 >= LIMITS.depth) return refuse("loop-detected", `a chain of more than ${LIMITS.depth} requests`, u.host);
     const at = ctx.trace.length;
     ctx.trace.push(null);
@@ -254,7 +254,7 @@ export function makePlatform({ programs, lib, saved = {} }) {
     return wireResponse(r.status, r.headers, r.body);
   }
 
-  // /dev/lab/obj: one object call, as Lab's objects task takes it (obj= on
+  // /dev/lemmas/obj: one object call, as Lemmas's objects task takes it (obj= on
   // the line): GET, HEAD, PUT (If-Match, If-None-Match: *) and DELETE
   // /KEY, and GET /?prefix=&after=&limit=&delimiter= for a listing. Every
   // function of the tenant shares its objects; no other tenant sees them.
@@ -308,8 +308,8 @@ export function makePlatform({ programs, lib, saved = {} }) {
   }
 
   // A tailed function's log, posted to its tail after each request, as
-  // Lab's tail task posts a batch: POST /tail, X-Lab-Tail: the function,
-  // its lines grouped by run (core/README.md, "Tail functions"). On Lab a
+  // Lemmas's tail task posts a batch: POST /tail, X-Lemmas-Tail: the function,
+  // its lines grouped by run (core/README.md, "Tail functions"). On Lemmas a
   // batch goes once its first line has waited flush_ms (1 s), or 64 KiB.
   function deliverTails(ctx) {
     const by = new Map();
@@ -321,14 +321,14 @@ export function makePlatform({ programs, lib, saved = {} }) {
       const body = enc.encode(JSON.stringify({ function: name, dropped_lines: 0, lost_bytes: 0, events }));
       const t0 = performance.now(), at = ctx.trace.length;
       ctx.trace.push(null);
-      const r = run(tail, { method: "POST", path: "/tail", url: `http://${tail.name}.lab.test/tail`, headers: [["host", `${tail.name}.lab.test`], ["content-type", "application/json"], ["x-lab-tail", name], ["content-length", String(body.length)]], body }, ctx);
+      const r = run(tail, { method: "POST", path: "/tail", url: `http://${tail.name}.lemmas.test/tail`, headers: [["host", `${tail.name}.lemmas.test`], ["content-type", "application/json"], ["x-lemmas-tail", name], ["content-length", String(body.length)]], body }, ctx);
       ctx.trace[at] = { fn: name, kind: "tail", to: tail.name, method: "POST", path: "/tail", status: r.status, ms: Math.round(performance.now() - t0), note: `${events.reduce((a, e) => a + e.logs.length, 0)} lines` };
     }
   }
   let runSeq = 0;
   const offsets = new Map();
 
-  // /dev/lab/call: "METHOD http://NAME/path HTTP/1.1", headers, body.
+  // /dev/lemmas/call: "METHOD http://NAME/path HTTP/1.1", headers, body.
   function callDevice(fn, bytes, counts, ctx) {
     const refuse = (code, why, to = "?") => { ctx.trace.push({ fn: fn.name, kind: "call", to, error: why }); return enc.encode(`LAB-ERR ${code} ${why}\r\n`); };
     let m;
@@ -344,7 +344,7 @@ export function makePlatform({ programs, lib, saved = {} }) {
     const at = ctx.trace.length;
     ctx.trace.push(null);
     ctx.depth++;
-    const r = run(callee, { method, path: u.pathname + u.search, url: `http://${name}.lab.test${u.pathname}${u.search}`, headers: m.headers.filter(([k]) => k !== "content-length").concat([["x-lab-caller", fn.name]]), body: m.body }, ctx);
+    const r = run(callee, { method, path: u.pathname + u.search, url: `http://${name}.lemmas.test${u.pathname}${u.search}`, headers: m.headers.filter(([k]) => k !== "content-length").concat([["x-lemmas-caller", fn.name]]), body: m.body }, ctx);
     ctx.depth--;
     ctx.trace[at] = { fn: fn.name, kind: "call", to: name, method, path: u.pathname + u.search, status: r.status, ms: r.ms };
     return wireResponse(r.status, r.headers, r.body);
@@ -355,7 +355,7 @@ export function makePlatform({ programs, lib, saved = {} }) {
     deploy(name, list) {
       tenant = name;
       fns = new Map(list.map((f) => [f.name, f]));
-      // As Lab's boot checks: a tail is another function of the tenant, with no tail of its own.
+      // As Lemmas's boot checks: a tail is another function of the tenant, with no tail of its own.
       tails = new Set(list.filter((f) => f.tail).map((f) => f.tail));
       for (const f of list) if (f.tail && (!fns.has(f.tail) || f.tail === f.name || fns.get(f.tail).tail)) throw new Error(`${f.name}: tail=${f.tail} must name another of the tenant's functions, one with no tail of its own`);
       for (const f of list) for (const c of f.calls ?? []) if (tails.has(c)) throw new Error(`${f.name}: call=${c} names a tail function, which takes no calls`);
@@ -365,23 +365,23 @@ export function makePlatform({ programs, lib, saved = {} }) {
     request({ method = "GET", url, headers = [], body = new Uint8Array() }) {
       const ctx = { log: [], trace: [], dirty: new Set(), depth: 0, runs: [] };
       const u = new URL(url);
-      const name = u.hostname.endsWith(".lab.test") ? u.hostname.slice(0, -".lab.test".length) : null;
+      const name = u.hostname.endsWith(".lemmas.test") ? u.hostname.slice(0, -".lemmas.test".length) : null;
       const fn = name && fns.get(name);
       let r;
       if (!name) {
-        // An address out of the lab, such as where a redirect leads: the
+        // An address out of the lemmas, such as where a redirect leads: the
         // course reaches no other site, so it says where it would have gone.
         const esc = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-        r = { status: 200, headers: [["content-type", "text/html; charset=utf-8"]], body: enc.encode(`<!doctype html><title>Outside the lab</title><body style="font:15px/1.5 system-ui,sans-serif;margin:2rem;color:#333"><h2 style="margin:0 0 .5rem">Outside the lab</h2><p>This browser only reaches the lesson's functions. On the internet it would now open <a href="${esc(u.href)}">${esc(u.href)}</a>.</p>`), ms: 0 };
+        r = { status: 200, headers: [["content-type", "text/html; charset=utf-8"]], body: enc.encode(`<!doctype html><title>Outside the lemmas</title><body style="font:15px/1.5 system-ui,sans-serif;margin:2rem;color:#333"><h2 style="margin:0 0 .5rem">Outside the lemmas</h2><p>This browser only reaches the lesson's functions. On the internet it would now open <a href="${esc(u.href)}">${esc(u.href)}</a>.</p>`), ms: 0 };
       } else if (fn && tails.has(name)) {
         // The gateway reaches no tail: only the tail task does.
         r = { status: 404, headers: [["content-type", "application/json"]], body: enc.encode(JSON.stringify({ error: `${name} is a tail function: it takes its functions' logs, not requests` })), ms: 0 };
       } else if (!fn) {
-        const known = [...fns.keys()].map((n) => `http://${n}.lab.test/`);
+        const known = [...fns.keys()].map((n) => `http://${n}.lemmas.test/`);
         r = { status: 404, headers: [["content-type", "application/json"]], body: enc.encode(JSON.stringify({ error: `no function at ${u.host}`, functions: known })), ms: 0 };
       } else {
         const hs = headers.map(([k, v]) => [k.toLowerCase(), v]).filter(([k]) => k !== "host");
-        // http://USER:PASSWORD@NAME.lab.test/: Basic credentials, as curl -u sends them.
+        // http://USER:PASSWORD@NAME.lemmas.test/: Basic credentials, as curl -u sends them.
         if (u.username && !hs.some(([k]) => k === "authorization")) hs.push(["authorization", `Basic ${btoa(`${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`)}`]);
         u.username = ""; u.password = "";
         r = run(fn, { method: method.toUpperCase(), path: u.pathname + u.search, url: u.href, headers: [["host", u.host], ...hs, ...(body.length ? [["content-length", String(body.length)]] : [])], body }, ctx);
@@ -403,7 +403,7 @@ export function makePlatform({ programs, lib, saved = {} }) {
         const v = {};
         if (store) {
           const r = store.call({ op: "show", db: key });
-          // A table's record is kept as the document {_id, c, f} (Lab's
+          // A table's record is kept as the document {_id, c, f} (Lemmas's
           // docstore/src/tables.rs): shown as the record the API gives.
           const tables = {}, colls = {};
           for (const [c, docs] of Object.entries(r.collections ?? {})) {

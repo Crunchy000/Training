@@ -22,23 +22,23 @@ through the other.
 Code: [`app.py`](app.py) and its [`templates/`](templates/). Flask and
 its packages go beside `app.py`, put there by [`vendor.sh`](vendor.sh)
 from the pinned [`requirements.txt`](requirements.txt) (see "Flask on
-Lab" below). They aren't committed: run `./vendor.sh` once after a clone.
+Lemmas" below). They aren't committed: run `./vendor.sh` once after a clone.
 
-**Try it in the browser:** [the course page](https://crunchy000.github.io/Training/functions/#python/ex-blog-flask).
+**Try it in the browser:** [the course page](https://crunchy000.github.io/Lab/functions/#python/ex-blog-flask).
 The page's browser shows the HTML, follows the redirects and submits the
 forms. For the admin pages, put the user and password in the address,
-`http://admin:lab@blog.lab.test/admin`, and it sends them as Basic
+`http://admin:lemmas@blog.lemmas.test/admin`, and it sends them as Basic
 credentials. The first request takes a second or two: Python reads
-Flask's 2 MB of source on every request, as a fresh Lab function does
+Flask's 2 MB of source on every request, as a fresh Lemmas function does
 before it has a layer (see "What it costs" below).
 
-> **On Lab itself, Flask needs Lab PR 407** (`wasi_http.wsgi`), which is
+> **On Lemmas itself, Flask needs Lemmas PR 407** (`wasi_http.wsgi`), which is
 > still open. The course page already has the adapter, copied from that
-> PR. Until it merges, the app runs here but not on a Lab cluster.
+> PR. Until it merges, the app runs here but not on a Lemmas cluster.
 
 ## What it shows
 
-- **Flask on Lab.** `handle = wsgi(app)` is the whole integration: Lab
+- **Flask on Lemmas.** `handle = wsgi(app)` is the whole integration: Lemmas
   calls `handle(request)` for each request, and `wsgi` turns that into
   one WSGI call of the app. `env` (the function's bindings) is
   `wasi_http.env`, importable anywhere.
@@ -57,9 +57,9 @@ before it has a layer (see "What it costs" below).
 
 ## The code
 
-### Flask on Lab
+### Flask on Lemmas
 
-Lab runs a Python function as a script, `python /app/app.py` on its line,
+Lemmas runs a Python function as a script, `python /app/app.py` on its line,
 that defines `handle(request)` or `handle(request, env)`. A Flask app is
 a WSGI app, so the adapter from `wasi_http` makes one into the other:
 
@@ -76,15 +76,15 @@ def home():
 handle = wsgi(app)
 ```
 
-`wsgi(app)` builds the WSGI `environ` from Lab's request (the method,
-path, query, headers and body, with `environ["lab.env"]` for the env),
+`wsgi(app)` builds the WSGI `environ` from Lemmas's request (the method,
+path, query, headers and body, with `environ["lemmas.env"]` for the env),
 calls the app once, and joins what it answers into one response. There is
 no server and no thread: each request is one call, in a fresh copy of the
 function, so nothing is kept in memory between requests. Flask's `g` and
 `session` work within a request. A session cookie needs a `SECRET_KEY`,
 which would go in the `env=` file too.
 
-Lab doesn't install packages, so Flask ships with the function, as plain
+Lemmas doesn't install packages, so Flask ships with the function, as plain
 source beside `app.py`:
 
 ```sh
@@ -160,8 +160,8 @@ when you made it yourself.
 
 ```python
 env.TABLES.Posts.create({
-    "Slug": "hello-lab", "Title": "Hello, Lab", "Body": "...",
-    "Tags": ["lab", "functions"], "Published": True, "PublishedAt": "2026-12-20T...", "Views": 0,
+    "Slug": "hello-lemmas", "Title": "Hello, Lemmas", "Body": "...",
+    "Tags": ["lemmas", "functions"], "Published": True, "PublishedAt": "2026-12-20T...", "Views": 0,
 })
 ```
 
@@ -213,8 +213,8 @@ comments in one all-or-nothing step.
 
 Flask is about 2 MB of Python. A function with it uses more memory than a
 plain handler, and importing it is most of a request's time until there
-are compiled files to load. Lab PR 407 makes `lab deploy` compile the
-`.py` files to `.pyc` (with Python 3.14, as Lab runs) before it signs the
+are compiled files to load. Lemmas PR 407 makes `lemmas deploy` compile the
+`.py` files to `.pyc` (with Python 3.14, as Lemmas runs) before it signs the
 zip. In its checks, building a Flask function's layer (its first start)
 took about 2 seconds from the compiled files and 7 to 8 from source, under
 emulation, and later requests took 90 to 130 ms. The course page has no compiled files and no layers, so each
@@ -224,7 +224,7 @@ For an app this size, the [Hono blog](../blog-hono/) is lighter: Hono is
 23 KB. Flask is worth it when you know it already, or want its
 ecosystem.
 
-## Run it on Lab
+## Run it on Lemmas
 
 1. **The tenant line** ([`registry.txt`](registry.txt)). `env=` names a
    file with `ADMIN_USER` and `ADMIN_PASSWORD`:
@@ -243,16 +243,16 @@ ecosystem.
 
    ```sh
    ./vendor.sh
-   lab --deploy http://DEPLOY-SERVICE:8090 --key blog.key --as blog deploy .
+   lemmas --deploy http://DEPLOY-SERVICE:8090 --key blog.key --as blog deploy .
    ```
 
 3. **Try it:**
 
    ```sh
-   B=https://blog.lab.example.com
+   B=https://blog.lemmas.example.com
    curl -s -u admin:PASSWORD -X POST $B/admin/seed
    curl -s $B/api/posts
-   curl -s -X POST $B/posts/hello-lab/comments -d 'author=ada&text=Hello'
+   curl -s -X POST $B/posts/hello-lemmas/comments -d 'author=ada&text=Hello'
    ```
 
    Then open `$B/` in a browser.
@@ -260,8 +260,8 @@ ecosystem.
 4. **Snapshots before risky changes**, as for the Hono blog:
 
    ```sh
-   lab db snapshot fn:blog before-import
-   lab db restore fn:blog --from before-import --to blog-before --yes   # a copy as it was
+   lemmas db snapshot fn:blog before-import
+   lemmas db restore fn:blog --from before-import --to blog-before --yes   # a copy as it was
    ```
 
 ## Exercises

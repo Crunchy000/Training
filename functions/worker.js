@@ -6,11 +6,11 @@
 import { makePlatform } from "./platform.js";
 
 const V = new URL(import.meta.url).search;
-const LIB = ["run.py", "wasi_http.py", "lab_db.py", "lab_objects.py", "run.js", "prelude.js"];
+const LIB = ["run.py", "wasi_http.py", "lemmas_db.py", "lemmas_objects.py", "run.js", "prelude.js"];
 let platform = null;
 
 async function init({ programs, saved }) {
-  // Lab's native document store (docstore/), for tables of records and singletons.
+  // Lemmas's native document store (docstore/), for tables of records and singletons.
   const storeWasm = new URL("./" + "docstore.wasm", import.meta.url).href;
   const [docstore, ...texts] = await Promise.all([
     WebAssembly.compileStreaming(fetch(storeWasm)),

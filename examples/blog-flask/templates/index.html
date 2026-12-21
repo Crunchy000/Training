@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% set title = "Posts tagged " ~ tag if tag else "The Lab blog" %}
+{% set title = "Posts tagged " ~ tag if tag else "The Lemmas blog" %}
 {% block body %}
 {% if tag %}<p><a href="/">All posts</a></p>{% endif %}
 {% for post in posts %}

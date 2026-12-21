@@ -1,6 +1,6 @@
 """site: a stand-in for the sites you'd watch, and for a chat webhook, so
 the example runs where the internet can't be reached (the course page).
-On Lab, point SITES and ALERT_URL at real ones instead.
+On Lemmas, point SITES and ALERT_URL at real ones instead.
 
   GET  /ok         200
   GET  /down       503

@@ -11,7 +11,7 @@ database (db=blog on its line) to see what that app keeps.
   POST /seed                    Authors and Books to look at, if there are none
 
 Every page wants Basic credentials: ADMIN_USER and ADMIN_PASSWORD from
-the function's environment (its env= file). Lab has no call that lists a
+the function's environment (its env= file). Lemmas has no call that lists a
 database's tables, so EXPLORE names them ("Books,Authors"); any other
 can be opened by name.
 """
@@ -22,7 +22,7 @@ import json
 from html import escape
 from urllib.parse import parse_qs, quote, unquote, urlencode
 
-from lab_db import DbError
+from lemmas_db import DbError
 from wasi_http import Response
 
 PAGE = 20
@@ -71,11 +71,11 @@ def handle(request, env):
         return page("Not found", f'<p>Nothing at {escape(request.path)}. <a href="/">The tables</a></p>'), 404, HTML
     except DbError as err:
         # The db task's codes say what went wrong: a filter it can't read
-        # is LAB_INVALID, a record that isn't there LAB_NOT_FOUND.
+        # is LEMMAS_INVALID, a record that isn't there LEMMAS_NOT_FOUND.
         to = f'<a href="{table_url(parts[1])}">Back to {escape(parts[1])}</a>' if len(parts) > 1 else '<a href="/">The tables</a>'
-        if err.code in ("LAB_INVALID", "LAB_TYPE"):
+        if err.code in ("LEMMAS_INVALID", "LEMMAS_TYPE"):
             return page("Refused", f'<p class="bad">{escape(str(err))}</p><p>{to}</p>'), 400, HTML
-        if err.code == "LAB_NOT_FOUND":
+        if err.code == "LEMMAS_NOT_FOUND":
             return page("Not found", f"<p>{escape(str(err))}</p><p>{to}</p>"), 404, HTML
         raise
 
@@ -116,7 +116,7 @@ def browse(table, name, q):
         try:
             kw["filter"] = json.loads(filter_text)
         except ValueError:
-            raise DbError(f"the filter isn't JSON: {filter_text}", "refused", code="LAB_INVALID")
+            raise DbError(f"the filter isn't JSON: {filter_text}", "refused", code="LEMMAS_INVALID")
     if sort:
         kw["sort"] = [{"field": sort, "direction": direction}]
     p = table.select(**kw)

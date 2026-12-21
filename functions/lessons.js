@@ -11,9 +11,9 @@ const COURSE = [
   {
     id: "hello",
     title: "A function",
-    text: `<p>A function is a small program that answers HTTP requests. Lab runs each one on demand: a request comes in, the function's code runs from a fresh copy, and its answer goes back. Nothing else is kept between requests, unless the function keeps it in a database (later lessons).</p>
+    text: `<p>A function is a small program that answers HTTP requests. Lemmas runs each one on demand: a request comes in, the function's code runs from a fresh copy, and its answer goes back. Nothing else is kept between requests, unless the function keeps it in a database (later lessons).</p>
 <p>In <b>Python</b> the function is <code>handle(request)</code> in <code>app.py</code>. Return a <code>dict</code> or <code>list</code> and it goes out as JSON; a <code>str</code> is text. In <b>JavaScript</b> it is the <code>fetch(request, env, ctx)</code> method of <code>app.js</code>'s default export, as on Cloudflare Workers, and it returns a <code>Response</code>.</p>
-<p>Each function has an address, <code>http://NAME.lab.test/</code>. Open it in the browser on the right: JSON answers are pretty-printed and fold. Then change the code and press Go again: every request runs what is in the editor.</p>`,
+<p>Each function has an address, <code>http://NAME.lemmas.test/</code>. Open it in the browser on the right: JSON answers are pretty-printed and fold. Then change the code and press Go again: every request runs what is in the editor.</p>`,
     fns: [{
       name: "hello",
       py: `def handle(request):
@@ -44,8 +44,8 @@ const COURSE = [
 `,
     }],
     tries: [
-      { url: "http://hello.lab.test/" },
-      { url: "http://hello.lab.test/greet?name=Ada" },
+      { url: "http://hello.lemmas.test/" },
+      { url: "http://hello.lemmas.test/greet?name=Ada" },
     ],
   },
   {
@@ -125,18 +125,18 @@ export default {
 `,
     }],
     tries: [
-      { url: "http://books.lab.test/books" },
-      { url: "http://books.lab.test/books/2" },
-      { url: "http://books.lab.test/books/9" },
-      { method: "POST", url: "http://books.lab.test/books", body: `{"title": "Emma", "year": 1815}` },
-      { method: "POST", url: "http://books.lab.test/books", body: `not json` },
+      { url: "http://books.lemmas.test/books" },
+      { url: "http://books.lemmas.test/books/2" },
+      { url: "http://books.lemmas.test/books/9" },
+      { method: "POST", url: "http://books.lemmas.test/books", body: `{"title": "Emma", "year": 1815}` },
+      { method: "POST", url: "http://books.lemmas.test/books", body: `not json` },
     ],
   },
   {
     id: "calls",
     title: "Calling another function",
-    text: `<p>Functions of one tenant can call each other. The caller names the function, not an address: <code>call("prices", "/apple")</code>. Lab's egress task routes the call to wherever that function runs, and retries what cannot have reached it yet.</p>
-<p>A function may call only the functions its tenant line names in <code>call=</code> (shown above the editor), and at most 32 times for each request it serves. The callee sees who called in the <code>x-lab-caller</code> header.</p>
+    text: `<p>Functions of one tenant can call each other. The caller names the function, not an address: <code>call("prices", "/apple")</code>. Lemmas's egress task routes the call to wherever that function runs, and retries what cannot have reached it yet.</p>
+<p>A function may call only the functions its tenant line names in <code>call=</code> (shown above the editor), and at most 32 times for each request it serves. The callee sees who called in the <code>x-lemmas-caller</code> header.</p>
 <p>Here <code>shop</code> works out a basket's price by calling <code>prices</code> for each item. Open the log below the browser to see each call and how long it took. Try an item that is not on the list, and try calling a function that is not in <code>call=</code>.</p>`,
     fns: [{
       name: "shop",
@@ -184,7 +184,7 @@ def handle(request):
 
 def handle(request):
     item = request.path.strip("/")
-    print("price asked for", item, "by", request.headers.get("x-lab-caller"))
+    print("price asked for", item, "by", request.headers.get("x-lemmas-caller"))
     if item not in PRICES:
         return {"error": f"we do not sell {item}"}, 404
     return {"item": item, "pence": PRICES[item]}
@@ -194,7 +194,7 @@ def handle(request):
 export default {
   async fetch(request) {
     const item = new URL(request.url).pathname.replace(/^\\/|\\/$/g, "");
-    console.log("price asked for", item, "by", request.headers.get("x-lab-caller"));
+    console.log("price asked for", item, "by", request.headers.get("x-lemmas-caller"));
     if (!(item in PRICES)) {
       return Response.json({ error: \`we do not sell \${item}\` }, { status: 404 });
     }
@@ -204,22 +204,22 @@ export default {
 `,
     }],
     tries: [
-      { url: "http://shop.lab.test/?items=apple,pear,mango" },
-      { url: "http://shop.lab.test/?items=apple,kiwi" },
-      { url: "http://prices.lab.test/banana" },
+      { url: "http://shop.lemmas.test/?items=apple,pear,mango" },
+      { url: "http://shop.lemmas.test/?items=apple,kiwi" },
+      { url: "http://prices.lemmas.test/banana" },
     ],
   },
   {
     id: "counter",
     hidden: true,   // SQLite lessons: set aside for now (matt, 2026-12-20), kept to bring back
     title: "A durable object: the function's own database",
-    text: `<p>A function runs from scratch for every request, so a variable cannot count visits. State lives in a database. With <code>db</code> on its tenant line, a function has <b>its own SQLite database</b>: in Python <code>import lab_db as db</code>, in JavaScript <code>env.DB</code>. The calls are D1's: <code>prepare(sql)</code>, <code>bind(...)</code>, then <code>run()</code>, <code>all()</code>, <code>first()</code> or <code>raw()</code>.</p>
-<p>This is what Cloudflare calls a <b>Durable Object</b>: one owner of its own SQLite, which every request goes through. On Lab the node that holds the database's lease runs it in-process, one writer at a time, and streams each commit to object storage, so another node can take over with nothing lost.</p>
+    text: `<p>A function runs from scratch for every request, so a variable cannot count visits. State lives in a database. With <code>db</code> on its tenant line, a function has <b>its own SQLite database</b>: in Python <code>import lemmas_db as db</code>, in JavaScript <code>env.DB</code>. The calls are D1's: <code>prepare(sql)</code>, <code>bind(...)</code>, then <code>run()</code>, <code>all()</code>, <code>first()</code> or <code>raw()</code>.</p>
+<p>This is what Cloudflare calls a <b>Durable Object</b>: one owner of its own SQLite, which every request goes through. On Lemmas the node that holds the database's lease runs it in-process, one writer at a time, and streams each commit to object storage, so another node can take over with nothing lost.</p>
 <p>Press Go a few times. Then reload the whole page: the count is still there, because the course keeps each database in your browser. The <b>Databases</b> tab below the browser shows the tables.</p>`,
     fns: [{
       name: "counter",
       db: true,
-      py: `import lab_db as db
+      py: `import lemmas_db as db
 
 
 def handle(request):
@@ -262,9 +262,9 @@ def handle(request):
 `,
     }],
     tries: [
-      { url: "http://counter.lab.test/" },
-      { url: "http://counter.lab.test/about" },
-      { method: "DELETE", url: "http://counter.lab.test/", body: "" },
+      { url: "http://counter.lemmas.test/" },
+      { url: "http://counter.lemmas.test/about" },
+      { method: "DELETE", url: "http://counter.lemmas.test/", body: "" },
     ],
   },
   {
@@ -280,7 +280,7 @@ def handle(request):
     fns: [{
       name: "todos",
       db: true,
-      py: `import lab_db as db
+      py: `import lemmas_db as db
 
 db.exec("""
 CREATE TABLE IF NOT EXISTS todos (
@@ -380,11 +380,11 @@ export default {
 `,
     }],
     tries: [
-      { method: "POST", url: "http://todos.lab.test/todos", body: `{"title": "Learn about durable objects"}` },
-      { method: "POST", url: "http://todos.lab.test/todos", body: `{"title": "'); DROP TABLE todos; --"}` },
-      { url: "http://todos.lab.test/todos" },
-      { method: "PATCH", url: "http://todos.lab.test/todos/1", body: `{"done": true}` },
-      { method: "DELETE", url: "http://todos.lab.test/todos/2", body: "" },
+      { method: "POST", url: "http://todos.lemmas.test/todos", body: `{"title": "Learn about durable objects"}` },
+      { method: "POST", url: "http://todos.lemmas.test/todos", body: `{"title": "'); DROP TABLE todos; --"}` },
+      { url: "http://todos.lemmas.test/todos" },
+      { method: "PATCH", url: "http://todos.lemmas.test/todos/1", body: `{"done": true}` },
+      { method: "DELETE", url: "http://todos.lemmas.test/todos/2", body: "" },
     ],
   },
   {
@@ -392,13 +392,13 @@ export default {
     hidden: true,   // SQLite lessons: set aside for now (matt, 2026-12-20), kept to bring back
     title: "Batches: all or nothing",
     text: `<p>Moving money is two writes: take from one account, add to the other. If the second failed after the first, money would vanish. <code>batch([...])</code> runs several statements as <b>one transaction</b>: either all of them are kept, or none.</p>
-<p>A function cannot run <code>BEGIN</code> itself (try <code>/begin</code>: the answer is a 500, and the log says why). Lab holds no transaction open between calls, so a batch is the unit of all-or-nothing. A failed batch raises <code>DbError</code>; its <code>kind</code> is <code>"sql"</code> for the statements' own error (here, the <code>CHECK</code> that a balance never goes below zero), and nothing of it was kept.</p>
+<p>A function cannot run <code>BEGIN</code> itself (try <code>/begin</code>: the answer is a 500, and the log says why). Lemmas holds no transaction open between calls, so a batch is the unit of all-or-nothing. A failed batch raises <code>DbError</code>; its <code>kind</code> is <code>"sql"</code> for the statements' own error (here, the <code>CHECK</code> that a balance never goes below zero), and nothing of it was kept.</p>
 <p>Move 30 from Ada to Grace, then try to move 500: the answer is 409 and the balances have not changed.</p>`,
     fns: [{
       name: "bank",
       db: true,
-      py: `import lab_db as db
-from lab_db import DbError
+      py: `import lemmas_db as db
+from lemmas_db import DbError
 
 db.exec("""
 CREATE TABLE IF NOT EXISTS accounts (
@@ -469,26 +469,26 @@ def handle(request):
 `,
     }],
     tries: [
-      { url: "http://bank.lab.test/" },
-      { method: "POST", url: "http://bank.lab.test/transfer", body: `{"from": "ada", "to": "grace", "amount": 30}` },
-      { method: "POST", url: "http://bank.lab.test/transfer", body: `{"from": "ada", "to": "grace", "amount": 500}` },
-      { url: "http://bank.lab.test/begin" },
+      { url: "http://bank.lemmas.test/" },
+      { method: "POST", url: "http://bank.lemmas.test/transfer", body: `{"from": "ada", "to": "grace", "amount": 30}` },
+      { method: "POST", url: "http://bank.lemmas.test/transfer", body: `{"from": "ada", "to": "grace", "amount": 500}` },
+      { url: "http://bank.lemmas.test/begin" },
     ],
   },
   {
     id: "d1",
     hidden: true,   // SQLite lessons: set aside for now (matt, 2026-12-20), kept to bring back
     title: "D1: a database shared by functions",
-    text: `<p>A function's own database belongs to it alone. When several functions need the same data, the tenant has <b>named databases</b>, as Cloudflare's D1 databases are: <code>db=users</code> on a function's line lets it use the database <code>users</code>, in Python as <code>lab_db.database("users")</code> and in JavaScript as <code>env.DATABASES.users</code>. Lab sends each call to the node that holds that database, from wherever the function runs.</p>
+    text: `<p>A function's own database belongs to it alone. When several functions need the same data, the tenant has <b>named databases</b>, as Cloudflare's D1 databases are: <code>db=users</code> on a function's line lets it use the database <code>users</code>, in Python as <code>lemmas_db.database("users")</code> and in JavaScript as <code>env.DATABASES.users</code>. Lemmas sends each call to the node that holds that database, from wherever the function runs.</p>
 <p>Here <code>signup</code> adds people to <code>users</code> and <code>directory</code> reads them. <code>exec(sql)</code> runs a migration: several statements, no parameters, in one transaction. A UNIQUE email turns a second signup into a 409.</p>
 <p>The <code>directory</code> function also has its own database (<code>db</code>) where it counts lookups: one function, both kinds. See both in the Databases tab.</p>`,
     fns: [{
       name: "signup",
       databases: ["users"],
-      py: `import lab_db
-from lab_db import DbError
+      py: `import lemmas_db
+from lemmas_db import DbError
 
-users = lab_db.database("users")
+users = lemmas_db.database("users")
 users.exec("""
 CREATE TABLE IF NOT EXISTS people (
   id INTEGER PRIMARY KEY,
@@ -540,10 +540,10 @@ export default {
       name: "directory",
       db: true,
       databases: ["users"],
-      py: `import lab_db
+      py: `import lemmas_db
 
-users = lab_db.database("users")   # shared with signup
-own = lab_db.database()            # this function's own (db on its line)
+users = lemmas_db.database("users")   # shared with signup
+own = lemmas_db.database()            # this function's own (db on its line)
 own.exec("CREATE TABLE IF NOT EXISTS lookups (n INTEGER NOT NULL); INSERT INTO lookups SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM lookups);")
 
 
@@ -551,7 +551,7 @@ def handle(request):
     own.prepare("UPDATE lookups SET n = n + 1").run()
     try:
         people = users.prepare("SELECT id, name, joined FROM people ORDER BY name").all().results
-    except lab_db.DbError:
+    except lemmas_db.DbError:
         people = []   # no one has signed up yet: no table
     return {
         "people": people,
@@ -576,10 +576,10 @@ def handle(request):
 `,
     }],
     tries: [
-      { method: "POST", url: "http://signup.lab.test/", body: `{"name": "Ada Lovelace", "email": "ada@example.com"}` },
-      { method: "POST", url: "http://signup.lab.test/", body: `{"name": "Grace Hopper", "email": "grace@example.com"}` },
-      { method: "POST", url: "http://signup.lab.test/", body: `{"name": "Ada again", "email": "ada@example.com"}` },
-      { url: "http://directory.lab.test/" },
+      { method: "POST", url: "http://signup.lemmas.test/", body: `{"name": "Ada Lovelace", "email": "ada@example.com"}` },
+      { method: "POST", url: "http://signup.lemmas.test/", body: `{"name": "Grace Hopper", "email": "grace@example.com"}` },
+      { method: "POST", url: "http://signup.lemmas.test/", body: `{"name": "Ada again", "email": "ada@example.com"}` },
+      { url: "http://directory.lemmas.test/" },
     ],
   },
   {
@@ -587,7 +587,7 @@ def handle(request):
     hidden: true,   // SQLite lessons: set aside for now (matt, 2026-12-20), kept to bring back
     title: "One object per name: chat rooms",
     text: `<p>A Durable Object is usually one <b>per name</b>: a room, a user, a document. Every request for that name goes to the same object, so it can keep that name's state consistent without locks.</p>
-<p>On Lab, make that a function that owns the state, and have the others <code>call</code> it with the name in the path. Here <code>chat</code> is the public API; it checks the message and calls <code>room</code>, which keeps every room's messages in its own database, keyed by the room's name. Only <code>room</code> writes them, so it decides the order.</p>
+<p>On Lemmas, make that a function that owns the state, and have the others <code>call</code> it with the name in the path. Here <code>chat</code> is the public API; it checks the message and calls <code>room</code>, which keeps every room's messages in its own database, keyed by the room's name. Only <code>room</code> writes them, so it decides the order.</p>
 <p>Post to two rooms, then read one. Try a message that is too long: <code>chat</code> turns it away before it reaches the room.</p>`,
     fns: [{
       name: "chat",
@@ -630,7 +630,7 @@ def handle(request):
     }, {
       name: "room",
       db: true,
-      py: `import lab_db as db
+      py: `import lemmas_db as db
 
 db.exec("""
 CREATE TABLE IF NOT EXISTS messages (
@@ -677,16 +677,16 @@ def handle(request):
 `,
     }],
     tries: [
-      { method: "POST", url: "http://chat.lab.test/rooms/lobby", body: `{"who": "ada", "text": "hello, lobby"}` },
-      { method: "POST", url: "http://chat.lab.test/rooms/lobby", body: `{"who": "grace", "text": "hi ada"}` },
-      { method: "POST", url: "http://chat.lab.test/rooms/garden", body: `{"who": "alan", "text": "anyone here?"}` },
-      { url: "http://chat.lab.test/rooms/lobby" },
-      { method: "POST", url: "http://chat.lab.test/rooms/lobby", body: `{"who": "spam", "text": "${"a".repeat(201)}"}` },
+      { method: "POST", url: "http://chat.lemmas.test/rooms/lobby", body: `{"who": "ada", "text": "hello, lobby"}` },
+      { method: "POST", url: "http://chat.lemmas.test/rooms/lobby", body: `{"who": "grace", "text": "hi ada"}` },
+      { method: "POST", url: "http://chat.lemmas.test/rooms/garden", body: `{"who": "alan", "text": "anyone here?"}` },
+      { url: "http://chat.lemmas.test/rooms/lobby" },
+      { method: "POST", url: "http://chat.lemmas.test/rooms/lobby", body: `{"who": "spam", "text": "${"a".repeat(201)}"}` },
     ],
   },
   {
     id: "docs",
-    hidden: true,   // MongoDB-style collections: replaced by tables of records (matt, 2026-12-20, Lab PR 402), kept to bring back
+    hidden: true,   // MongoDB-style collections: replaced by tables of records (matt, 2026-12-20, Lemmas PR 402), kept to bring back
     title: "Documents: JSON with no schema",
     text: `<p>Not every app wants tables. A <b>collection</b> holds JSON documents, each its own shape, in the shape of MongoDB's driver: no schema, no migration when a document grows a field. Here it is the function's own database's (<code>env.DATABASES.NAME.collection("books")</code> / <code>db.database("NAME").collection("books")</code> for a shared one).</p>
 <ul><li><code>insert_one</code> / <code>insertOne</code> keeps a document. Its <code>_id</code> is yours if you give one (a string or an integer), else one is made.</li>
@@ -694,12 +694,12 @@ def handle(request):
 <li><code>find(filter)</code> takes MongoDB's filters: <code>{"year": 1969}</code>, <code>{"rating": {"$gte": 4}}</code>, <code>{"tags": {"$all": ["sf"]}}</code>, <code>$in</code>, <code>$or</code>, <code>$exists</code>, dotted paths. One difference: <code>{"tags": "sf"}</code> matches a field that <i>is</i> <code>"sf"</code>, not a list holding it; that is <code>$all</code> (or <code>$elemMatch</code>).</li>
 <li><code>update_one(filter, {"$set": ..., "$inc": ...})</code> changes only what it says: <code>$set</code>, <code>$unset</code>, <code>$inc</code>, <code>$push</code>, <code>$addToSet</code>, <code>$pull</code>, ...</li>
 <li><code>create_index({"year": 1})</code> makes the filters and sorts on that field use an index. It is kept: asking again does nothing.</li></ul>
-<p>On Lab, documents live in its own <b>document store on object storage</b>: a log of commits and sorted runs on S3, with indexes and transactions on top, every tenant's keys apart. The course runs that same store (Lab's code, built for the browser) on a bucket kept in your browser. Every call is one transaction, all or nothing. The Log shows each call; the Databases tab shows each collection's documents.</p>
+<p>On Lemmas, documents live in its own <b>document store on object storage</b>: a log of commits and sorted runs on S3, with indexes and transactions on top, every tenant's keys apart. The course runs that same store (Lemmas's code, built for the browser) on a bucket kept in your browser. Every call is one transaction, all or nothing. The Log shows each call; the Databases tab shows each collection's documents.</p>
 <p>Add the two books, filter them, give one a rating it did not have, try adding it again, then ask for the well rated ones.</p>`,
     fns: [{
       name: "books",
       db: true,
-      py: `import lab_db as db
+      py: `import lemmas_db as db
 
 # A collection of JSON documents in the function's own database: made
 # by the first write, and the index once.
@@ -812,12 +812,12 @@ export default {
 `,
     }],
     tries: [
-      { method: "POST", url: "http://books.lab.test/books", body: `{"_id": "left-hand", "title": "The Left Hand of Darkness", "author": "Ursula K. Le Guin", "year": 1969, "tags": ["sf", "classic"]}` },
-      { method: "POST", url: "http://books.lab.test/books", body: `{"_id": "piranesi", "title": "Piranesi", "author": "Susanna Clarke", "year": 2020, "tags": ["fantasy"], "rating": 5, "pages": 245}` },
-      { url: "http://books.lab.test/books?tag=sf" },
-      { method: "PATCH", url: "http://books.lab.test/books/left-hand", body: `{"rating": 4, "read": true}` },
-      { method: "POST", url: "http://books.lab.test/books", body: `{"_id": "left-hand", "title": "The Left Hand of Darkness, again"}` },
-      { url: "http://books.lab.test/books?min_rating=4" },
+      { method: "POST", url: "http://books.lemmas.test/books", body: `{"_id": "left-hand", "title": "The Left Hand of Darkness", "author": "Ursula K. Le Guin", "year": 1969, "tags": ["sf", "classic"]}` },
+      { method: "POST", url: "http://books.lemmas.test/books", body: `{"_id": "piranesi", "title": "Piranesi", "author": "Susanna Clarke", "year": 2020, "tags": ["fantasy"], "rating": 5, "pages": 245}` },
+      { url: "http://books.lemmas.test/books?tag=sf" },
+      { method: "PATCH", url: "http://books.lemmas.test/books/left-hand", body: `{"rating": 4, "read": true}` },
+      { method: "POST", url: "http://books.lemmas.test/books", body: `{"_id": "left-hand", "title": "The Left Hand of Darkness, again"}` },
+      { url: "http://books.lemmas.test/books?min_rating=4" },
     ],
   },  {
     id: "docsql",
@@ -828,13 +828,13 @@ export default {
 <li><code>GROUP BY</code> with <code>COUNT</code>, <code>SUM</code>, <code>AVG</code>, <code>MIN</code> and <code>MAX</code>, and <code>HAVING</code>.</li>
 <li><code>UNNEST(tags) AS tag</code> gives a row for each element of a list.</li>
 <li><code>DESCRIBE books</code> lists the columns, found by sampling the documents; <code>SHOW COLLECTIONS</code> lists the collections.</li>
-<li>No joins, no subqueries, no <code>INSERT</code>, <code>UPDATE</code> or <code>DELETE</code>: each fails with the code <code>LAB_DOC_SQL</code>. For joins and relational schemas, use SQLite.</li></ul>
-<p>In Python it is <code>lab_db.docs_sql(sql, *values)</code>, in JavaScript <code>env.DOCS.sql(sql, ...values)</code>: a list of rows. The Log shows the SQLite each query became. <b>This is a prototype</b> of an API Lab is building, so its names may change.</p>
+<li>No joins, no subqueries, no <code>INSERT</code>, <code>UPDATE</code> or <code>DELETE</code>: each fails with the code <code>LEMMAS_DOC_SQL</code>. For joins and relational schemas, use SQLite.</li></ul>
+<p>In Python it is <code>lemmas_db.docs_sql(sql, *values)</code>, in JavaScript <code>env.DOCS.sql(sql, ...values)</code>: a list of rows. The Log shows the SQLite each query became. <b>This is a prototype</b> of an API Lemmas is building, so its names may change.</p>
 <p>Try the fixed reports, then write your own query in the address bar after <code>/sql?q=</code>.</p>`,
     fns: [{
       name: "reports",
       db: true,
-      py: `import lab_db as db
+      py: `import lemmas_db as db
 
 books = db.collection("books")
 if books.count_documents() == 0:          # the first request fills the shelf
@@ -910,35 +910,35 @@ export default {
 `,
     }],
     tries: [
-      { url: "http://reports.lab.test/describe" },
-      { url: "http://reports.lab.test/since/2000" },
-      { url: "http://reports.lab.test/authors" },
-      { url: "http://reports.lab.test/tags" },
-      { url: "http://reports.lab.test/sql?q=SELECT title, rating FROM books WHERE 'classic' IN (tags[0], tags[1]) ORDER BY title" },
-      { url: "http://reports.lab.test/sql?q=UPDATE books SET rating = 1" },
-      { url: "http://reports.lab.test/sql?q=SELECT * FROM books JOIN authors ON author.name = authors.name" },
+      { url: "http://reports.lemmas.test/describe" },
+      { url: "http://reports.lemmas.test/since/2000" },
+      { url: "http://reports.lemmas.test/authors" },
+      { url: "http://reports.lemmas.test/tags" },
+      { url: "http://reports.lemmas.test/sql?q=SELECT title, rating FROM books WHERE 'classic' IN (tags[0], tags[1]) ORDER BY title" },
+      { url: "http://reports.lemmas.test/sql?q=UPDATE books SET rating = 1" },
+      { url: "http://reports.lemmas.test/sql?q=SELECT * FROM books JOIN authors ON author.name = authors.name" },
     ],
   },
   {
     id: "tables",
     title: "Tables of records",
-    text: `<p>State lives in a <b>table of records</b>, in the shape of Airtable's API. A record is <code>{ id, createdTime, fields }</code>; its fields are any JSON, with no schema to declare, and a table comes to be on its first record. With <code>db</code> on its tenant line a function has its own database: in JavaScript <code>env.TABLES.Tasks</code>, in Python <code>lab_db.table("Tasks")</code> (<code>env.DATABASES.shop.table("Tasks")</code> / <code>lab_db.database("shop").table("Tasks")</code> for a shared one).</p>
-<ul><li><code>create(fields)</code> makes a record and gives it back with its <code>id</code>; <code>find(id)</code> reads one (a missing one is a 404, code <code>LAB_NOT_FOUND</code>).</li>
+    text: `<p>State lives in a <b>table of records</b>, in the shape of Airtable's API. A record is <code>{ id, createdTime, fields }</code>; its fields are any JSON, with no schema to declare, and a table comes to be on its first record. With <code>db</code> on its tenant line a function has its own database: in JavaScript <code>env.TABLES.Tasks</code>, in Python <code>lemmas_db.table("Tasks")</code> (<code>env.DATABASES.shop.table("Tasks")</code> / <code>lemmas_db.database("shop").table("Tasks")</code> for a shared one).</p>
+<ul><li><code>create(fields)</code> makes a record and gives it back with its <code>id</code>; <code>find(id)</code> reads one (a missing one is a 404, code <code>LEMMAS_NOT_FOUND</code>).</li>
 <li><code>update(id, fields)</code> changes only the fields given (<code>null</code> / <code>None</code> empties one); <code>replace</code> keeps only those given.</li>
 <li><code>upsert(records, fieldsToMergeOn)</code> updates the record whose fields match, or makes one if none does.</li>
 <li><code>select({ filter, sort, fields, maxRecords })</code> takes a filter as JSON: <code>{"Status": "Done"}</code>, <code>{"Points": {"&gt;": 3}}</code>, with <code>=</code>, <code>!=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>in</code>, <code>notIn</code>, <code>contains</code>, <code>empty</code>, and <code>AND</code>, <code>OR</code>, <code>NOT</code>. Pages hold up to 100; <code>all()</code> reads every page.</li>
 <li><code>increment(id, { Votes: 1 })</code> adds to number fields in one step, so two at once are both counted (an empty field counts as 0). For a very busy counter, a singleton (next lesson) is still better.</li>
-<li><code>update(id, fields, { when })</code> (<code>when=</code> in Python) changes the record only if it still matches a filter, checked and changed in one call; if not, it fails with <code>LAB_CONDITION</code>. <code>increment</code> takes <code>when</code> too: <code>increment(id, { Stock: -1 }, { when: { Stock: { "&gt;": 0 } } })</code>.</li>
-<li><code>env.DB.transaction([...])</code> / <code>lab_db.transaction([...])</code> runs several calls, on several tables, all or nothing. A write takes up to 10 records.</li></ul>
-<p>Each call is a REST request on the function's db link (<code>POST /v0/_/Tasks</code>, <code>GET /v0/_/Tasks/ID</code>, ...; <code>_</code> is its own database), which the Log shows with its answer. On Lab it is kept in Lab's <b>document store on object storage</b>: a log of commits and sorted runs on S3, every tenant's keys apart. The course runs that same store (Lab's code, built for the browser) on a bucket kept in your browser; the Databases tab shows each table's records. <b>This is a preview</b> of Lab's API, so its names may still change.</p>
+<li><code>update(id, fields, { when })</code> (<code>when=</code> in Python) changes the record only if it still matches a filter, checked and changed in one call; if not, it fails with <code>LEMMAS_CONDITION</code>. <code>increment</code> takes <code>when</code> too: <code>increment(id, { Stock: -1 }, { when: { Stock: { "&gt;": 0 } } })</code>.</li>
+<li><code>env.DB.transaction([...])</code> / <code>lemmas_db.transaction([...])</code> runs several calls, on several tables, all or nothing. A write takes up to 10 records.</li></ul>
+<p>Each call is a REST request on the function's db link (<code>POST /v0/_/Tasks</code>, <code>GET /v0/_/Tasks/ID</code>, ...; <code>_</code> is its own database), which the Log shows with its answer. On Lemmas it is kept in Lemmas's <b>document store on object storage</b>: a log of commits and sorted runs on S3, every tenant's keys apart. The course runs that same store (Lemmas's code, built for the browser) on a bucket kept in your browser; the Databases tab shows each table's records. <b>This is a preview</b> of Lemmas's API, so its names may still change.</p>
 <p>Add two tasks, list the done ones and the big ones, give "ship" more points by its name, vote for it twice, let ada claim it and grace try to, ask for a task that isn't there, and try one without a name.</p>
-<p>Outside a function, the <code>lab</code> tool keeps <b>snapshots</b> of a database and restores it to any moment since its oldest: <code>lab db snapshot DB</code>, <code>lab db restore DB --ago 10m --yes</code>, and writes a snapshot's tables as Parquet files for DuckDB or pyarrow: <code>lab db snapshot DB NAME --parquet</code>. A function has no snapshot calls.</p>`,
+<p>Outside a function, the <code>lemmas</code> tool keeps <b>snapshots</b> of a database and restores it to any moment since its oldest: <code>lemmas db snapshot DB</code>, <code>lemmas db restore DB --ago 10m --yes</code>, and writes a snapshot's tables as Parquet files for DuckDB or pyarrow: <code>lemmas db snapshot DB NAME --parquet</code>. A function has no snapshot calls.</p>`,
     fns: [{
       name: "tasks",
       db: true,
-      py: `import lab_db
+      py: `import lemmas_db
 
-tasks = lab_db.table("Tasks")     # the function's own database's table
+tasks = lemmas_db.table("Tasks")     # the function's own database's table
 
 
 def handle(request):
@@ -976,16 +976,16 @@ def handle(request):
             try:
                 # Only if no one has it: checked and changed in one call.
                 return tasks.update(task["id"], {"Owner": who}, when={"Owner": {"empty": True}})
-            except lab_db.DbError as e:
-                if e.code == "LAB_CONDITION":
+            except lemmas_db.DbError as e:
+                if e.code == "LEMMAS_CONDITION":
                     return {"error": f"{task['fields'].get('Owner')} has it already"}, 409
                 raise
 
     if request.method == "GET":
         try:
             return tasks.find(key)                # by its id
-        except lab_db.DbError as e:
-            if e.code == "LAB_NOT_FOUND":
+        except lemmas_db.DbError as e:
+            if e.code == "LEMMAS_NOT_FOUND":
                 return {"error": f"no task {key}"}, 404
             raise
 
@@ -1036,7 +1036,7 @@ export default {
           // Only if no one has it: checked and changed in one call.
           return json(await tasks.update(task.id, { Owner: who }, { when: { Owner: { empty: true } } }));
         } catch (e) {
-          if (e.code === "LAB_CONDITION") return json({ error: \`\${task.fields.Owner} has it already\` }, 409);
+          if (e.code === "LEMMAS_CONDITION") return json({ error: \`\${task.fields.Owner} has it already\` }, 409);
           throw e;
         }
       }
@@ -1046,7 +1046,7 @@ export default {
       try {
         return json(await tasks.find(key));                    // by its id
       } catch (e) {
-        if (e.code === "LAB_NOT_FOUND") return json({ error: \`no task \${key}\` }, 404);
+        if (e.code === "LEMMAS_NOT_FOUND") return json({ error: \`no task \${key}\` }, 404);
         throw e;
       }
     }
@@ -1064,48 +1064,48 @@ export default {
 `,
     }],
     tries: [
-      { method: "POST", url: "http://tasks.lab.test/tasks", body: `{"Name": "ship", "Points": 3, "Status": "Todo"}` },
-      { method: "POST", url: "http://tasks.lab.test/tasks", body: `{"Name": "test", "Points": 5, "Status": "Done", "Tags": ["ci"]}` },
-      { url: "http://tasks.lab.test/tasks?status=Done" },
-      { url: "http://tasks.lab.test/tasks?min_points=4" },
-      { method: "PUT", url: "http://tasks.lab.test/tasks/ship", body: `{"Points": 8}` },
-      { url: "http://tasks.lab.test/tasks?min_points=4" },
-      { method: "POST", url: "http://tasks.lab.test/tasks/ship/vote", body: "" },
-      { method: "POST", url: "http://tasks.lab.test/tasks/ship/vote", body: "" },
-      { method: "POST", url: "http://tasks.lab.test/tasks/ship/claim?by=ada", body: "" },
-      { method: "POST", url: "http://tasks.lab.test/tasks/ship/claim?by=grace", body: "" },
-      { url: "http://tasks.lab.test/tasks/rec00000000000000" },
-      { method: "POST", url: "http://tasks.lab.test/tasks", body: `{"Points": 1}` },
+      { method: "POST", url: "http://tasks.lemmas.test/tasks", body: `{"Name": "ship", "Points": 3, "Status": "Todo"}` },
+      { method: "POST", url: "http://tasks.lemmas.test/tasks", body: `{"Name": "test", "Points": 5, "Status": "Done", "Tags": ["ci"]}` },
+      { url: "http://tasks.lemmas.test/tasks?status=Done" },
+      { url: "http://tasks.lemmas.test/tasks?min_points=4" },
+      { method: "PUT", url: "http://tasks.lemmas.test/tasks/ship", body: `{"Points": 8}` },
+      { url: "http://tasks.lemmas.test/tasks?min_points=4" },
+      { method: "POST", url: "http://tasks.lemmas.test/tasks/ship/vote", body: "" },
+      { method: "POST", url: "http://tasks.lemmas.test/tasks/ship/vote", body: "" },
+      { method: "POST", url: "http://tasks.lemmas.test/tasks/ship/claim?by=ada", body: "" },
+      { method: "POST", url: "http://tasks.lemmas.test/tasks/ship/claim?by=grace", body: "" },
+      { url: "http://tasks.lemmas.test/tasks/rec00000000000000" },
+      { method: "POST", url: "http://tasks.lemmas.test/tasks", body: `{"Points": 1}` },
     ],
   },
   {
     id: "singletons",
     title: "Singletons: counters, sequences, limiters",
     text: `<p>A <b>singleton</b> is a small piece of state with a kind and a name, like the hit counter for a page or the rate limit for one IP address (Cloudflare calls these Durable Objects). Every call on one runs <b>one at a time, in order</b>. So two requests can't both read 41 and both write 42, and nothing needs a lock.</p>
-<p>Lab has ready-made kinds, kept with the function's database (<code>db</code> on its line): in JavaScript <code>env.SINGLETONS</code>, in Python <code>lab_db.counter</code>, <code>lab_db.sequence</code>, ... This lesson uses three:</p>
+<p>Lemmas has ready-made kinds, kept with the function's database (<code>db</code> on its line): in JavaScript <code>env.SINGLETONS</code>, in Python <code>lemmas_db.counter</code>, <code>lemmas_db.sequence</code>, ... This lesson uses three:</p>
 <ul><li><code>counter("visits").add()</code> gives the new count; <code>.get()</code> reads <code>{ state, alarm }</code>.</li>
 <li><code>sequence("orders").next()</code> gives 1, 2, 3, ... and never the same number twice, even when two orders come in at once.</li>
 <li><code>limiter("ip:1.2.3.4", { capacity: 30, perSecond: 1 })</code> is a token bucket: <code>take(cost)</code> answers <code>{ allowed, remaining }</code>. Here a search costs 10 of 30 tokens, which come back at 1 a second: 3 searches, then one every 10 seconds.</li></ul>
-<p>Every call is stored before it answers. <code>{ answer: "memory" }</code> (<code>answer="memory"</code>) answers once it has run instead, and a crash can lose it; it suits a counter that only needs to be roughly right. <b>This is a preview</b> of Lab's API, so its names may still change.</p>
-<p>Each call is a REST request on the db link (<code>POST /singleton/_/counter/visits</code>). On Lab, the calls on one singleton queue on the node it reached, and each burst is written in one commit; the course runs that same code (Lab's store, built for the browser). Visit, place two orders, then search four times from the same address: the fourth is a 429. The Databases tab shows each singleton's state.</p>`,
+<p>Every call is stored before it answers. <code>{ answer: "memory" }</code> (<code>answer="memory"</code>) answers once it has run instead, and a crash can lose it; it suits a counter that only needs to be roughly right. <b>This is a preview</b> of Lemmas's API, so its names may still change.</p>
+<p>Each call is a REST request on the db link (<code>POST /singleton/_/counter/visits</code>). On Lemmas, the calls on one singleton queue on the node it reached, and each burst is written in one commit; the course runs that same code (Lemmas's store, built for the browser). Visit, place two orders, then search four times from the same address: the fourth is a 429. The Databases tab shows each singleton's state.</p>`,
     fns: [{
       name: "shop",
       db: true,
-      py: `import lab_db
+      py: `import lemmas_db
 
 
 def handle(request):
     if request.path == "/" and request.method == "GET":
-        visits = lab_db.counter("visits").add(answer="memory")   # roughly right is fine
+        visits = lemmas_db.counter("visits").add(answer="memory")   # roughly right is fine
         return {"visits": visits}
 
     if request.path == "/orders" and request.method == "POST":
-        number = lab_db.sequence("orders").next()    # never handed out twice
+        number = lemmas_db.sequence("orders").next()    # never handed out twice
         return {"order": number}, 201
 
     if request.path == "/search":
         ip = request.query.get("ip", "0.0.0.0")
-        limit = lab_db.limiter(f"ip:{ip}", capacity=30, per_second=1)
+        limit = lemmas_db.limiter(f"ip:{ip}", capacity=30, per_second=1)
         r = limit.take(10)
         if not r["allowed"]:
             return {"error": "too many searches: try again in a few seconds", **r}, 429
@@ -1142,28 +1142,28 @@ def handle(request):
 `,
     }],
     tries: [
-      { url: "http://shop.lab.test/" },
-      { method: "POST", url: "http://shop.lab.test/orders", body: "" },
-      { method: "POST", url: "http://shop.lab.test/orders", body: "" },
-      { url: "http://shop.lab.test/search?ip=1.2.3.4" },
-      { url: "http://shop.lab.test/search?ip=1.2.3.4" },
-      { url: "http://shop.lab.test/search?ip=1.2.3.4" },
-      { url: "http://shop.lab.test/search?ip=1.2.3.4" },
+      { url: "http://shop.lemmas.test/" },
+      { method: "POST", url: "http://shop.lemmas.test/orders", body: "" },
+      { method: "POST", url: "http://shop.lemmas.test/orders", body: "" },
+      { url: "http://shop.lemmas.test/search?ip=1.2.3.4" },
+      { url: "http://shop.lemmas.test/search?ip=1.2.3.4" },
+      { url: "http://shop.lemmas.test/search?ip=1.2.3.4" },
+      { url: "http://shop.lemmas.test/search?ip=1.2.3.4" },
     ],
   },
   {
     id: "singletons2",
     title: "Singletons: state, rooms and locks",
     text: `<p>Three more kinds:</p>
-<ul><li><code>get("game", "g1")</code> (<code>lab_db.singleton("game", "g1")</code>) is one of your own kind, holding any JSON state. <code>apply(update, { when })</code> changes it with MongoDB's update operators (<code>$inc</code>, <code>$set</code>, <code>$push</code>, ...), but only if <code>when</code>, a filter on the state, matches. It answers <code>{ applied, state }</code>. Because calls for one name run in turn, nothing can change the state between the check and the change.</li>
+<ul><li><code>get("game", "g1")</code> (<code>lemmas_db.singleton("game", "g1")</code>) is one of your own kind, holding any JSON state. <code>apply(update, { when })</code> changes it with MongoDB's update operators (<code>$inc</code>, <code>$set</code>, <code>$push</code>, ...), but only if <code>when</code>, a filter on the state, matches. It answers <code>{ applied, state }</code>. Because calls for one name run in turn, nothing can change the state between the check and the change.</li>
 <li><code>room("lobby").merge({ ada: "here" })</code> merges keys into a shared map; <code>null</code> (<code>None</code>) removes one. Use it for presence: who is online, and what they are doing.</li>
 <li><code>lock("nightly").acquire({ holder, leaseMs })</code> answers <code>{ ok, holder, until }</code>. Only one holder at a time, until it calls <code>release(holder)</code> or the lease runs out, so a crashed worker can't hold the lock forever.</li></ul>
-<p>Any of them can <code>setAlarm(time)</code>, to be called back later; alarms are kept but don't fire yet, on Lab or here. <b>This is a preview</b> of Lab's API, so its names may still change.</p>
+<p>Any of them can <code>setAlarm(time)</code>, to be called back later; alarms are kept but don't fire yet, on Lemmas or here. <b>This is a preview</b> of Lemmas's API, so its names may still change.</p>
 <p>Score twice, finish the game, and try to score again: <code>when: { done: { $ne: true } }</code> refuses it. (<code>$ne</code> also matches a field that isn't there yet, which <code>$lt</code> would not.) Then join and leave the lobby, and have two workers race for a lock.</p>`,
     fns: [{
       name: "game",
       db: true,
-      py: `import lab_db
+      py: `import lemmas_db
 
 
 def handle(request):
@@ -1171,7 +1171,7 @@ def handle(request):
 
     # /games/ID/score?points=N and /games/ID/finish: a game's state
     if parts[0] == "games" and len(parts) == 3 and request.method == "POST":
-        game = lab_db.singleton("game", parts[1])
+        game = lemmas_db.singleton("game", parts[1])
         if parts[2] == "score":
             points = int(request.query.get("points", "1"))
             r = game.apply({"$inc": {"score": points}}, when={"done": {"$ne": True}})
@@ -1183,7 +1183,7 @@ def handle(request):
 
     # /lobby?user=NAME&status=...: who is here
     if parts[0] == "lobby":
-        lobby = lab_db.room("lobby")
+        lobby = lemmas_db.room("lobby")
         user = request.query.get("user")
         if request.method == "PUT":
             return lobby.merge({user: request.query.get("status", "here")})
@@ -1193,7 +1193,7 @@ def handle(request):
 
     # /jobs/NAME/run?worker=W and /jobs/NAME/done?worker=W: one at a time
     if parts[0] == "jobs" and len(parts) == 3 and request.method == "POST":
-        lock = lab_db.lock(parts[1])
+        lock = lemmas_db.lock(parts[1])
         worker = request.query.get("worker", "w1")
         if parts[2] == "run":
             r = lock.acquire(holder=worker, lease_ms=60_000)
@@ -1247,17 +1247,17 @@ def handle(request):
 `,
     }],
     tries: [
-      { method: "POST", url: "http://game.lab.test/games/g1/score?points=3", body: "" },
-      { method: "POST", url: "http://game.lab.test/games/g1/score?points=4", body: "" },
-      { method: "POST", url: "http://game.lab.test/games/g1/finish", body: "" },
-      { method: "POST", url: "http://game.lab.test/games/g1/score?points=5", body: "" },
-      { method: "PUT", url: "http://game.lab.test/lobby?user=ada&status=here", body: "" },
-      { method: "PUT", url: "http://game.lab.test/lobby?user=grace&status=away", body: "" },
-      { method: "DELETE", url: "http://game.lab.test/lobby?user=ada", body: "" },
-      { method: "POST", url: "http://game.lab.test/jobs/nightly/run?worker=w1", body: "" },
-      { method: "POST", url: "http://game.lab.test/jobs/nightly/run?worker=w2", body: "" },
-      { method: "POST", url: "http://game.lab.test/jobs/nightly/done?worker=w1", body: "" },
-      { method: "POST", url: "http://game.lab.test/jobs/nightly/run?worker=w2", body: "" },
+      { method: "POST", url: "http://game.lemmas.test/games/g1/score?points=3", body: "" },
+      { method: "POST", url: "http://game.lemmas.test/games/g1/score?points=4", body: "" },
+      { method: "POST", url: "http://game.lemmas.test/games/g1/finish", body: "" },
+      { method: "POST", url: "http://game.lemmas.test/games/g1/score?points=5", body: "" },
+      { method: "PUT", url: "http://game.lemmas.test/lobby?user=ada&status=here", body: "" },
+      { method: "PUT", url: "http://game.lemmas.test/lobby?user=grace&status=away", body: "" },
+      { method: "DELETE", url: "http://game.lemmas.test/lobby?user=ada", body: "" },
+      { method: "POST", url: "http://game.lemmas.test/jobs/nightly/run?worker=w1", body: "" },
+      { method: "POST", url: "http://game.lemmas.test/jobs/nightly/run?worker=w2", body: "" },
+      { method: "POST", url: "http://game.lemmas.test/jobs/nightly/done?worker=w1", body: "" },
+      { method: "POST", url: "http://game.lemmas.test/jobs/nightly/run?worker=w2", body: "" },
     ],
   },
 ];

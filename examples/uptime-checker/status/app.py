@@ -6,7 +6,7 @@
   POST /check    check every site now: a call to probe
 
 It reads the shared database `uptime` (db=uptime on its line) and calls
-probe (call=probe). Lab tells a function nothing about who called it, so
+probe (call=probe). Lemmas tells a function nothing about who called it, so
 probe wants a key, which both have in their env= files.
 """
 

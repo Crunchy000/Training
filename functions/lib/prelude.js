@@ -1,5 +1,5 @@
-// The Web APIs and Lab bindings a JavaScript function sees, for the
-// functions course's QuickJS: in the shape of Lab's jsrt prelude
+// The Web APIs and Lemmas bindings a JavaScript function sees, for the
+// functions course's QuickJS: in the shape of Lemmas's jsrt prelude
 // (core/guest/linux/jsrt/src/prelude.js) and of a Cloudflare Worker's:
 // Headers, Request, Response, URL, URLSearchParams, TextEncoder,
 // TextDecoder, setTimeout, crypto.randomUUID and crypto.subtle.digest;
@@ -8,7 +8,7 @@
 // tables of records and singletons, env.OBJECTS for its object storage.
 //
 // What a binding asks of the platform is written to a device file
-// (/dev/lab/db, /dev/lab/call, /dev/lab/fetch, /dev/lab/obj) and the
+// (/dev/lemmas/db, /dev/lemmas/call, /dev/lemmas/fetch, /dev/lemmas/obj) and the
 // answer read back, at once.
 /* global std, os */
 
@@ -189,7 +189,7 @@ class Response extends Body {
 // ---- timers, crypto --------------------------------------------------------
 const setTimeout = (f, ms = 0, ...a) => os.setTimeout(() => f(...a), ms);
 const clearTimeout = (t) => os.clearTimeout(t);
-// SHA-256, for crypto.subtle.digest (Lab's jsrt has all of Web Crypto, on
+// SHA-256, for crypto.subtle.digest (Lemmas's jsrt has all of Web Crypto, on
 // RustCrypto; the course has the digest, which Hono's basicAuth uses).
 function sha256(m) {
   const K = new Uint32Array([0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]);
@@ -292,7 +292,7 @@ async function call(name, input = "/", init) {
   const u = new URL(req.url);
   const target = `http://${name}${u.pathname}${u.search}`;
   let r;
-  try { r = down(exchange("/dev/lab/call", wire(req.method, target, req.headers, req._bytes))); } catch (e) { throw new TypeError(`call: ${e.message}`); }
+  try { r = down(exchange("/dev/lemmas/call", wire(req.method, target, req.headers, req._bytes))); } catch (e) { throw new TypeError(`call: ${e.message}`); }
   const res = new Response(r.body.length ? r.body : null, { status: r.status, headers: r.headers.filter(([k]) => k !== "content-length") });
   res.url = target;
   return res;
@@ -302,7 +302,7 @@ async function call(name, input = "/", init) {
 // device. Redirects are followed as the Fetch spec says (each one counts
 // against fetch=); redirect: "manual" and "error" work. A refusal is a
 // TypeError with `code`, wasi:http's error name. The course's internet is
-// the tenant's own functions, at http://NAME.lab.test/.
+// the tenant's own functions, at http://NAME.lemmas.test/.
 async function fetch(input, init = {}) {
   const req = new Request(input, init);
   const mode = init.redirect ?? "follow";
@@ -311,7 +311,7 @@ async function fetch(input, init = {}) {
     const u = new URL(url);
     if (u.protocol !== "http:" && u.protocol !== "https:") { const e = new TypeError(`fetch: ${url}: not an http or https URL`); e.code = "HTTP-request-URI-invalid"; throw e; }
     let r;
-    try { r = down(exchange("/dev/lab/fetch", wire(method, u.href, headers, body))); } catch (e) { const x = new TypeError(`fetch: ${e.message}`); x.code = e.code; throw x; }
+    try { r = down(exchange("/dev/lemmas/fetch", wire(method, u.href, headers, body))); } catch (e) { const x = new TypeError(`fetch: ${e.message}`); x.code = e.code; throw x; }
     const loc = r.headers.find(([k]) => k.toLowerCase() === "location")?.[1];
     if ([301, 302, 303, 307, 308].includes(r.status) && loc && mode !== "manual") {
       if (mode === "error") { const e = new TypeError("fetch: redirected, and redirect is 'error'"); e.code = "HTTP-request-denied"; throw e; }
@@ -331,7 +331,7 @@ async function fetch(input, init = {}) {
   throw e;
 }
 
-// ---- OBJECTS: the tenant's object storage (Lab's jsrt prelude, main
+// ---- OBJECTS: the tenant's object storage (Lemmas's jsrt prelude, main
 // e3de38f, its transport the page's), in the shape of an R2 binding: each
 // method one object call to the objects task, which keeps every key
 // beneath this tenant's own prefix. The line must say obj=N.
@@ -340,7 +340,7 @@ const keyPath = (key) => {
   return "/" + key.split("/").map(encodeURIComponent).join("/");
 };
 async function objCall(method, target, hs, bytes) {
-  return down(exchange("/dev/lab/obj", wire(method, target, hs, bytes)));
+  return down(exchange("/dev/lemmas/obj", wire(method, target, hs, bytes)));
 }
 const field = (r, k) => { const p = r.headers.find((x) => x[0].toLowerCase() === k); return p ? p[1] : undefined; };
 function objFailed(what, r) {
@@ -427,11 +427,11 @@ const OBJECTS = Object.freeze({
   },
 });
 
-// ---- DB: the function's databases (Lab's jsrt prelude, main 116e78e, its
+// ---- DB: the function's databases (Lemmas's jsrt prelude, main 116e78e, its
 // transport the page's): tables of records and singletons.
 // A call that failed: kind ("refused": its own error, nothing kept;
 // "retry": certainly not applied; "unknown": maybe applied), and from
-// the db task its code (LAB_NOT_FOUND, LAB_INVALID, ...: stable, to
+// the db task its code (LEMMAS_NOT_FOUND, LEMMAS_INVALID, ...: stable, to
 // match on), the batch's call it failed on (from 1) and a hint, which
 // the message ends with too.
 class DbError extends Error {
@@ -477,7 +477,7 @@ const DATABASES = new Proxy(Object.freeze(Object.create(null)), {
 //   const r = await tasks.create({ Name: "ship", Points: 3 });
 //   await tasks.update(r.id, { Points: 5 });
 //   await tasks.increment(r.id, { Views: 1 });                               // atomic: none lost
-//   await tasks.update(r.id, { Status: "taken" }, { when: { Status: "open" } }); // else DbError LAB_CONDITION
+//   await tasks.update(r.id, { Status: "taken" }, { when: { Status: "open" } }); // else DbError LEMMAS_CONDITION
 //   await tasks.find(r.id);
 //   await tasks.select({ filter: { Points: { ">": 2 } }, sort: [{ field: "Points", direction: "desc" }] }).all();
 //   await tasks.upsert([{ fields: { Name: "ship", Points: 8 } }], { fieldsToMergeOn: ["Name"] });
@@ -487,7 +487,7 @@ async function rest(method, path, body) {
   const b = body === undefined ? new Uint8Array(0) : enc.encode(JSON.stringify(body));
   const w = wire(method, path, [["content-type", "application/json"]], b);
   for (let tries = 0; ; tries++) {
-    const r = down(exchange("/dev/lab/db", w));
+    const r = down(exchange("/dev/lemmas/db", w));
     let j;
     try { j = JSON.parse(dec.decode(r.body)); } catch (_) { throw new DbError(`db: an answer that is not JSON (${r.status})`, "unknown"); }
     if (r.status === 200) return j;
@@ -645,10 +645,10 @@ const console = {
 };
 
 // The function's environment (its line's env= file): the names in
-// LAB_VARS, then its bindings, which win over a variable of the same name.
+// LEMMAS_VARS, then its bindings, which win over a variable of the same name.
 export function makeEnv() {
   const vars = {};
-  for (const k of (std.getenv("LAB_VARS") ?? "").split(",")) if (k) vars[k] = std.getenv(k) ?? "";
+  for (const k of (std.getenv("LEMMAS_VARS") ?? "").split(",")) if (k) vars[k] = std.getenv(k) ?? "";
   return Object.freeze(Object.assign(Object.create(null), vars, { OBJECTS, DB, DATABASES, TABLES, SINGLETONS }));
 }
 

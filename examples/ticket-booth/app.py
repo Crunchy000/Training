@@ -14,7 +14,7 @@ condition, `Left > 0`, checked in the same transaction.
 
 from urllib.parse import unquote
 
-from lab_db import DbError
+from lemmas_db import DbError
 
 
 def handle(request, env):
@@ -60,7 +60,7 @@ def handle(request, env):
             ])
         except DbError as e:
             # The condition failed, so nothing of the transaction was written.
-            if e.code == "LAB_CONDITION":
+            if e.code == "LEMMAS_CONDITION":
                 return {"error": f"{name} is sold out"}, 409
             raise
         return {"ticket": ticket["records"][0]["id"], "buyer": buyer, "left": seat["records"][0]["fields"]["Left"]}, 201
@@ -79,7 +79,7 @@ def handle(request, env):
                 {"table": "Events", "update": [{"id": ev["id"], "increment": {"Left": 1}}]},
             ])
         except DbError as e:
-            if e.code == "LAB_NOT_FOUND":
+            if e.code == "LEMMAS_NOT_FOUND":
                 return {"error": "that ticket was just refunded"}, 409
             raise
         return {"refunded": ticket["id"], "left": seat["records"][0]["fields"]["Left"]}

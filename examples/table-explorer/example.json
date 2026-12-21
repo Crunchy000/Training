@@ -2,14 +2,14 @@
   "id": "ex-table-explorer",
   "order": 8,
   "title": "Table explorer",
-  "summary": "<p>HTML pages to look through a database: its tables with a count of their records, a page of records at a time with a column for each field, sorted by any column (click its heading) and filtered with a JSON filter, and each record as JSON in a form to change or delete it. It uses the plain API: <code>select</code> with <code>pageSize</code> and the <code>offset</code> the db task answers for the next page, <code>create</code>, <code>find</code>, <code>replace</code> and <code>delete</code>, and the db task's error codes for a bad filter or a missing record.</p>\n<p>Lab has no call that lists a database's tables, so <code>EXPLORE</code> in its environment names them, and any other opens by name. Seed some books and authors, then click around: the browser sends <code>admin:lab</code> from the address as Basic credentials. On Lab, give it <code>db=blog</code> to look at the blogs' posts and comments.</p>",
+  "summary": "<p>HTML pages to look through a database: its tables with a count of their records, a page of records at a time with a column for each field, sorted by any column (click its heading) and filtered with a JSON filter, and each record as JSON in a form to change or delete it. It uses the plain API: <code>select</code> with <code>pageSize</code> and the <code>offset</code> the db task answers for the next page, <code>create</code>, <code>find</code>, <code>replace</code> and <code>delete</code>, and the db task's error codes for a bad filter or a missing record.</p>\n<p>Lemmas has no call that lists a database's tables, so <code>EXPLORE</code> in its environment names them, and any other opens by name. Seed some books and authors, then click around: the browser sends <code>admin:lemmas</code> from the address as Basic credentials. On Lemmas, give it <code>db=blog</code> to look at the blogs' posts and comments.</p>",
   "fns": [
     {
       "name": "tables",
       "db": true,
       "vars": {
         "ADMIN_USER": "admin",
-        "ADMIN_PASSWORD": "lab",
+        "ADMIN_PASSWORD": "lemmas",
         "EXPLORE": "Books,Authors"
       }
     }
@@ -17,38 +17,38 @@
   "tries": [
     {
       "method": "POST",
-      "url": "http://admin:lab@tables.lab.test/seed",
+      "url": "http://admin:lemmas@tables.lemmas.test/seed",
       "body": ""
     },
     {
-      "url": "http://admin:lab@tables.lab.test/"
+      "url": "http://admin:lemmas@tables.lemmas.test/"
     },
     {
-      "url": "http://admin:lab@tables.lab.test/t/Books"
+      "url": "http://admin:lemmas@tables.lemmas.test/t/Books"
     },
     {
-      "url": "http://admin:lab@tables.lab.test/t/Books?sort=Year&dir=desc"
+      "url": "http://admin:lemmas@tables.lemmas.test/t/Books?sort=Year&dir=desc"
     },
     {
-      "url": "http://admin:lab@tables.lab.test/t/Books?filter=%7B%22Author%22%3A%20%22Ursula%20K.%20Le%20Guin%22%2C%20%22Year%22%3A%20%7B%22%3E%22%3A%201968%7D%7D"
+      "url": "http://admin:lemmas@tables.lemmas.test/t/Books?filter=%7B%22Author%22%3A%20%22Ursula%20K.%20Le%20Guin%22%2C%20%22Year%22%3A%20%7B%22%3E%22%3A%201968%7D%7D"
     },
     {
-      "url": "http://admin:lab@tables.lab.test/t/Books?filter=nope"
+      "url": "http://admin:lemmas@tables.lemmas.test/t/Books?filter=nope"
     },
     {
       "method": "POST",
-      "url": "http://admin:lab@tables.lab.test/t/Books",
+      "url": "http://admin:lemmas@tables.lemmas.test/t/Books",
       "form": true,
       "body": "fields=%7B%22Title%22%3A+%22Kindred%22%2C+%22Author%22%3A+%22Octavia+E.+Butler%22%2C+%22Year%22%3A+1979%2C+%22Tags%22%3A+%5B%22time%22%5D%7D"
     },
     {
-      "url": "http://admin:lab@tables.lab.test/t?name=Authors"
+      "url": "http://admin:lemmas@tables.lemmas.test/t?name=Authors"
     },
     {
-      "url": "http://admin:lab@tables.lab.test/t/Books/rec00000000000000"
+      "url": "http://admin:lemmas@tables.lemmas.test/t/Books/rec00000000000000"
     },
     {
-      "url": "http://tables.lab.test/"
+      "url": "http://tables.lemmas.test/"
     }
   ],
   "expect": [

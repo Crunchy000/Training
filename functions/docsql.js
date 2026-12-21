@@ -1,5 +1,5 @@
 // SQL over documents: read-only SELECTs on one collection, in the shape
-// of Lab's (Lab PR 396, a PREVIEW: its bindings aren't wired yet):
+// of Lemmas's (Lemmas PR 396, a PREVIEW: its bindings aren't wired yet):
 //
 //   env.DOCS.sql('SELECT city, COUNT(*) AS n FROM users WHERE age > ? GROUP BY city ORDER BY n DESC LIMIT 10', [30], { scan: false })
 //     -> { columns, rows, plan }

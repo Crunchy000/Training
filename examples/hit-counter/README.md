@@ -8,7 +8,7 @@ A function that answers an SVG badge counting the views of a page, for an
 ```
 
 It's the smallest useful function there is, and it shows **singletons**,
-Lab's state that changes one call at a time:
+Lemmas's state that changes one call at a time:
 
 | Request | Answer |
 |---|---|
@@ -18,8 +18,8 @@ Lab's state that changes one call at a time:
 Code: [`app.js`](app.js) (JavaScript) and [`app.py`](app.py) (Python). They
 do the same thing, line for line.
 
-**Try it in the browser:** [the course page, JavaScript](https://crunchy000.github.io/Training/functions/#javascript/ex-hit-counter)
-or [Python](https://crunchy000.github.io/Training/functions/#python/ex-hit-counter).
+**Try it in the browser:** [the course page, JavaScript](https://crunchy000.github.io/Lab/functions/#javascript/ex-hit-counter)
+or [Python](https://crunchy000.github.io/Lab/functions/#python/ex-hit-counter).
 
 ## What it shows
 
@@ -98,7 +98,7 @@ building a `Response`:
 return badge("views", str(views)), 200, {"content-type": "image/svg+xml"}
 ```
 
-## Run it on Lab
+## Run it on Lemmas
 
 1. **The tenant line.** Your node's registry needs a line for the
    function. [`registry.txt`](registry.txt) has one for each language. `db`
@@ -109,30 +109,30 @@ return badge("views", str(views)), 200, {"content-type": "image/svg+xml"}
    badge tenant=20 key=KEY code=/app db jsrt badge
    ```
 
-2. **Deploy.** Make a key once (`lab keygen badge.key`, and put the hex it
-   prints on the line as `key=`), then deploy this folder. Lab takes a zip
+2. **Deploy.** Make a key once (`lemmas keygen badge.key`, and put the hex it
+   prints on the line as `key=`), then deploy this folder. Lemmas takes a zip
    with `app.js` or `app.py` at its top:
 
    ```sh
-   lab --deploy http://DEPLOY-SERVICE:8090 --key badge.key --as badge deploy .
+   lemmas --deploy http://DEPLOY-SERVICE:8090 --key badge.key --as badge deploy .
    ```
 
 3. **Try it.** The gateway finds a function by the first label of the
-   request's Host, so with your nodes behind `*.lab.example.com`:
+   request's Host, so with your nodes behind `*.lemmas.example.com`:
 
    ```sh
-   curl -s "https://badge.lab.example.com/home.svg?visitor=ada"     # views: 1
-   curl -s "https://badge.lab.example.com/home.svg?visitor=ada"     # still 1: ada was counted this minute
-   curl -s "https://badge.lab.example.com/home.svg?visitor=grace"   # views: 2
-   curl -s  https://badge.lab.example.com/home.json                 # {"page":"home","views":2}
+   curl -s "https://badge.lemmas.example.com/home.svg?visitor=ada"     # views: 1
+   curl -s "https://badge.lemmas.example.com/home.svg?visitor=ada"     # still 1: ada was counted this minute
+   curl -s "https://badge.lemmas.example.com/home.svg?visitor=grace"   # views: 2
+   curl -s  https://badge.lemmas.example.com/home.json                 # {"page":"home","views":2}
    ```
 
-4. **Look at the state.** Outside the function, the `lab` tool reads and
+4. **Look at the state.** Outside the function, the `lemmas` tool reads and
    changes the same singletons. The function's own database is `fn:badge`:
 
    ```sh
-   lab db singleton fn:badge counter home get           # {"state": {...}, "alarm": null}
-   lab db singleton fn:badge counter home add '{"n": 100}'   # add 100 views by hand
+   lemmas db singleton fn:badge counter home get           # {"state": {...}, "alarm": null}
+   lemmas db singleton fn:badge counter home add '{"n": 100}'   # add 100 views by hand
    ```
 
 ## Exercises

@@ -2,25 +2,25 @@
 
 Hands-on courses that run in the browser.
 
-**Live:** <https://crunchy000.github.io/Training/>
+**Live:** <https://crunchy000.github.io/Lab/>
 
 | Course | Live | Source |
 |---|---|---|
-| Kubernetes: a cluster in your browser | <https://crunchy000.github.io/Training/kubernetes/> | [`kubernetes/`](kubernetes/README.md) |
-| Functions, durable objects and D1 | <https://crunchy000.github.io/Training/functions/> | [`functions/`](functions/README.md) |
-| Playgrounds: Python, Ruby and JavaScript | <https://crunchy000.github.io/Training/playground/> | [`playground/`](playground/) |
-| Example apps for Lab functions | <https://crunchy000.github.io/Training/functions/> (under Examples) | [`examples/`](examples/README.md) |
+| Kubernetes: a cluster in your browser | <https://crunchy000.github.io/Lab/kubernetes/> | [`kubernetes/`](kubernetes/README.md) |
+| Functions, durable objects and D1 | <https://crunchy000.github.io/Lab/functions/> | [`functions/`](functions/README.md) |
+| Playgrounds: Python, Ruby and JavaScript | <https://crunchy000.github.io/Lab/playground/> | [`playground/`](playground/) |
+| Example apps for Lemmas functions | <https://crunchy000.github.io/Lab/functions/> (under Examples) | [`examples/`](examples/README.md) |
 
 The Kubernetes course is a simulated three-node cluster with real Python,
 Ruby and JavaScript (QuickJS) apps, compiled to WebAssembly and run by the
 browser. See [kubernetes/README.md](kubernetes/README.md).
 
-The functions course is Lab's functions platform, simulated in the page:
+The functions course is Lemmas's functions platform, simulated in the page:
 Python and JavaScript functions that answer HTTP requests, call each other,
 and keep state in SQLite, with a browser that pretty-prints JSON. See
 [functions/README.md](functions/README.md).
 
-The example apps (`examples/`) are small, complete apps on Lab's
+The example apps (`examples/`) are small, complete apps on Lemmas's
 functions, each with a walkthrough: a hit counter badge, a link
 shortener, a ticket booth, a paste bin and an uptime checker in
 JavaScript and Python, and a blog on Hono. Each also runs in the

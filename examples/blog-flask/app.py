@@ -15,7 +15,7 @@ a shared one with `db=blog`):
   Posts     Slug, Title, Body, Tags [..], Published, PublishedAt, Views
   Comments  Post (its slug), Author, Text
 
-Flask and its packages are beside this file (./vendor.sh), and Lab runs
+Flask and its packages are beside this file (./vendor.sh), and Lemmas runs
 the app through its WSGI adapter: `handle = wsgi(app)`.
 """
 
@@ -160,8 +160,8 @@ def seed():
     if env.TABLES.Posts.all(max_records=1):
         return {"seeded": 0, "note": "there are posts already"}
     made = env.TABLES.Posts.create([
-        make_post("hello-lab", "Hello, Lab", "This blog is a Lab function: Flask for the routes and Jinja for the HTML, and tables for the posts and comments.\n\nEvery request runs in a fresh copy of the function, so nothing is kept in memory. The views below this post are counted with an atomic increment.", "lab, functions", True),
-        make_post("tables", "Tables of records", "A record is {id, createdTime, fields}, in the shape of Airtable's API.\n\nThere is no schema to declare: a table comes to be on its first record.", "lab, tables", True),
+        make_post("hello-lemmas", "Hello, Lemmas", "This blog is a Lemmas function: Flask for the routes and Jinja for the HTML, and tables for the posts and comments.\n\nEvery request runs in a fresh copy of the function, so nothing is kept in memory. The views below this post are counted with an atomic increment.", "lemmas, functions", True),
+        make_post("tables", "Tables of records", "A record is {id, createdTime, fields}, in the shape of Airtable's API.\n\nThere is no schema to declare: a table comes to be on its first record.", "lemmas, tables", True),
     ])
     return {"seeded": len(made)}, 201
 
@@ -209,5 +209,5 @@ def now():
 app.jinja_env.filters["day"] = lambda iso: (iso or "")[:10]
 app.jinja_env.filters["paragraphs"] = lambda body: [p for p in re.split(r"\n\s*\n", str(body)) if p.strip()]
 
-# What Lab calls: the WSGI app as a handler.
+# What Lemmas calls: the WSGI app as a handler.
 handle = wsgi(app)

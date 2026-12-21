@@ -11,7 +11,7 @@
 //   POST /seed                    Authors and Books to look at, if there are none
 //
 // Every page wants Basic credentials: ADMIN_USER and ADMIN_PASSWORD from
-// the function's environment (its env= file). Lab has no call that lists a
+// the function's environment (its env= file). Lemmas has no call that lists a
 // database's tables, so EXPLORE names them ("Books,Authors"); any other
 // can be opened by name.
 
@@ -56,10 +56,10 @@ export default {
       return html(page("Not found", `<p>Nothing at ${esc(url.pathname)}. <a href="/">The tables</a></p>`), 404);
     } catch (err) {
       // The db task's codes say what went wrong: a filter it can't read
-      // is LAB_INVALID, a record that isn't there LAB_NOT_FOUND.
+      // is LEMMAS_INVALID, a record that isn't there LEMMAS_NOT_FOUND.
       const to = parts[1] ? `<a href="${tableUrl(parts[1])}">Back to ${esc(parts[1])}</a>` : `<a href="/">The tables</a>`;
-      if (err instanceof DbError && (err.code === "LAB_INVALID" || err.code === "LAB_TYPE")) return html(page("Refused", `<p class="bad">${esc(err.message)}</p><p>${to}</p>`), 400);
-      if (err instanceof DbError && err.code === "LAB_NOT_FOUND") return html(page("Not found", `<p>${esc(err.message)}</p><p><a href="/">The tables</a></p>`), 404);
+      if (err instanceof DbError && (err.code === "LEMMAS_INVALID" || err.code === "LEMMAS_TYPE")) return html(page("Refused", `<p class="bad">${esc(err.message)}</p><p>${to}</p>`), 400);
+      if (err instanceof DbError && err.code === "LEMMAS_NOT_FOUND") return html(page("Not found", `<p>${esc(err.message)}</p><p><a href="/">The tables</a></p>`), 404);
       throw err;
     }
   },
@@ -94,7 +94,7 @@ async function browse(table, name, q) {
   const filterText = q.get("filter") ?? "", sort = q.get("sort") ?? "", dir = q.get("dir") === "desc" ? "desc" : "asc";
   const opts = { pageSize: PAGE };
   if (filterText.trim()) {
-    try { opts.filter = JSON.parse(filterText); } catch { throw new DbError(`the filter isn't JSON: ${filterText}`, "refused", { code: "LAB_INVALID" }); }
+    try { opts.filter = JSON.parse(filterText); } catch { throw new DbError(`the filter isn't JSON: ${filterText}`, "refused", { code: "LEMMAS_INVALID" }); }
   }
   if (sort) opts.sort = [{ field: sort, direction: dir }];
   const { records, offset } = await table.select(opts).page(q.get("offset") || undefined);

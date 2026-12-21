@@ -1,4 +1,4 @@
-// alerts: probe's tail function. Lab's tail task posts probe's log here
+// alerts: probe's tail function. Lemmas's tail task posts probe's log here
 // in batches (POST /tail), each line with its time and grouped by run:
 //
 //   {"function": "probe", "dropped_lines": 0, "lost_bytes": 0, "events": [
@@ -28,7 +28,7 @@ export default {
     if (env.ALERT_URL) {
       const text = alerts.map((a) => `${a.Site} is down: ${a.Problem}`).join("\n");
       const res = await fetch(env.ALERT_URL, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
-      // Anything but a 2xx and Lab counts the batch as dropped, and backs off.
+      // Anything but a 2xx and Lemmas counts the batch as dropped, and backs off.
       if (!res.ok) return new Response(`the webhook answered ${res.status}`, { status: 502 });
     }
     return new Response(null, { status: 204 });

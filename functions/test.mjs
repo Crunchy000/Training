@@ -3,7 +3,7 @@
 //     and JavaScript, get the status they should, and the platform's rules
 //     hold (call= and db are enforced, a transaction is all or nothing,
 //     records come back from a save), and
-//     tables of records and singletons (docstore.wasm, Lab's native store,
+//     tables of records and singletons (docstore.wasm, Lemmas's native store,
 //     and the db task's REST calls) do what they say.
 //  2. In headless Chromium, on the page: each lesson's requests through the
 //     browser, JSON pretty-printed, the log and the Databases tab, data kept
@@ -44,7 +44,7 @@ const ask = (p, t) => p.request({ method: t.method ?? "GET", url: t.url, headers
 const text = (r) => dec.decode(r.body);
 let p = makePlatform({ programs, lib });
 for (const lang of ["python", "javascript"]) {
-  for (const L of LESSONS.filter((l) => expectOf(l) && langsOf(l).includes(lang))) {   // the set-aside lessons (SQL, documents) no longer run, as on Lab
+  for (const L of LESSONS.filter((l) => expectOf(l) && langsOf(l).includes(lang))) {   // the set-aside lessons (SQL, documents) no longer run, as on Lemmas
     p.deploy(`${lang}-${L.id}`, fnsOf(L, lang));
     const got = L.tries.map((t) => ask(p, t));
     const want = expectOf(L);
@@ -54,55 +54,55 @@ for (const lang of ["python", "javascript"]) {
 {
   // The lessons' answers say what they should.
   p.deploy("check-js", fnsOf(LESSONS.find((l) => l.id === "calls"), "javascript"));
-  const shop = JSON.parse(text(ask(p, { url: "http://shop.lab.test/?items=apple,pear,mango" })));
+  const shop = JSON.parse(text(ask(p, { url: "http://shop.lemmas.test/?items=apple,pear,mango" })));
   report(shop.total_pence === 195 && shop.basket.length === 3, "a call's answers come back to the caller", JSON.stringify(shop));
-  const r = ask(p, { url: "http://shop.lab.test/?items=apple" });
+  const r = ask(p, { url: "http://shop.lemmas.test/?items=apple" });
   report(r.trace.some((t) => t.kind === "call" && t.to === "prices" && t.status === 200) && r.log.some((l) => l.fn === "prices" && /by shop/.test(l.text)), "a call is traced, and the callee sees its caller", JSON.stringify(r.trace) + JSON.stringify(r.log));
 
   // call= and db are enforced.
   p.deploy("rules", [
     { name: "a", lang: "python", files: { "app.py": `from wasi_http import call\ndef handle(request):\n    return call("b", "/").json()\n` } },
     { name: "b", lang: "javascript", files: { "app.js": `export default { async fetch(r, env) { await env.TABLES.T.create({ a: 1 }); return Response.json({}); } };` } },
-    { name: "c", lang: "python", db: true, files: { "app.py": `import lab_db as db\nimport wasi_http\ndef handle(request):\n    out = {}\n    try:\n        db.database("other").table("T").all()\n    except db.DbError as e:\n        out["other"] = e.kind\n    try:\n        db.table("T").find("nope")\n    except db.DbError as e:\n        out["bad_id"] = e.code\n    try:\n        db.table("T").create([{"n": i} for i in range(11)])\n    except db.DbError as e:\n        out["eleven"] = e.code\n    return out\n` } },
+    { name: "c", lang: "python", db: true, files: { "app.py": `import lemmas_db as db\nimport wasi_http\ndef handle(request):\n    out = {}\n    try:\n        db.database("other").table("T").all()\n    except db.DbError as e:\n        out["other"] = e.kind\n    try:\n        db.table("T").find("nope")\n    except db.DbError as e:\n        out["bad_id"] = e.code\n    try:\n        db.table("T").create([{"n": i} for i in range(11)])\n    except db.DbError as e:\n        out["eleven"] = e.code\n    return out\n` } },
   ]);
-  const a = ask(p, { url: "http://a.lab.test/" });
+  const a = ask(p, { url: "http://a.lemmas.test/" });
   report(a.status === 500 && a.log.some((l) => /b is not a function this one may call/.test(l.text)), "a call to a function not in call= is refused", a.log.map((l) => l.text).join("\n"));
-  const b = ask(p, { url: "http://b.lab.test/" });
+  const b = ask(p, { url: "http://b.lemmas.test/" });
   report(b.status === 500 && b.log.some((l) => /this function has no database/.test(l.text)), "a function without db has no database", b.log.map((l) => l.text).join("\n"));
-  const c = ask(p, { url: "http://c.lab.test/" });
+  const c = ask(p, { url: "http://c.lemmas.test/" });
   const cj = c.status === 200 ? JSON.parse(text(c)) : {};
-  report(cj.other === "refused" && cj.bad_id === "LAB_INVALID" && /LAB_TOO_BIG|LAB_INVALID/.test(cj.eleven), "a database not on the line is refused; a bad id is LAB_INVALID; a write of 11 records is refused", text(c) + c.log.map((l) => l.text).join("\n"));
-  const nf = ask(p, { url: "http://nobody.lab.test/" });
+  report(cj.other === "refused" && cj.bad_id === "LEMMAS_INVALID" && /LEMMAS_TOO_BIG|LEMMAS_INVALID/.test(cj.eleven), "a database not on the line is refused; a bad id is LEMMAS_INVALID; a write of 11 records is refused", text(c) + c.log.map((l) => l.text).join("\n"));
+  const nf = ask(p, { url: "http://nobody.lemmas.test/" });
   report(nf.status === 404 && /no function/.test(text(nf)), "an address with no function is a 404", text(nf));
 
   {
-    // Singletons (Lab PR 402): from both languages, on one shared database.
+    // Singletons (Lemmas PR 402): from both languages, on one shared database.
     p.deploy("singletons", [
       { name: "j", lang: "javascript", databases: ["shop"], files: { "app.js": `export default { async fetch(r, env) { const d = env.DATABASES.shop.singletons; const out = { seq: await d.sequence("s").next(), room: await d.room("r").merge({ a: 1, b: 2 }) }; try { await d.counter("c").add("x"); } catch (e) { out.bad = e.code; } await d.counter("c").setAlarm(1); out.c = await d.counter("c").get(); return Response.json(out); } };` } },
-      { name: "y", lang: "python", databases: ["shop"], files: { "app.py": `import lab_db\ndef handle(request):\n    d = lab_db.database("shop")\n    g = d.singleton("k", "x")\n    return {"seq": d.singleton("sequence", "s").next(), "room": d.singleton("room", "r").merge({"a": None}), "obj": g.apply({"$set": {"n": 1}}, when={"n": {"$exists": False}}), "again": g.apply({"$set": {"n": 2}}, when={"n": {"$exists": False}})}\n` } },
-      { name: "n", lang: "python", files: { "app.py": `import lab_db\ndef handle(request):\n    try:\n        lab_db.counter("c").add()\n    except lab_db.DbError as e:\n        return {"kind": e.kind}\n` } },
+      { name: "y", lang: "python", databases: ["shop"], files: { "app.py": `import lemmas_db\ndef handle(request):\n    d = lemmas_db.database("shop")\n    g = d.singleton("k", "x")\n    return {"seq": d.singleton("sequence", "s").next(), "room": d.singleton("room", "r").merge({"a": None}), "obj": g.apply({"$set": {"n": 1}}, when={"n": {"$exists": False}}), "again": g.apply({"$set": {"n": 2}}, when={"n": {"$exists": False}})}\n` } },
+      { name: "n", lang: "python", files: { "app.py": `import lemmas_db\ndef handle(request):\n    try:\n        lemmas_db.counter("c").add()\n    except lemmas_db.DbError as e:\n        return {"kind": e.kind}\n` } },
     ]);
-    const j = JSON.parse(text(ask(p, { url: "http://j.lab.test/" })));
-    const y = JSON.parse(text(ask(p, { url: "http://y.lab.test/" })));
-    report(j.seq === 1 && y.seq === 2 && JSON.stringify(j.room) === '{"a":1,"b":2}' && JSON.stringify(y.room) === '{"b":2}' && j.bad === "LAB_INVALID" && j.c.alarm === 1, "singletons: a sequence and a room shared by JavaScript and Python; a bad argument is refused; an alarm is kept", JSON.stringify([j, y]));
+    const j = JSON.parse(text(ask(p, { url: "http://j.lemmas.test/" })));
+    const y = JSON.parse(text(ask(p, { url: "http://y.lemmas.test/" })));
+    report(j.seq === 1 && y.seq === 2 && JSON.stringify(j.room) === '{"a":1,"b":2}' && JSON.stringify(y.room) === '{"b":2}' && j.bad === "LEMMAS_INVALID" && j.c.alarm === 1, "singletons: a sequence and a room shared by JavaScript and Python; a bad argument is refused; an alarm is kept", JSON.stringify([j, y]));
     report(y.obj.applied === true && y.obj.state.n === 1 && y.again.applied === false && y.again.state.n === 1, "apply changes the state only when `when` matches", JSON.stringify(y));
-    report(JSON.parse(text(ask(p, { url: "http://n.lab.test/" }))).kind === "refused", "a function without a database has no singletons");
+    report(JSON.parse(text(ask(p, { url: "http://n.lemmas.test/" }))).kind === "refused", "a function without a database has no singletons");
   }
   {
-    // Tables over REST (Lab PR 402), from both languages: a transaction is
+    // Tables over REST (Lemmas PR 402), from both languages: a transaction is
     // all or nothing, a page of a select goes on with its offset, a shared
     // database's table is another base.
     p.deploy("tables", [
-      { name: "w", lang: "python", databases: ["shop"], files: { "app.py": `import lab_db\ndef handle(request):\n    t = lab_db.database("shop").table("Orders")\n    made = t.create([{"Sku": "pear", "N": i} for i in range(10)])\n    try:\n        lab_db.database("shop").transaction([{"table": "Orders", "create": [{"fields": {"Sku": "x"}}]}, {"table": "Orders", "find": "rec00000000000000"}])\n    except lab_db.DbError as e:\n        bad = [e.code, e.statement]\n    return {"made": len(made), "bad": bad, "n": len(t.all()), "pages": [len(p) for p in t.iterate(page_size=4)]}\n` } },
+      { name: "w", lang: "python", databases: ["shop"], files: { "app.py": `import lemmas_db\ndef handle(request):\n    t = lemmas_db.database("shop").table("Orders")\n    made = t.create([{"Sku": "pear", "N": i} for i in range(10)])\n    try:\n        lemmas_db.database("shop").transaction([{"table": "Orders", "create": [{"fields": {"Sku": "x"}}]}, {"table": "Orders", "find": "rec00000000000000"}])\n    except lemmas_db.DbError as e:\n        bad = [e.code, e.statement]\n    return {"made": len(made), "bad": bad, "n": len(t.all()), "pages": [len(p) for p in t.iterate(page_size=4)]}\n` } },
       { name: "r", lang: "javascript", databases: ["shop"], files: { "app.js": `export default { async fetch(r, env) { const t = env.DATABASES.shop.table("Orders"); const big = await t.select({ filter: { N: { ">=": 7 } }, sort: [{ field: "N", direction: "desc" }], fields: ["N"] }).all(); const one = await t.find(big[0].id); const u = await t.update(one.id, { N: null, Done: true }); const d = await t.destroy(one.id); let gone; try { await t.find(one.id); } catch (e) { gone = e.code; } return Response.json({ big: big.map((x) => x.fields.N), u: u.fields, d, gone }); } };` } },
     ]);
-    const w = JSON.parse(text(ask(p, { url: "http://w.lab.test/" })));
-    report(w.made === 10 && w.bad[0] === "LAB_NOT_FOUND" && w.bad[1] === 2 && w.n === 10 && w.pages.join() === "4,4,2", "a transaction is all or nothing; select pages go on with their offset", JSON.stringify(w));
-    const rr = JSON.parse(text(ask(p, { url: "http://r.lab.test/" })));
-    report(rr.big.join() === "9,8,7" && JSON.stringify(rr.u) === '{"Done":true,"Sku":"pear"}' && rr.d.deleted === true && rr.gone === "LAB_NOT_FOUND", "a shared table read and changed from JavaScript: filter, sort, update (null empties), destroy", JSON.stringify(rr));
+    const w = JSON.parse(text(ask(p, { url: "http://w.lemmas.test/" })));
+    report(w.made === 10 && w.bad[0] === "LEMMAS_NOT_FOUND" && w.bad[1] === 2 && w.n === 10 && w.pages.join() === "4,4,2", "a transaction is all or nothing; select pages go on with their offset", JSON.stringify(w));
+    const rr = JSON.parse(text(ask(p, { url: "http://r.lemmas.test/" })));
+    report(rr.big.join() === "9,8,7" && JSON.stringify(rr.u) === '{"Done":true,"Sku":"pear"}' && rr.d.deleted === true && rr.gone === "LEMMAS_NOT_FOUND", "a shared table read and changed from JavaScript: filter, sort, update (null empties), destroy", JSON.stringify(rr));
     report(p.inspect()["shop"]?.tables?.Orders?.length === 9, "the Databases tab's view shows a table's records", JSON.stringify(p.inspect()).slice(0, 300));
   }
-  // increment and when (Lab PR 403), in both languages.
+  // increment and when (Lemmas PR 403), in both languages.
   for (const lang of ["python", "javascript"]) {
     const T = LESSONS.find((l) => l.id === "tables");
     p.deploy(`inc-${lang}`, fnsOf(T, lang));
@@ -122,19 +122,19 @@ for (const lang of ["python", "javascript"]) {
     p.deploy(`short-${lang}`, fnsOf(S, lang));
     const made = S.tries.slice(0, 2).map((t) => JSON.parse(text(ask(p, t))));
     ask(p, S.tries[4]);
-    const after = JSON.parse(text(ask(p, { url: "http://short.lab.test/api/links/training" })));
-    report(made[1].slug === "1" && after.clicks === 1 && ask(p, S.tries[4]).headers.some(([k, v]) => k === "location" && v === "https://crunchy000.github.io/Training/"), `${lang} link shortener: a made-up slug, a redirect to the link, a click counted`, JSON.stringify([made, after]));
+    const after = JSON.parse(text(ask(p, { url: "http://short.lemmas.test/api/links/training" })));
+    report(made[1].slug === "1" && after.clicks === 1 && ask(p, S.tries[4]).headers.some(([k, v]) => k === "location" && v === "https://crunchy000.github.io/Lab/"), `${lang} link shortener: a made-up slug, a redirect to the link, a click counted`, JSON.stringify([made, after]));
   }
   for (const lang of ["python", "javascript"]) {
     // The paste bin: a paste's text read back, its info, a delete with its token only.
     const P = LESSONS.find((l) => l.id === "ex-paste-bin");
     p.deploy(`paste-${lang}`, fnsOf(P, lang));
-    const made = JSON.parse(text(ask(p, { method: "POST", url: "http://paste.lab.test/api/pastes", body: JSON.stringify({ title: "t", text: "one\ntwo" }) })));
-    const got = text(ask(p, { url: `http://paste.lab.test/${made.id}` }));
-    const info = JSON.parse(text(ask(p, { url: `http://paste.lab.test/${made.id}/info` })));
-    const bad = ask(p, { method: "DELETE", url: `http://paste.lab.test/${made.id}?token=nope` }).status;
-    const del = ask(p, { method: "DELETE", url: `http://paste.lab.test/${made.id}?token=${made.deleteToken}` }).status;
-    const after = ask(p, { url: `http://paste.lab.test/${made.id}` }).status;
+    const made = JSON.parse(text(ask(p, { method: "POST", url: "http://paste.lemmas.test/api/pastes", body: JSON.stringify({ title: "t", text: "one\ntwo" }) })));
+    const got = text(ask(p, { url: `http://paste.lemmas.test/${made.id}` }));
+    const info = JSON.parse(text(ask(p, { url: `http://paste.lemmas.test/${made.id}/info` })));
+    const bad = ask(p, { method: "DELETE", url: `http://paste.lemmas.test/${made.id}?token=nope` }).status;
+    const del = ask(p, { method: "DELETE", url: `http://paste.lemmas.test/${made.id}?token=${made.deleteToken}` }).status;
+    const after = ask(p, { url: `http://paste.lemmas.test/${made.id}` }).status;
     const objs = p.inspect()["object storage"] ?? {};
     report(got === "one\ntwo" && info.object.size === 7 && info.lines === 2 && bad === 403 && del === 204 && after === 404 && !Object.keys(objs).includes(`pastes/${made.id}`), `${lang} paste bin: the text back from object storage, its info, deleted only with its token`, JSON.stringify([made, got, info, bad, del, after, objs]));
 
@@ -143,22 +143,22 @@ for (const lang of ["python", "javascript"]) {
     p.deploy(`uptime-${lang}`, fnsOf(U, lang));
     const r = ask(p, U.tries[0]);
     const kinds = r.trace.map((x) => `${x.kind}:${x.to ?? ""}`);
-    const alerts = JSON.parse(text(ask(p, { url: "http://status.lab.test/alerts" })));
-    report(kinds.includes("call:probe") && kinds.filter((k) => k === "fetch:site.lab.test").length >= 4 && r.trace.some((x) => x.kind === "fetch" && x.to === "example.com" && x.error) && kinds.includes("tail:alerts") && r.log.some((l) => l.fn === "site" && /webhook: http:\/\/site.lab.test\/down is down: 503/.test(l.text)) && alerts.length === 2,
-      `${lang} uptime checker: status calls probe, probe fetches (a redirect followed; outside the lab refused), its log goes to its tail, the tail posts to the webhook`, JSON.stringify([kinds, alerts, r.log.map((l) => l.text)]));
+    const alerts = JSON.parse(text(ask(p, { url: "http://status.lemmas.test/alerts" })));
+    report(kinds.includes("call:probe") && kinds.filter((k) => k === "fetch:site.lemmas.test").length >= 4 && r.trace.some((x) => x.kind === "fetch" && x.to === "example.com" && x.error) && kinds.includes("tail:alerts") && r.log.some((l) => l.fn === "site" && /webhook: http:\/\/site.lemmas.test\/down is down: 503/.test(l.text)) && alerts.length === 2,
+      `${lang} uptime checker: status calls probe, probe fetches (a redirect followed; outside the lemmas refused), its log goes to its tail, the tail posts to the webhook`, JSON.stringify([kinds, alerts, r.log.map((l) => l.text)]));
   }
   {
-    // The platform's rules for fetch, objects and tails, as Lab's.
+    // The platform's rules for fetch, objects and tails, as Lemmas's.
     p.deploy("rules2", [
-      { name: "f", lang: "javascript", files: { "app.js": `export default { async fetch(r, env) { const out = {}; try { await fetch("http://g.lab.test/"); } catch (e) { out.nofetch = e.code; } try { await env.OBJECTS.get("x"); } catch (e) { out.noobj = e.status; } return Response.json(out); } };` } },
-      { name: "g", lang: "javascript", fetch: 2, obj: 3, files: { "app.js": `export default { async fetch(r, env) { const out = {}; out.a = (await fetch("http://h.lab.test/")).status; out.b = (await fetch("http://h.lab.test/")).status; try { await fetch("http://h.lab.test/"); } catch (e) { out.third = e.code; } out.put = !!(await env.OBJECTS.put("k/1", "v")); out.again = await env.OBJECTS.put("k/1", "w", { onlyIf: { etagDoesNotMatch: "*" } }); out.list = (await env.OBJECTS.list({ prefix: "k/" })).objects.map((o) => o.key); try { await env.OBJECTS.head("k/1"); } catch (e) { out.fourth = e.status; } return Response.json(out); } };` } },
+      { name: "f", lang: "javascript", files: { "app.js": `export default { async fetch(r, env) { const out = {}; try { await fetch("http://g.lemmas.test/"); } catch (e) { out.nofetch = e.code; } try { await env.OBJECTS.get("x"); } catch (e) { out.noobj = e.status; } return Response.json(out); } };` } },
+      { name: "g", lang: "javascript", fetch: 2, obj: 3, files: { "app.js": `export default { async fetch(r, env) { const out = {}; out.a = (await fetch("http://h.lemmas.test/")).status; out.b = (await fetch("http://h.lemmas.test/")).status; try { await fetch("http://h.lemmas.test/"); } catch (e) { out.third = e.code; } out.put = !!(await env.OBJECTS.put("k/1", "v")); out.again = await env.OBJECTS.put("k/1", "w", { onlyIf: { etagDoesNotMatch: "*" } }); out.list = (await env.OBJECTS.list({ prefix: "k/" })).objects.map((o) => o.key); try { await env.OBJECTS.head("k/1"); } catch (e) { out.fourth = e.status; } return Response.json(out); } };` } },
       { name: "h", lang: "python", files: { "app.py": "def handle(request):\n    return 'h'\n" } },
     ]);
-    const f = JSON.parse(text(ask(p, { url: "http://f.lab.test/" })));
-    const g = JSON.parse(text(ask(p, { url: "http://g.lab.test/" })));
+    const f = JSON.parse(text(ask(p, { url: "http://f.lemmas.test/" })));
+    const g = JSON.parse(text(ask(p, { url: "http://g.lemmas.test/" })));
     report(f.nofetch === "HTTP-request-denied" && f.noobj === 403 && g.a === 200 && g.b === 200 && g.third === "HTTP-request-denied" && g.put === true && g.again === null && g.list.join() === "k/1" && g.fourth === 429, "fetch= and obj= are enforced, counted per request; a put with etagDoesNotMatch * never overwrites", JSON.stringify([f, g]));
-    p.deploy("rules3", [{ name: "o", lang: "python", obj: 5, files: { "app.py": "import lab_objects as o\ndef handle(request):\n    return {'keys': [x.key for x in o.list().objects]}\n" } }]);
-    report(JSON.parse(text(ask(p, { url: "http://o.lab.test/" }))).keys.length === 0, "another tenant sees none of a tenant's objects");
+    p.deploy("rules3", [{ name: "o", lang: "python", obj: 5, files: { "app.py": "import lemmas_objects as o\ndef handle(request):\n    return {'keys': [x.key for x in o.list().objects]}\n" } }]);
+    report(JSON.parse(text(ask(p, { url: "http://o.lemmas.test/" }))).keys.length === 0, "another tenant sees none of a tenant's objects");
     let threw = 0;
     for (const bad of [[{ name: "a", tail: "b" }, { name: "b", tail: "a" }], [{ name: "a", tail: "a" }], [{ name: "a", tail: "b" }, { name: "b" }, { name: "c", calls: ["b"] }]]) {
       try { p.deploy("bad", bad.map((x) => ({ lang: "python", files: { "app.py": "" }, ...x }))); } catch { threw++; }
@@ -168,14 +168,14 @@ for (const lang of ["python", "javascript"]) {
   {
     // A refund's transaction (the booth's): a delete of a ticket already gone fails it whole.
     p.deploy("refund", [{ name: "r", lang: "javascript", db: true, files: { "app.js": `export default { async fetch(q, env) { const e = await env.TABLES.Events.create({ Left: 0 }); const t = await env.TABLES.Tickets.create({ Buyer: "ada" }); const refund = () => env.DB.transaction([{ table: "Tickets", delete: [t.id] }, { table: "Events", update: [{ id: e.id, increment: { Left: 1 } }] }]); await refund(); let code; try { await refund(); } catch (x) { code = x.code; } return Response.json({ code, left: (await env.TABLES.Events.find(e.id)).fields.Left }); } };` } }]);
-    const r = JSON.parse(text(ask(p, { url: "http://r.lab.test/" })));
-    report(r.code === "LAB_NOT_FOUND" && r.left === 1, "a refund done twice gives the seat back once", JSON.stringify(r));
+    const r = JSON.parse(text(ask(p, { url: "http://r.lemmas.test/" })));
+    report(r.code === "LEMMAS_NOT_FOUND" && r.left === 1, "a refund done twice gives the seat back once", JSON.stringify(r));
   }
 
   {
     // The Hono blog's needs: crypto.subtle.digest (SHA-256), env vars, Basic credentials from the address.
     p.deploy("bits", [{ name: "d", lang: "javascript", vars: { GREETING: "hi" }, files: { "app.js": `export default { async fetch(r, env) { const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("abc")))].map((b) => b.toString(16).padStart(2, "0")).join(""); return Response.json({ h, g: env.GREETING, a: r.headers.get("authorization") }); } };` } }]);
-    const d = JSON.parse(text(ask(p, { url: "http://u:p%40ss@d.lab.test/" })));
+    const d = JSON.parse(text(ask(p, { url: "http://u:p%40ss@d.lemmas.test/" })));
     report(d.h === "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" && d.g === "hi" && d.a === `Basic ${btoa("u:p@ss")}`, "crypto.subtle.digest is SHA-256; env= vars reach env; USER:PASSWORD@ is Basic auth", JSON.stringify(d));
   }
 
@@ -187,11 +187,11 @@ for (const lang of ["python", "javascript"]) {
     const hono = { ...of("ex-blog-hono", "javascript"), db: false, databases: ["blog"] };
     const flask = { ...of("ex-blog-flask", "python"), name: "blog-py", db: false, databases: ["blog"] };
     p.deploy("blogs", [hono, flask]);
-    const seeded = ask(p, { method: "POST", url: "http://admin:lab@blog.lab.test/admin/seed", body: "" });
-    const said = ask(p, { method: "POST", url: "http://blog-py.lab.test/posts/hello-lab/comments", form: true, body: "author=ada&text=%3Cb%3Ehi%3C%2Fb%3E" });
-    const onHono = text(ask(p, { url: "http://blog.lab.test/posts/hello-lab" })), onFlask = text(ask(p, { url: "http://blog-py.lab.test/posts/hello-lab" }));
-    const views = JSON.parse(text(ask(p, { url: "http://blog-py.lab.test/api/posts/hello-lab" }))).views;
-    const wrong = ask(p, { url: "http://admin:nope@blog-py.lab.test/admin" });
+    const seeded = ask(p, { method: "POST", url: "http://admin:lemmas@blog.lemmas.test/admin/seed", body: "" });
+    const said = ask(p, { method: "POST", url: "http://blog-py.lemmas.test/posts/hello-lemmas/comments", form: true, body: "author=ada&text=%3Cb%3Ehi%3C%2Fb%3E" });
+    const onHono = text(ask(p, { url: "http://blog.lemmas.test/posts/hello-lemmas" })), onFlask = text(ask(p, { url: "http://blog-py.lemmas.test/posts/hello-lemmas" }));
+    const views = JSON.parse(text(ask(p, { url: "http://blog-py.lemmas.test/api/posts/hello-lemmas" }))).views;
+    const wrong = ask(p, { url: "http://admin:nope@blog-py.lemmas.test/admin" });
     report(seeded.status === 201 && said.status === 303 && [onHono, onFlask].every((h) => h.includes("&lt;b&gt;hi&lt;/b&gt;") && !h.includes("<b>hi</b>")) && views === 2 && wrong.status === 401,
       "the Hono and Flask blogs share one database (db=blog): posts, comments and views; a comment's HTML is escaped; a wrong password is refused", JSON.stringify({ seeded: seeded.status, said: said.status, views, wrong: wrong.status }) + said.log.map((l) => l.text).join("\n"));
   }
@@ -200,7 +200,7 @@ for (const lang of ["python", "javascript"]) {
     // The table explorer pages through a table 20 at a time, saves a
     // record's fields (a field taken out is emptied) and deletes it.
     p.deploy(`explore-${lang}`, fnsOf(LESSONS.find((l) => l.id === "ex-table-explorer"), lang));
-    const T = "http://admin:lab@tables.lab.test";
+    const T = "http://admin:lemmas@tables.lemmas.test";
     const made = [];
     for (let i = 0; i < 25; i++) made.push(ask(p, { method: "POST", url: `${T}/t/Things`, form: true, body: `fields=${encodeURIComponent(JSON.stringify({ N: i, Keep: "x", Drop: "y" }))}` }).headers.find(([k]) => k === "location")?.[1]);
     const first = text(ask(p, { url: `${T}/t/Things` }));
@@ -303,7 +303,7 @@ for (const lang of ["python", "javascript"]) {
   // A POST typed into the bar, then the counter kept across a reload.
   await page.evaluate(() => window.__fn.open("javascript", 1));
   await page.selectOption(".br-m", "POST");
-  await page.fill(".br-url input", "http://books.lab.test/books");
+  await page.fill(".br-url input", "http://books.lemmas.test/books");
   await page.fill(".br-body textarea", `{"title": "Typed"}`);
   const n = await page.evaluate(() => window.__fn.done);
   await page.click(".br-go");

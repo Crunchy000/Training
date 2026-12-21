@@ -1,6 +1,6 @@
-//! Lab's native document store for the page (lab/, Lab's own
-//! core/guest/linux/docstore, unchanged). On Lab the db task keeps every
-//! document call (`env.DOCS`, `lab_db`) and every durable object in this
+//! Lemmas's native document store for the page (lemmas/, Lemmas's own
+//! core/guest/linux/docstore, unchanged). On Lemmas the db task keeps every
+//! document call (`env.DOCS`, `lemmas_db`) and every durable object in this
 //! store, on S3; here the store is an in-memory bucket (the crate's own
 //! `store::Bucket`) that the page saves and loads.
 //!
@@ -10,7 +10,7 @@
 //!
 //! ```text
 //! {"op": "rest", "db": D, "method": M, "target": T, "body": TEXT}
-//!     {"status", "body"}: tables of records and singletons (Lab PR 402)
+//!     {"status", "body"}: tables of records and singletons (Lemmas PR 402)
 //! {"op": "show", "db": D}      {"collections": {C: [document, ...]}, "objects": [{kind, name, state, alarm}]}
 //! {"op": "databases"}          {"databases": [D, ...]}
 //! {"op": "drop", "db": D}      {"keys": N}  (the whole database)
@@ -36,23 +36,23 @@ use docstore::keys::{prefix_end, Space};
 use docstore::log::{Db, Opts};
 use docstore::objects::Objects;
 
-// Lab's db task's own, as lab/db/ copies them: its REST calls (rest.rs),
+// Lemmas's db task's own, as lemmas/db/ copies them: its REST calls (rest.rs),
 // running them on the store (native.rs), its errors (fail.rs) and its
 // answers (wire.rs).
-#[path = "../lab/db/fail.rs"]
+#[path = "../lemmas/db/fail.rs"]
 #[allow(dead_code)]
 mod fail;
-#[path = "../lab/db/native.rs"]
+#[path = "../lemmas/db/native.rs"]
 #[allow(dead_code)]
 mod native;
-#[path = "../lab/db/rest.rs"]
+#[path = "../lemmas/db/rest.rs"]
 #[allow(dead_code)]
 mod rest;
-#[path = "../lab/db/wire.rs"]
+#[path = "../lemmas/db/wire.rs"]
 #[allow(dead_code)]
 mod wire;
 /// What native.rs takes from the db task's admin.rs (snapshots are the
-/// lab tool's, not a function's: the page has no use for them).
+/// lemmas tool's, not a function's: the page has no use for them).
 #[allow(dead_code)]
 mod admin {
     pub enum Snap {
@@ -220,10 +220,10 @@ fn opts() -> Opts {
     o
 }
 
-/// Upkeep, as Lab's db task does every so often: flush the log into
+/// Upkeep, as Lemmas's db task does every so often: flush the log into
 /// sorted runs, compact them, delete what they replaced. Then what the
 /// newest manifest no longer needs (records it covers, older manifests),
-/// which Lab keeps for its history and the page has no use for.
+/// which Lemmas keeps for its history and the page has no use for.
 fn upkeep(o: &Open) {
     let _ = block_on(o.db.inner.maintain());
     let m = o.db.inner.view().manifest;
@@ -265,7 +265,7 @@ fn space(req: &Value) -> Result<Space, Error> {
     Space::new(TENANT, req["db"].as_str().unwrap_or("main"))
 }
 
-/// A REST call on the db link, as Lab's db task's main.rs runs it: tables
+/// A REST call on the db link, as Lemmas's db task's main.rs runs it: tables
 /// of records (/v0/BASE/TABLE...) and singletons (/singleton/BASE/KIND/NAME),
 /// parsed by its rest.rs and run by its native.rs. The page has chosen the
 /// database (BASE) already. {"status", "body"}.

@@ -40,7 +40,7 @@ app.use("/admin/*", async (c, next) => {
 app.get("/", async (c) => {
   const tag = c.req.query("tag");
   const posts = await published(c.env, tag);
-  return c.html(page(tag ? `Posts tagged ${tag}` : "The Lab blog", html`
+  return c.html(page(tag ? `Posts tagged ${tag}` : "The Lemmas blog", html`
     ${tag ? html`<p><a href="/">All posts</a></p>` : ""}
     ${posts.length ? posts.map((p) => html`
       <article>
@@ -145,8 +145,8 @@ app.post("/admin/seed", async (c) => {
   const [any] = await c.env.TABLES.Posts.select({ maxRecords: 1 }).firstPage();
   if (any) return c.json({ seeded: 0, note: "there are posts already" });
   const made = await c.env.TABLES.Posts.create([
-    newPost({ slug: "hello-lab", title: "Hello, Lab", tags: "lab, functions", publish: true, body: "This blog is a Lab function: Hono for the routes and the HTML, and tables for the posts and comments.\n\nEvery request runs in a fresh copy of the function, so nothing is kept in memory. The views below this post are counted with an atomic increment." }),
-    newPost({ slug: "tables", title: "Tables of records", tags: "lab, tables", publish: true, body: "A record is {id, createdTime, fields}, in the shape of Airtable's API.\n\nThere is no schema to declare: a table comes to be on its first record." }),
+    newPost({ slug: "hello-lemmas", title: "Hello, Lemmas", tags: "lemmas, functions", publish: true, body: "This blog is a Lemmas function: Hono for the routes and the HTML, and tables for the posts and comments.\n\nEvery request runs in a fresh copy of the function, so nothing is kept in memory. The views below this post are counted with an atomic increment." }),
+    newPost({ slug: "tables", title: "Tables of records", tags: "lemmas, tables", publish: true, body: "A record is {id, createdTime, fields}, in the shape of Airtable's API.\n\nThere is no schema to declare: a table comes to be on its first record." }),
   ]);
   return c.json({ seeded: made.length }, 201);
 });
@@ -194,7 +194,7 @@ function page(title, body) {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}</title>
 <style>${raw(CSS)}</style></head>
-<body><header><a href="/">The Lab blog</a> <a href="/admin">Admin</a></header>
+<body><header><a href="/">The Lemmas blog</a> <a href="/admin">Admin</a></header>
 <main><h1>${title}</h1>${body}</main></body></html>`;
 }
 

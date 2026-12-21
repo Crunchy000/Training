@@ -24,7 +24,7 @@ def handle(request, env):
     for site in sites:
         t0 = time.monotonic()
         try:
-            res = fetch(site, headers={"user-agent": "lab-uptime/1"})
+            res = fetch(site, headers={"user-agent": "lemmas-uptime/1"})
             results.append({"Site": site, "Up": res.ok, "Status": res.status_code, "Ms": ms_since(t0), "At": at})
         except HTTPError as e:
             # No answer at all: e.code says why (destination-not-found,

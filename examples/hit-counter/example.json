@@ -5,12 +5,12 @@
   "summary": "<p>The smallest useful function: an SVG badge that counts the views of a page, for an <code>&lt;img&gt;</code> on any site. Each page's count is a <b>singleton counter</b>, so two views at once are both counted, and a <b>limiter</b> per visitor counts one view a minute, so refreshing doesn't run it up.</p>\n<p>Open the badge as two visitors, then read the count as JSON. The answer is an image, so the browser shows the badge; the Databases tab shows each counter and limiter.</p>",
   "fns": [{ "name": "badge", "db": true }],
   "tries": [
-    { "url": "http://badge.lab.test/home.svg?visitor=ada" },
-    { "url": "http://badge.lab.test/home.svg?visitor=ada" },
-    { "url": "http://badge.lab.test/home.svg?visitor=grace" },
-    { "url": "http://badge.lab.test/home.json" },
-    { "url": "http://badge.lab.test/about.svg" },
-    { "url": "http://badge.lab.test/nope" }
+    { "url": "http://badge.lemmas.test/home.svg?visitor=ada" },
+    { "url": "http://badge.lemmas.test/home.svg?visitor=ada" },
+    { "url": "http://badge.lemmas.test/home.svg?visitor=grace" },
+    { "url": "http://badge.lemmas.test/home.json" },
+    { "url": "http://badge.lemmas.test/about.svg" },
+    { "url": "http://badge.lemmas.test/nope" }
   ],
   "expect": [200, 200, 200, 200, 200, 404]
 }

@@ -18,7 +18,7 @@ export default {
     for (const site of sites) {
       const t0 = Date.now();
       try {
-        const res = await fetch(site, { headers: { "user-agent": "lab-uptime/1" } });
+        const res = await fetch(site, { headers: { "user-agent": "lemmas-uptime/1" } });
         results.push({ Site: site, Up: res.ok, Status: res.status, Ms: Date.now() - t0, At: at });
       } catch (e) {
         // No answer at all: e.code says why (destination-not-found,

@@ -38,7 +38,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const out = join(here, "../functions/examples.js"), pkgs = join(here, "../functions/packages");
-const REPO = "https://github.com/Crunchy000/Training/tree/main/examples";
+const REPO = "https://github.com/Crunchy000/Lab/tree/main/examples";
 const FILE = { python: "app.py", javascript: "app.js" }, KEY = { python: "py", javascript: "js" };
 
 const lessons = [];
@@ -78,7 +78,7 @@ for (const name of readdirSync(here).sort()) {
     order: ex.order ?? 99,
     lesson: {
       id: ex.id, title: ex.title, group: "Examples", langs, ...(ex.twin ? { twin: ex.twin } : {}),
-      text: `${ex.summary}\n<p class="readme"><a href="${readme}#readme" target="_blank" rel="noopener">Read the walkthrough</a>: the code explained, how to deploy it on Lab, and exercises.</p>`,
+      text: `${ex.summary}\n<p class="readme"><a href="${readme}#readme" target="_blank" rel="noopener">Read the walkthrough</a>: the code explained, how to deploy it on Lemmas, and exercises.</p>`,
       readme, fns, tries: ex.tries, expect: ex.expect, ...(ex.expectPage ? { expectPage: ex.expectPage } : {}),
     },
   });

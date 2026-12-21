@@ -1,11 +1,11 @@
-"""Run a Python function for one request, as Lab's serve.py does for each
+"""Run a Python function for one request, as Lemmas's serve.py does for each
 connection: load /app/app.py, call its `handle(request)` or
 `handle(request, env)` (sync or async; `env` as JS's: wasi_http.Env),
 and turn what it returns into a response (wasi_http.to_response).
 
 The course's simulation gives the request on stdin (JSON) and takes the
-response from the device /dev/lab/respond. A handler's exception is a 500,
-with the traceback in the log, as on Lab.
+response from the device /dev/lemmas/respond. A handler's exception is a 500,
+with the traceback in the log, as on Lemmas.
 """
 
 import base64
@@ -13,7 +13,7 @@ import json
 import sys
 import traceback
 
-sys.path[:0] = ["/app", "/lab"]
+sys.path[:0] = ["/app", "/lemmas"]
 sys.dont_write_bytecode = True
 
 import wasi_http  # noqa: E402
@@ -32,7 +32,7 @@ def drive(coro):
 
 def respond(resp):
     body = resp.body if isinstance(resp.body, bytes) else bytes(resp.body)
-    with open("/dev/lab/respond", "w") as f:
+    with open("/dev/lemmas/respond", "w") as f:
         json.dump({"status": resp.status_code, "headers": resp.headers.items(), "body": base64.b64encode(body).decode()}, f)
 
 

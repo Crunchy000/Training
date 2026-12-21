@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Put Flask and its packages (requirements.txt) beside app.py, as a Lab
+# Put Flask and its packages (requirements.txt) beside app.py, as a Lemmas
 # function ships them: the packages' own files, no compiled extensions, no
 # metadata. pip runs from a throwaway venv, so a system Python that refuses
-# installs (PEP 668) is not in the way. As Lab's cap/test/flask.sh.
+# installs (PEP 668) is not in the way. As Lemmas's cap/test/flask.sh.
 #   ./vendor.sh
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"

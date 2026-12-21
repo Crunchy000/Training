@@ -49,7 +49,7 @@ export default {
         return json({ ticket: ticket.records[0].id, buyer: body.buyer, left: seat.records[0].fields.Left }, 201);
       } catch (e) {
         // The condition failed, so nothing of the transaction was written.
-        if (e.code === "LAB_CONDITION") return json({ error: `${name} is sold out` }, 409);
+        if (e.code === "LEMMAS_CONDITION") return json({ error: `${name} is sold out` }, 409);
         throw e;
       }
     }
@@ -67,7 +67,7 @@ export default {
         ]);
         return json({ refunded: ticket.id, left: seat.records[0].fields.Left });
       } catch (e) {
-        if (e.code === "LAB_NOT_FOUND") return json({ error: "that ticket was just refunded" }, 409);
+        if (e.code === "LEMMAS_NOT_FOUND") return json({ error: "that ticket was just refunded" }, 409);
         throw e;
       }
     }

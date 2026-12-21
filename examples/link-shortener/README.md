@@ -14,8 +14,8 @@ people can't get the same one.
 
 Code: [`app.js`](app.js) and [`app.py`](app.py), which do the same thing.
 
-**Try it in the browser:** [JavaScript](https://crunchy000.github.io/Training/functions/#javascript/ex-link-shortener)
-or [Python](https://crunchy000.github.io/Training/functions/#python/ex-link-shortener).
+**Try it in the browser:** [JavaScript](https://crunchy000.github.io/Lab/functions/#javascript/ex-link-shortener)
+or [Python](https://crunchy000.github.io/Lab/functions/#python/ex-link-shortener).
 The course page's browser follows the redirect, and since it can only
 reach the lesson's functions, it shows where the link would have gone.
 
@@ -100,7 +100,7 @@ gives the same number twice, even to two requests at once. Someone may
 already have picked that slug by hand, so it's claimed like any other,
 and if the claim fails the loop takes the next number.
 
-## Run it on Lab
+## Run it on Lemmas
 
 1. **The tenant line** ([`registry.txt`](registry.txt)). `db` gives the
    function its own database, which holds the table and the singletons:
@@ -109,37 +109,37 @@ and if the claim fails the loop takes the next number.
    short tenant=20 key=KEY code=/app db jsrt short
    ```
 
-2. **Deploy** this folder: `lab --deploy http://DEPLOY-SERVICE:8090 --key
+2. **Deploy** this folder: `lemmas --deploy http://DEPLOY-SERVICE:8090 --key
    short.key --as short deploy .`
 
-3. **Try it**, with your nodes behind `*.lab.example.com`:
+3. **Try it**, with your nodes behind `*.lemmas.example.com`:
 
    ```sh
-   S=https://short.lab.example.com
-   curl -s -X POST $S/api/links -d '{"url": "https://crunchy000.github.io/Training/", "slug": "training"}'
+   S=https://short.lemmas.example.com
+   curl -s -X POST $S/api/links -d '{"url": "https://crunchy000.github.io/Lab/", "slug": "training"}'
    curl -s -X POST $S/api/links -d '{"url": "https://example.com/", "slug": "training"}'   # 409: taken
    curl -si $S/training | head -3                                                        # 302, location: ...
    curl -s $S/api/links
    ```
 
-4. **Look at the data.** `lab db` reads the function's database,
+4. **Look at the data.** `lemmas db` reads the function's database,
    `fn:short`, from outside:
 
    ```sh
-   lab db records fn:short Links --sort -Clicks --fields Slug,Clicks
-   lab db singleton fn:short slug training get              # {"state": {"taken": true}, ...}
-   lab db increment fn:short Links recXXXXXXXXXXXXXX '{"Clicks": 100}'
+   lemmas db records fn:short Links --sort -Clicks --fields Slug,Clicks
+   lemmas db singleton fn:short slug training get              # {"state": {"taken": true}, ...}
+   lemmas db increment fn:short Links recXXXXXXXXXXXXXX '{"Clicks": 100}'
    ```
 
 5. **Undo a mistake.** If you delete a lot of links by accident, put the
    database back as it was ten minutes ago:
 
    ```sh
-   lab db restore fn:short --ago 10m --yes
+   lemmas db restore fn:short --ago 10m --yes
    ```
 
    That restores from the newest snapshot before then plus the log since,
-   so it needs a snapshot older than that. Take one with `lab db snapshot
+   so it needs a snapshot older than that. Take one with `lemmas db snapshot
    fn:short` before anything risky.
 
 ## Exercises

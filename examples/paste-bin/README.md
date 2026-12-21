@@ -17,8 +17,8 @@ what you list, filter and sort in records.
 
 Code: [`app.js`](app.js) and [`app.py`](app.py), which do the same thing.
 
-**Try it in the browser:** [JavaScript](https://crunchy000.github.io/Training/functions/#javascript/ex-paste-bin)
-or [Python](https://crunchy000.github.io/Training/functions/#python/ex-paste-bin).
+**Try it in the browser:** [JavaScript](https://crunchy000.github.io/Lab/functions/#javascript/ex-paste-bin)
+or [Python](https://crunchy000.github.io/Lab/functions/#python/ex-paste-bin).
 The Databases tab shows the records and the objects, and the Log shows
 each object call.
 
@@ -26,7 +26,7 @@ each object call.
 
 - `env.OBJECTS`, the tenant's object storage, in the shape of a Cloudflare
   R2 binding: `put`, `get`, `head`, `delete` and `list`. In Python it's
-  the module `lab_objects`, also reachable as `env.OBJECTS`.
+  the module `lemmas_objects`, also reachable as `env.OBJECTS`.
 - A **conditional put**: `onlyIf: {etagDoesNotMatch: "*"}` (Python:
   `if_none_match="*"`) writes only if there's no object at that key yet.
 - `obj=N` on the tenant line: how many object calls each request may make.
@@ -54,7 +54,7 @@ what the front page lists and sorts, so listing the latest 20 is one
 select and no object reads.
 
 Every function of a tenant shares its object storage, and no other
-tenant can reach it. On Lab, the node's objects task holds the store's
+tenant can reach it. On Lemmas, the node's objects task holds the store's
 keys and puts every key beneath the tenant's own prefix
 (`s3://BUCKET/PREFIX/TENANT/pastes/...`). The function never sees the
 store's credentials.
@@ -90,7 +90,7 @@ two calls on two services, so a crash between them can leave a record
 without its text. `GET /ID` answers 404 for that, and exercise 3 cleans
 them up.
 
-## Run it on Lab
+## Run it on Lemmas
 
 1. **The tenant line** ([`registry.txt`](registry.txt)). Your node needs
    an objects task (`role=objects`), which an operator sets up with the
@@ -100,13 +100,13 @@ them up.
    paste tenant=20 key=KEY code=/app db obj=20 jsrt paste
    ```
 
-2. **Deploy** this folder: `lab --deploy http://DEPLOY-SERVICE:8090 --key
+2. **Deploy** this folder: `lemmas --deploy http://DEPLOY-SERVICE:8090 --key
    paste.key --as paste deploy .`
 
 3. **Try it:**
 
    ```sh
-   P=https://paste.lab.example.com
+   P=https://paste.lemmas.example.com
    curl -s --data-binary @README.md -H 'content-type: text/plain' $P/api/pastes
    #   {"id": "q3ZpT0aX", "url": "/q3ZpT0aX", "size": 5631, "deleteToken": "..."}
    curl -s $P/q3ZpT0aX | head
@@ -114,7 +114,7 @@ them up.
    curl -s -X DELETE "$P/q3ZpT0aX?token=..."
    ```
 
-4. **Look at the index** from outside: `lab db records fn:paste Pastes
+4. **Look at the index** from outside: `lemmas db records fn:paste Pastes
    --sort -Created --fields Paste,Title,Size`.
 
 ## Exercises

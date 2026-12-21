@@ -46,7 +46,7 @@ end inside its worker; one that runs past its time limit (10 s) is stopped
 by terminating the worker, which is also how `docker stop lab-worker3`
 takes a node down.
 
-This course began in [Crunchy000/Lab](https://github.com/Crunchy000/Lab)
+This course began in [Crunchy000/Lemmas](https://github.com/Crunchy000/Lemmas)
 (`core/wasm`), where it ran on that project's verified isolation core. It
 no longer uses any of it.
 

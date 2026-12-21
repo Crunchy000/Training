@@ -1,6 +1,6 @@
 # Blog on Hono
 
-A blog as one Lab function: [Hono](https://hono.dev) for the routes,
+A blog as one Lemmas function: [Hono](https://hono.dev) for the routes,
 middleware and HTML, with posts and comments kept in **tables**. It has
 published posts and drafts, tags, view counts, comments with a rate limit,
 a JSON API, and an admin area behind a password.
@@ -17,12 +17,12 @@ a JSON API, and an admin area behind a password.
 | `POST /admin/seed` | two posts to start with, if there are none |
 
 Code: [`app.js`](app.js). Hono itself is [`hono.js`](hono.js), bundled
-from npm by esbuild (see "Hono on Lab" below).
+from npm by esbuild (see "Hono on Lemmas" below).
 
-**Try it in the browser:** [the course page](https://crunchy000.github.io/Training/functions/#javascript/ex-blog-hono).
+**Try it in the browser:** [the course page](https://crunchy000.github.io/Lab/functions/#javascript/ex-blog-hono).
 The page's browser shows the HTML, follows the redirects and submits the
 forms. For the admin pages, put the user and password in the address,
-`http://admin:lab@blog.lab.test/admin`, and it sends them as Basic
+`http://admin:lemmas@blog.lemmas.test/admin`, and it sends them as Basic
 credentials.
 
 The same blog in Python is [the Flask blog](../blog-flask/). It uses the
@@ -30,7 +30,7 @@ same tables and fields, so the two can share one database.
 
 ## What it shows
 
-- **Hono on Lab.** A Hono app is a Workers-style handler, so `export
+- **Hono on Lemmas.** A Hono app is a Workers-style handler, so `export
   default app` is the whole integration. `c.env` is the function's `env`.
 - **Middleware**: a request log of its own, and Hono's `basicAuth` on
   `/admin/*`, with the user and password from the function's environment
@@ -45,9 +45,9 @@ same tables and fields, so the two can share one database.
 
 ## The code
 
-### Hono on Lab
+### Hono on Lemmas
 
-Lab's JavaScript runtime, jsrt, runs a module whose default export has a
+Lemmas's JavaScript runtime, jsrt, runs a module whose default export has a
 `fetch(request, env, ctx)` method, and a Hono app is exactly that:
 
 ```js
@@ -68,11 +68,11 @@ npm run vendor       # esbuild vendor.js --bundle --format=esm --minify --outfil
 ```
 
 That keeps `app.js` readable and deployable as it is. The other way, which
-Lab's jsrt README describes, is to bundle the whole app: write `import {
+Lemmas's jsrt README describes, is to bundle the whole app: write `import {
 Hono } from "hono"`, run `esbuild app.js --bundle --format=esm
 --outfile=dist/app.js`, and deploy `dist/`. Either works. The bundle is
 about 23 KB, and Hono's middleware needs the streams, `Blob` and
-`FormData` that jsrt has had since Lab PR 405.
+`FormData` that jsrt has had since Lemmas PR 405.
 
 ### Middleware
 
@@ -85,7 +85,7 @@ app.use(async (c, next) => {
 ```
 
 Everything a function prints goes to its log. With a **tail function** on
-its line (`tail=`), Lab posts those lines in batches to another function
+its line (`tail=`), Lemmas posts those lines in batches to another function
 that can send them on to a log service (the uptime checker example will
 show one).
 
@@ -107,8 +107,8 @@ and `app.onError` passes those through with `err.getResponse()`.
 
 ```js
 await c.env.TABLES.Posts.create({
-  Slug: "hello-lab", Title: "Hello, Lab", Body: "...",
-  Tags: ["lab", "functions"], Published: true, PublishedAt: "2026-12-20T...", Views: 0,
+  Slug: "hello-lemmas", Title: "Hello, Lemmas", Body: "...",
+  Tags: ["lemmas", "functions"], Published: true, PublishedAt: "2026-12-20T...", Views: 0,
 });
 ```
 
@@ -141,7 +141,7 @@ return c.redirect(`/posts/${slug}#comments`, 303);
 
 The limiter lets a name post 3 comments at once, then one every 20
 seconds. It's keyed by name, which anyone can change, so it slows down a
-careless script rather than an attacker. Lab's gateway doesn't pass on the
+careless script rather than an attacker. Lemmas's gateway doesn't pass on the
 client's address yet.
 
 ### Deleting a post with its comments
@@ -156,7 +156,7 @@ await c.env.DB.transaction(calls);
 A delete takes up to 10 records, and a transaction up to 100 calls, so
 this handles a post with up to 990 comments in one all-or-nothing step.
 
-## Run it on Lab
+## Run it on Lemmas
 
 1. **The tenant line** ([`registry.txt`](registry.txt)). `env=` names a
    file with `ADMIN_USER` and `ADMIN_PASSWORD`:
@@ -173,16 +173,16 @@ this handles a post with up to 990 comments in one all-or-nothing step.
    `hono.js` goes too:
 
    ```sh
-   lab --deploy http://DEPLOY-SERVICE:8090 --key blog.key --as blog deploy .
+   lemmas --deploy http://DEPLOY-SERVICE:8090 --key blog.key --as blog deploy .
    ```
 
 3. **Try it:**
 
    ```sh
-   B=https://blog.lab.example.com
+   B=https://blog.lemmas.example.com
    curl -s -u admin:PASSWORD -X POST $B/admin/seed
    curl -s $B/api/posts
-   curl -s -X POST $B/posts/hello-lab/comments -d 'author=ada&text=Hello'
+   curl -s -X POST $B/posts/hello-lemmas/comments -d 'author=ada&text=Hello'
    ```
 
    Then open `$B/` in a browser.
@@ -192,14 +192,14 @@ this handles a post with up to 990 comments in one all-or-nothing step.
    look at the old state beside the new one before deciding:
 
    ```sh
-   lab db snapshot fn:blog before-import
+   lemmas db snapshot fn:blog before-import
    # ... the import ...
-   lab db restore fn:blog --from before-import --to blog-before --yes   # a copy as it was
-   lab db records blog-before Posts --fields Slug,Title
-   lab db restore fn:blog --from before-import --yes                    # or put it all back
+   lemmas db restore fn:blog --from before-import --to blog-before --yes   # a copy as it was
+   lemmas db records blog-before Posts --fields Slug,Title
+   lemmas db restore fn:blog --from before-import --yes                    # or put it all back
    ```
 
-   `lab db snapshot fn:blog NAME --parquet` also writes the tables as
+   `lemmas db snapshot fn:blog NAME --parquet` also writes the tables as
    Parquet files, for DuckDB: views by tag, comments per day.
 
 ## Exercises

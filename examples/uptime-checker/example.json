@@ -2,22 +2,22 @@
   "id": "ex-uptime-checker",
   "order": 7,
   "title": "Uptime checker",
-  "summary": "<p>Four functions working together. <b>status</b> is the public page; it <b>calls</b> <b>probe</b> (<code>call=probe</code>), which checks each site with an outgoing <b>fetch</b> (<code>fetch=10</code>) and keeps the results in a shared table (<code>db=uptime</code>). Everything probe prints goes to its <b>tail function</b>, <b>alerts</b> (<code>tail=alerts</code>), which turns each DOWN line into an alert and posts it to a webhook. <b>site</b> stands in for the sites and the webhook, since the course reaches nothing outside the lab: <code>https://example.com/</code> is down here with <code>destination-not-found</code>.</p>\n<p>Run a check, read the status and the alerts, then see that probe wants its key and that a tail takes no requests. The Log shows each call, fetch and the tail's batch.</p>",
+  "summary": "<p>Four functions working together. <b>status</b> is the public page; it <b>calls</b> <b>probe</b> (<code>call=probe</code>), which checks each site with an outgoing <b>fetch</b> (<code>fetch=10</code>) and keeps the results in a shared table (<code>db=uptime</code>). Everything probe prints goes to its <b>tail function</b>, <b>alerts</b> (<code>tail=alerts</code>), which turns each DOWN line into an alert and posts it to a webhook. <b>site</b> stands in for the sites and the webhook, since the course reaches nothing outside the lemmas: <code>https://example.com/</code> is down here with <code>destination-not-found</code>.</p>\n<p>Run a check, read the status and the alerts, then see that probe wants its key and that a tail takes no requests. The Log shows each call, fetch and the tail's batch.</p>",
   "fns": [
-    { "name": "status", "dir": "status", "databases": ["uptime"], "calls": ["probe"], "vars": { "PROBE_KEY": "dev-key", "SITES": "http://site.lab.test/ok,http://site.lab.test/down,http://site.lab.test/moved,https://example.com/" } },
-    { "name": "probe", "dir": "probe", "databases": ["uptime"], "fetch": 10, "tail": "alerts", "vars": { "PROBE_KEY": "dev-key", "SITES": "http://site.lab.test/ok,http://site.lab.test/down,http://site.lab.test/moved,https://example.com/" } },
-    { "name": "alerts", "dir": "alerts", "databases": ["uptime"], "fetch": 1, "vars": { "ALERT_URL": "http://site.lab.test/webhook" } },
+    { "name": "status", "dir": "status", "databases": ["uptime"], "calls": ["probe"], "vars": { "PROBE_KEY": "dev-key", "SITES": "http://site.lemmas.test/ok,http://site.lemmas.test/down,http://site.lemmas.test/moved,https://example.com/" } },
+    { "name": "probe", "dir": "probe", "databases": ["uptime"], "fetch": 10, "tail": "alerts", "vars": { "PROBE_KEY": "dev-key", "SITES": "http://site.lemmas.test/ok,http://site.lemmas.test/down,http://site.lemmas.test/moved,https://example.com/" } },
+    { "name": "alerts", "dir": "alerts", "databases": ["uptime"], "fetch": 1, "vars": { "ALERT_URL": "http://site.lemmas.test/webhook" } },
     { "name": "site", "dir": "site" }
   ],
   "tries": [
-    { "method": "POST", "url": "http://status.lab.test/check", "body": "" },
-    { "url": "http://status.lab.test/" },
-    { "url": "http://status.lab.test/alerts" },
-    { "method": "POST", "url": "http://status.lab.test/check", "body": "" },
-    { "url": "http://status.lab.test/" },
-    { "method": "POST", "url": "http://probe.lab.test/run", "body": "" },
-    { "url": "http://alerts.lab.test/" },
-    { "url": "http://site.lab.test/moved" }
+    { "method": "POST", "url": "http://status.lemmas.test/check", "body": "" },
+    { "url": "http://status.lemmas.test/" },
+    { "url": "http://status.lemmas.test/alerts" },
+    { "method": "POST", "url": "http://status.lemmas.test/check", "body": "" },
+    { "url": "http://status.lemmas.test/" },
+    { "method": "POST", "url": "http://probe.lemmas.test/run", "body": "" },
+    { "url": "http://alerts.lemmas.test/" },
+    { "url": "http://site.lemmas.test/moved" }
   ],
   "expect": [200, 200, 200, 200, 200, 401, 404, 301],
   "expectPage": [200, 200, 200, 200, 200, 401, 404, 200]

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ../docstore.wasm: Lab's native document store (lab/, from Lab's
+# ../docstore.wasm: Lemmas's native document store (lemmas/, from Lemmas's
 # core/guest/linux/docstore) for the page. Needs Rust with the
 # wasm32-unknown-unknown target (rustup target add wasm32-unknown-unknown).
 set -euo pipefail

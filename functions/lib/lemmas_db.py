@@ -1,5 +1,5 @@
-# Lab's core/guest/linux/python/cap/lib/lab_db.py (main, e3de38f), with
-# only its link to the db task changed: the course's /dev/lab/db.
+# Lemmas's core/guest/linux/python/cap/lib/lemmas_db.py (main, e3de38f), with
+# only its link to the db task changed: the course's /dev/lemmas/db.
 """The function's databases (DOCSTORE.md; CAPABI.md, "Databases"): tables
 of records in the shape of Airtable's API, and singletons.
 
@@ -10,7 +10,7 @@ nothing; `transaction` makes several one. The function's line must say
 `db` (its own database) or `db=NAME,...` (its tenant's, by name); each
 request it serves may make 32 calls.
 
-    import lab_db as db
+    import lemmas_db as db
 
     def handle(request):
         tasks = db.table("Tasks")                     # or db.database("shop").table("Tasks")
@@ -24,7 +24,7 @@ A record is {"id", "createdTime", "fields"}. A call that fails raises
 "retry" (certainly not applied; tried twice more here first, then raised,
 with `.retryable` true) or "unknown" (the store did not confirm the commit:
 it may or may not have been applied). From the db task, `.code` names the
-error, stably, to match on ("LAB_NOT_FOUND", "LAB_INVALID", ...;
+error, stably, to match on ("LEMMAS_NOT_FOUND", "LEMMAS_INVALID", ...;
 db/src/fail.rs), `.statement` is a transaction's call it failed on (from
 1, or None) and `.hint` what to do about it, which the message ends with
 too:
@@ -32,17 +32,17 @@ too:
     try:
         tasks.find(record_id)
     except db.DbError as e:
-        if e.code == "LAB_NOT_FOUND":
+        if e.code == "LEMMAS_NOT_FOUND":
             ...
 
-On a development machine (plain CPython, no core), with `LAB_DB_LOCAL`
+On a development machine (plain CPython, no core), with `LEMMAS_DB_LOCAL`
 set to a directory, every call runs on a store in files there instead,
-through `lab --local` (its `lab db call`): the db task's calls, answers
-and errors. The function's first database is `LAB_DB_FIRST` (a name, or
-`fn:NAME`; default `fn:app`); `LAB_BIN` is the lab tool (default `lab` on
+through `lemmas --local` (its `lemmas db call`): the db task's calls, answers
+and errors. The function's first database is `LEMMAS_DB_FIRST` (a name, or
+`fn:NAME`; default `fn:app`); `LEMMAS_BIN` is the lemmas tool (default `lemmas` on
 PATH):
 
-    LAB_DB_LOCAL=.lab/db python3 -m pytest     # the handler's tests, on local files
+    LEMMAS_DB_LOCAL=.lemmas/db python3 -m pytest     # the handler's tests, on local files
 """
 
 import json as _json
@@ -73,7 +73,7 @@ def _open():
     pass
 
 
-_open.device = "/dev/lab/db"  # the course's device for the db link (Lab's: db_open)
+_open.device = "/dev/lemmas/db"  # the course's device for the db link (Lemmas's: db_open)
 
 
 class Database:
@@ -152,29 +152,29 @@ def _quote(s):
 
 
 def _local(method, path, body, timeout):
-    """A call on the local store (LAB_DB_LOCAL): lab --local's answer,
+    """A call on the local store (LEMMAS_DB_LOCAL): lemmas --local's answer,
     (status, JSON)."""
-    name = _os.environ.get("LAB_DB_FIRST", "fn:app")
+    name = _os.environ.get("LEMMAS_DB_FIRST", "fn:app")
     import subprocess as _subprocess
 
-    lab = _os.environ.get("LAB_BIN", "lab")
+    lemmas = _os.environ.get("LEMMAS_BIN", "lemmas")
     req = {"method": method, "path": path}
     if body is not None:
         req["body"] = body
     try:
-        r = _subprocess.run([lab, "--local-dir", _os.environ["LAB_DB_LOCAL"], "db", "call", name], input=_json.dumps(req).encode("utf-8"),
+        r = _subprocess.run([lemmas, "--local-dir", _os.environ["LEMMAS_DB_LOCAL"], "db", "call", name], input=_json.dumps(req).encode("utf-8"),
                             capture_output=True, timeout=timeout)
     except OSError as e:
-        raise DbError(f"db: LAB_DB_LOCAL is set, but the lab tool ({lab}) did not run: {e}", "refused", "LAB_NO_TOOL", None,
-                      "put lab on PATH, or name it in LAB_BIN (cargo build --release in core/tools/lab)") from None
+        raise DbError(f"db: LEMMAS_DB_LOCAL is set, but the lemmas tool ({lemmas}) did not run: {e}", "refused", "LEMMAS_NO_TOOL", None,
+                      "put lemmas on PATH, or name it in LEMMAS_BIN (cargo build --release in core/tools/lemmas)") from None
     if not r.stdout.strip():
-        raise DbError(f"db: {lab} --local: {r.stderr.decode('utf-8', 'replace').strip()}", "refused")
+        raise DbError(f"db: {lemmas} --local: {r.stderr.decode('utf-8', 'replace').strip()}", "refused")
     j = _json.loads(r.stdout)
     return j.get("status", 0), j.get("body")
 
 
 def _rest(method, path, body=None, timeout=60):
-    if _os.environ.get("LAB_DB_LOCAL"):
+    if _os.environ.get("LEMMAS_DB_LOCAL"):
         status, j = _local(method, path, body, timeout)
         if status == 200:
             return j
@@ -237,7 +237,7 @@ class Table:
 
     def update(self, a, b=None, when=None):
         """update(id, fields, when=filter) -> the record; update([{"id", "fields", "increment", "when"}, ...]) -> records.
-        With when, written only while the filter holds of the record (else DbError, code LAB_CONDITION)."""
+        With when, written only while the filter holds of the record (else DbError, code LEMMAS_CONDITION)."""
         return self._change("PATCH", a, b, when)
 
     def replace(self, a, b=None, when=None):

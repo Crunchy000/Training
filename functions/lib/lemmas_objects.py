@@ -1,5 +1,5 @@
-# Lab's core/guest/linux/python/cap/lib/lab_objects.py (main, e3de38f), with
-# only its link to the objects task changed: the course's /dev/lab/obj.
+# Lemmas's core/guest/linux/python/cap/lib/lemmas_objects.py (main, e3de38f), with
+# only its link to the objects task changed: the course's /dev/lemmas/obj.
 """The tenant's own object storage (CAPABI.md, "Object storage").
 
 Each call is one object call (`obj_open`, call 91) to the machine's objects
@@ -8,7 +8,7 @@ tenant's own prefix: no function reaches another tenant's objects, and
 every function of the same tenant (`tenant=` on its line) shares them. The
 tenant's line must say `obj=N`: the object calls each request may make.
 
-    import lab_objects as objects
+    import lemmas_objects as objects
 
     def handle(request):
         objects.put("greetings/hello.txt", "hello", content_type="text/plain")
@@ -90,7 +90,7 @@ def _open():
     pass
 
 
-_open.device = "/dev/lab/obj"  # the course's device for an object call (Lab's: obj_open)
+_open.device = "/dev/lemmas/obj"  # the course's device for an object call (Lemmas's: obj_open)
 
 
 def _call(method, target, fields=(), body=b"", timeout=60):

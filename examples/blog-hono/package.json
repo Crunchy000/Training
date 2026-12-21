@@ -1,6 +1,6 @@
 {
   "private": true,
-  "description": "The blog's framework: Hono, bundled into hono.js for Lab's jsrt (npm run vendor)",
+  "description": "The blog's framework: Hono, bundled into hono.js for Lemmas's jsrt (npm run vendor)",
   "type": "module",
   "scripts": {
     "vendor": "esbuild vendor.js --bundle --format=esm --minify --outfile=hono.js --banner:js=\"// Hono 5.0.3 (MIT License, Copyright (c) 2021 - present, Yusuke Wada and Hono contributors: https://github.com/honojs/hono), bundled by esbuild 0.28.2 from vendor.js: npm run vendor\""

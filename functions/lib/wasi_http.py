@@ -1,6 +1,6 @@
-# Lab's wasi_http.py (core/guest/linux/python/cap/lib), for the functions
-# course: only its transport (_exchange) is the simulation's. Its env (Lab
-# PR 406) and wsgi (Lab PR 407, which drops PR 406's router) are Lab's.
+# Lemmas's wasi_http.py (core/guest/linux/python/cap/lib), for the functions
+# course: only its transport (_exchange) is the simulation's. Its env (Lemmas
+# PR 406) and wsgi (Lemmas PR 407, which drops PR 406's router) are Lemmas's.
 """The request and response a handler sees: shaped after wasi:http 0.3's
 `handler.handle(request) -> response` (its `fields`, `request` and
 `response` resources), with plain Python values in place of streams: the
@@ -306,8 +306,8 @@ class _Tables:
         return self[name]
 
     def __getitem__(self, name):
-        import lab_db
-        return lab_db.table(name)
+        import lemmas_db
+        return lemmas_db.table(name)
 
     def __repr__(self):
         return "TABLES"
@@ -325,8 +325,8 @@ class _Databases:
         return self[name]
 
     def __getitem__(self, name):
-        import lab_db
-        return lab_db.database(name)
+        import lemmas_db
+        return lemmas_db.database(name)
 
     def __repr__(self):
         return "DATABASES"
@@ -338,8 +338,8 @@ class Env:
     bindings, which win over a variable of the same name:
 
         env.GREETING                      env["GREETING"], env.get("GREETING", "hi")
-        env.OBJECTS                       its object storage (lab_objects: get, put, ...)
-        env.DB                            its first database (lab_db.Database)
+        env.OBJECTS                       its object storage (lemmas_objects: get, put, ...)
+        env.DB                            its first database (lemmas_db.Database)
         env.DATABASES.shop                another its line names
         env.TABLES.Tasks                  a table of its first database
         env.SINGLETONS.counter("hits")    its first database's singletons
@@ -353,17 +353,17 @@ class Env:
 
     def _binding(self, name):
         if name == "OBJECTS":
-            import lab_objects
-            return lab_objects
+            import lemmas_objects
+            return lemmas_objects
         if name == "DB":
-            import lab_db
-            return lab_db.database()
+            import lemmas_db
+            return lemmas_db.database()
         if name == "DATABASES":
             return _Databases()
         if name == "TABLES":
             return _Tables()
-        import lab_db
-        return lab_db.Singletons()
+        import lemmas_db
+        return lemmas_db.Singletons()
 
     def __getattr__(self, name):
         try:
@@ -418,7 +418,7 @@ def _wants_env(f):
 def wsgi(app):
     """A WSGI app (PEP 3333: Flask's, or any other) as a handler:
     `handle = wsgi(app)`. Each request is one call of the app, its
-    response joined whole. The env is `environ["lab.env"]` (and
+    response joined whole. The env is `environ["lemmas.env"]` (and
     `wasi_http.env` anywhere). There are no threads: `wsgi.multithread`
     is false."""
     import io
@@ -446,7 +446,7 @@ def wsgi(app):
             "wsgi.multithread": False,
             "wsgi.multiprocess": True,
             "wsgi.run_once": False,
-            "lab.env": env,
+            "lemmas.env": env,
         }
         if request.body or "content-length" in request.headers:
             environ["CONTENT_LENGTH"] = str(len(request.body))
@@ -568,11 +568,11 @@ def _dechunk(b):
 
 def _exchange(wire, timeout, callee=None, opener=None):
     """Write `wire` to the platform's device for it (a call, or `opener`'s:
-    lab_db's) and read its whole answer. (On Lab this is a link to a
+    lemmas_db's) and read its whole answer. (On Lemmas this is a link to a
     machine service; in the course's simulation, a device file.)"""
     # An outgoing request (fetch, send) goes to the course's egress device;
-    # a call to /dev/lab/call; lab_db's and lab_objects' to their own.
-    dev = getattr(opener, "device", "/dev/lab/call" if callee is not None else "/dev/lab/fetch")
+    # a call to /dev/lemmas/call; lemmas_db's and lemmas_objects' to their own.
+    dev = getattr(opener, "device", "/dev/lemmas/call" if callee is not None else "/dev/lemmas/fetch")
     with open(dev, "wb") as f:
         f.write(wire)
     with open(dev, "rb") as f:

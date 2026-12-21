@@ -50,7 +50,7 @@ jobs:
           npm install --no-save --prefix /tmp/pw playwright@1.63.0
           /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
           NODE_PATH=/tmp/pw/node_modules node test/browser-kube.mjs
-      - name: Lab's native document store for the functions course (functions/docstore, to docstore.wasm)
+      - name: Lemmas's native document store for the functions course (functions/docstore, to docstore.wasm)
         run: rustup target add wasm32-unknown-unknown && functions/docstore/build.sh
       - name: The example apps are built into the functions course (examples/build.mjs), the Flask blog's packages vendored first
         run: examples/blog-flask/vendor.sh && node examples/build.mjs --check
