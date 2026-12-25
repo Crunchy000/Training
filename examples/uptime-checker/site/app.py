@@ -1,5 +1,5 @@
 """site: a stand-in for the sites you'd watch, and for a chat webhook, so
-the example runs where the internet can't be reached (the course page).
+the example runs where the internet can't be reached (the course's checks).
 On Lab, point SITES and ALERT_URL at real ones instead.
 
   GET  /ok         200

@@ -3,141 +3,162 @@
 // browser. `fns[].db` is `db` on the function's tenant line (its own
 // database: a durable object), `databases` is `db=NAME,...` (shared ones,
 // as D1's are), `calls` is `call=NAME,...`, and a lesson with `hidden` is kept but not
-// shown. The example apps (examples/, built into examples.js) come after
-// the lessons.
-import { EXAMPLES } from "./examples.js";
+// shown. `part` is the part of the course a lesson belongs to (PARTS, at the
+// end). In a lesson's text, an element with class `py` or `js` is shown in
+// that language only, and a try's `say` is what the request does, in plain
+// words. The lessons use fixed data: none writes what a request sends
+// into a table. The example apps (../examples/) are not lessons: they are
+// on GitHub, and the checks run them (test.mjs).
 
 const COURSE = [
   {
     id: "hello",
+    part: "functions",
     title: "A function",
-    text: `<p>A function is a small program that answers HTTP requests. Lab runs each one on demand: a request comes in, the function's code runs from a fresh copy, and its answer goes back. Nothing else is kept between requests, unless the function keeps it in a database (later lessons).</p>
-<p>In <b>Python</b> the function is <code>handle(request)</code> in <code>app.py</code>. Return a <code>dict</code> or <code>list</code> and it goes out as JSON; a <code>str</code> is text. In <b>JavaScript</b> it is the <code>fetch(request, env, ctx)</code> method of <code>app.js</code>'s default export, as on Cloudflare Workers, and it returns a <code>Response</code>.</p>
-<p>Each function has an address, <code>http://NAME.lab.test/</code>. Open it in the browser on the right: JSON answers are pretty-printed and fold. Then change the code and press Go again: every request runs what is in the editor.</p>`,
+    text: `<p>A <b>function</b> is a small program that answers web requests. A request comes in, your code runs, and what it returns goes back.</p>
+<ul><li class="py">The code is <code>handle(request)</code> in <code>app.py</code>. Return a <code>dict</code> and it goes out as JSON.</li>
+<li class="js">The code is <code>fetch(request)</code> in <code>app.js</code>, as on Cloudflare Workers. It returns a <code>Response</code>.</li>
+<li>Each function has an address, <code>http://NAME.lab.test/</code>. This one is <code>hello</code>.</li>
+<li>The <b>tenant line</b> above the code is how Lab knows the function: its name, who owns it (the tenant), its language, and later what it may use.</li></ul>
+<p>Press the requests under Try it, in order, and read each answer. Then change the code and press one again: your change runs straight away.</p>`,
     fns: [{
       name: "hello",
       py: `def handle(request):
     name = request.query.get("name", "world")
-    print("hello was asked for", request.path)   # print() goes to the log
+    print("hello was asked for", request.path)  # goes to the Log
     return {
         "hello": name,
-        "method": request.method,
         "path": request.path,
         "query": request.query,
-        "browser": request.headers.get("user-agent"),
     }
 `,
       js: `export default {
-  async fetch(request, env, ctx) {
+  async fetch(request) {
     const url = new URL(request.url);
     const name = url.searchParams.get("name") ?? "world";
-    console.log("hello was asked for", url.pathname);  // goes to the log
+    console.log("hello was asked for", url.pathname); // goes to the Log
     return Response.json({
       hello: name,
-      method: request.method,
       path: url.pathname,
       query: Object.fromEntries(url.searchParams),
-      browser: request.headers.get("user-agent"),
     });
   },
 };
 `,
     }],
     tries: [
-      { url: "http://hello.lab.test/" },
-      { url: "http://hello.lab.test/greet?name=Ada" },
+      { say: "Say hello", url: "http://hello.lab.test/" },
+      { say: "Say hello to Ada", url: "http://hello.lab.test/greet?name=Ada" },
     ],
   },
   {
     id: "routes",
-    title: "Routes, methods and status codes",
-    text: `<p>One function usually answers several paths and methods. Look at the method and the path, and answer with the right <b>status code</b>: 200 for a good read, 201 when something was made, 400 when the request is wrong, 404 when there is nothing there.</p>
-<p>In Python, return <code>(body, status)</code> or <code>(body, status, headers)</code>. In JavaScript, pass <code>{ status }</code> to <code>Response.json</code> or <code>new Response</code>.</p>
-<p>Use the method menu in the browser's bar to send a <code>POST</code> with a JSON body. This function has nowhere to keep what it is sent yet, so it only echoes it back.</p>`,
+    part: "functions",
+    title: "Routes and status codes",
+    text: `<p>One function can answer many paths. Look at the path, and choose what to return.</p>
+<p>Every answer has a <b>status code</b>. It is 200 (fine) unless you say otherwise, and 404 means there is nothing at that address.</p>
+<p class="py">To set the status, return it after the body: <code>return body, 404</code>.</p>
+<p class="js">To set the status, pass it to the response: <code>Response.json(body, { status: 404 })</code>.</p>`,
     fns: [{
       name: "books",
-      py: `import json
-
-BOOKS = [
-    {"id": 1, "title": "The Hobbit", "year": 1937},
-    {"id": 2, "title": "Dune", "year": 1965},
-]
+      py: `BOOKS = {
+    "1": {"title": "The Hobbit", "year": 1937},
+    "2": {"title": "Dune", "year": 1965},
+}
 
 
 def handle(request):
-    if request.path == "/books" and request.method == "GET":
-        return {"books": BOOKS}
+    if request.path == "/books":
+        return BOOKS
 
-    if request.path.startswith("/books/") and request.method == "GET":
-        wanted = request.path.removeprefix("/books/")
-        for book in BOOKS:
-            if str(book["id"]) == wanted:
-                return book
-        return {"error": f"no book {wanted}"}, 404
+    if request.path.startswith("/books/"):
+        book_id = request.path.removeprefix("/books/")
+        if book_id in BOOKS:
+            return BOOKS[book_id]
+        return {"error": f"no book {book_id}"}, 404
 
-    if request.path == "/books" and request.method == "POST":
-        try:
-            book = request.json()
-        except json.JSONDecodeError:
-            return {"error": "send a JSON body"}, 400
-        if not isinstance(book, dict) or "title" not in book:
-            return {"error": "a book needs a title"}, 400
-        return {"made": book, "note": "not kept: see the database lessons"}, 201
-
-    return {"error": "not found", "try": ["/books", "/books/1"]}, 404
+    return {"error": "try /books"}, 404
 `,
-      js: `const BOOKS = [
-  { id: 1, title: "The Hobbit", year: 1937 },
-  { id: 2, title: "Dune", year: 1965 },
-];
+      js: `const BOOKS = {
+  1: { title: "The Hobbit", year: 1937 },
+  2: { title: "Dune", year: 1965 },
+};
 
 export default {
   async fetch(request) {
-    const { pathname } = new URL(request.url);
+    const path = new URL(request.url).pathname;
 
-    if (pathname === "/books" && request.method === "GET") {
-      return Response.json({ books: BOOKS });
+    if (path === "/books") {
+      return Response.json(BOOKS);
     }
 
-    if (pathname.startsWith("/books/") && request.method === "GET") {
-      const wanted = pathname.slice("/books/".length);
-      const book = BOOKS.find((b) => String(b.id) === wanted);
-      if (book) return Response.json(book);
-      return Response.json({ error: \`no book \${wanted}\` }, { status: 404 });
+    if (path.startsWith("/books/")) {
+      const id = path.slice("/books/".length);
+      if (id in BOOKS) return Response.json(BOOKS[id]);
+      return Response.json({ error: "no book " + id }, { status: 404 });
     }
 
-    if (pathname === "/books" && request.method === "POST") {
-      let book;
-      try {
-        book = await request.json();
-      } catch {
-        return Response.json({ error: "send a JSON body" }, { status: 400 });
-      }
-      if (typeof book !== "object" || book === null || !("title" in book)) {
-        return Response.json({ error: "a book needs a title" }, { status: 400 });
-      }
-      return Response.json({ made: book, note: "not kept: see the database lessons" }, { status: 201 });
-    }
-
-    return Response.json({ error: "not found", try: ["/books", "/books/1"] }, { status: 404 });
+    return Response.json({ error: "try /books" }, { status: 404 });
   },
 };
 `,
     }],
     tries: [
-      { url: "http://books.lab.test/books" },
-      { url: "http://books.lab.test/books/2" },
-      { url: "http://books.lab.test/books/9" },
-      { method: "POST", url: "http://books.lab.test/books", body: `{"title": "Emma", "year": 1815}` },
-      { method: "POST", url: "http://books.lab.test/books", body: `not json` },
+      { say: "List the books", url: "http://books.lab.test/books" },
+      { say: "Read one book", url: "http://books.lab.test/books/2" },
+      { say: "A book that isn't there: 404", url: "http://books.lab.test/books/9" },
+      { say: "A path with no route: 404", url: "http://books.lab.test/films" },
+    ],
+  },
+  {
+    id: "bodies",
+    part: "functions",
+    title: "Methods and JSON bodies",
+    text: `<p>A request has a <b>method</b>: <code>GET</code> reads, and <code>POST</code> sends something new. A <code>POST</code> carries a <b>body</b>, usually JSON, which <code>request.json()</code> reads.</p>
+<p>Check what you were sent before you use it. Two more status codes help: 201 means something was made, and 400 means the request was wrong.</p>
+<p>This function only sends the book back. You can also choose a method and write a body yourself, in the browser's bar.</p>`,
+    fns: [{
+      name: "books",
+      py: `def handle(request):
+    if request.method != "POST":
+        return {"hint": "send a book with POST"}
+
+    book = request.json()
+    if "title" not in book:
+        return {"error": "a book needs a title"}, 400
+
+    return {"made": book}, 201
+`,
+      js: `export default {
+  async fetch(request) {
+    if (request.method !== "POST") {
+      return Response.json({ hint: "send a book with POST" });
+    }
+
+    const book = await request.json();
+    if (!("title" in book)) {
+      return Response.json({ error: "a book needs a title" }, { status: 400 });
+    }
+
+    return Response.json({ made: book }, { status: 201 });
+  },
+};
+`,
+    }],
+    tries: [
+      { say: "Ask with GET", url: "http://books.lab.test/" },
+      { say: "Send a book with POST: 201", method: "POST", url: "http://books.lab.test/", body: `{"title": "Emma", "year": 1815}` },
+      { say: "A book with no title: 400", method: "POST", url: "http://books.lab.test/", body: `{"year": 1815}` },
     ],
   },
   {
     id: "calls",
+    part: "functions",
     title: "Calling another function",
-    text: `<p>Functions of one tenant can call each other. The caller names the function, not an address: <code>call("prices", "/apple")</code>. Lab's egress task routes the call to wherever that function runs, and retries what cannot have reached it yet.</p>
-<p>A function may call only the functions its tenant line names in <code>call=</code> (shown above the editor), and at most 32 times for each request it serves. The callee sees who called in the <code>x-lemmas-caller</code> header.</p>
-<p>Here <code>shop</code> works out a basket's price by calling <code>prices</code> for each item. Open the log below the browser to see each call and how long it took. Try an item that is not on the list, and try calling a function that is not in <code>call=</code>.</p>`,
+    text: `<p>One function can ask another for something. Here <code>shop</code> adds up a basket, and asks <code>prices</code> what each item costs. The two tabs above the code show both.</p>
+<ul><li><code>call("prices", "/apple")</code> sends a request to the function named <code>prices</code> and gives back its response.</li>
+<li>A function may only call the ones its tenant line names: <code>call=prices</code>.</li></ul>
+<p>The Log under the browser shows each call that <code>shop</code> makes.</p>`,
     fns: [{
       name: "shop",
       calls: ["prices"],
@@ -145,58 +166,49 @@ export default {
 
 
 def handle(request):
-    items = [i for i in request.query.get("items", "apple,pear").split(",") if i]
-    lines, total = [], 0
+    items = request.query["items"].split(",")
+    total = 0
     for item in items:
-        r = call("prices", f"/{item}")      # an IncomingResponse
-        if r.status_code != 200:
-            lines.append({"item": item, "error": r.json()["error"]})
-            continue
-        price = r.json()["pence"]
-        total += price
-        lines.append({"item": item, "pence": price})
-    return {"basket": lines, "total_pence": total}
+        answer = call("prices", "/" + item)
+        if answer.status_code == 404:
+            return {"error": f"we do not sell {item}"}, 404
+        total += answer.json()["pence"]
+    return {"items": items, "total_pence": total}
 `,
       js: `export default {
-  async fetch(request, env) {
+  async fetch(request) {
     const url = new URL(request.url);
-    const items = (url.searchParams.get("items") ?? "apple,pear").split(",").filter(Boolean);
-    const lines = [];
+    const items = url.searchParams.get("items").split(",");
     let total = 0;
     for (const item of items) {
-      const r = await call("prices", \`/\${item}\`);   // a Response
-      if (r.status !== 200) {
-        lines.push({ item, error: (await r.json()).error });
-        continue;
+      const answer = await call("prices", "/" + item);
+      if (answer.status === 404) {
+        return Response.json({ error: "we do not sell " + item }, { status: 404 });
       }
-      const { pence } = await r.json();
-      total += pence;
-      lines.push({ item, pence });
+      total += (await answer.json()).pence;
     }
-    return Response.json({ basket: lines, total_pence: total });
+    return Response.json({ items, total_pence: total });
   },
 };
 `,
     }, {
       name: "prices",
-      py: `PRICES = {"apple": 35, "pear": 40, "banana": 22, "mango": 120}
+      py: `PRICES = {"apple": 35, "pear": 40, "mango": 120}
 
 
 def handle(request):
     item = request.path.strip("/")
-    print("price asked for", item, "by", request.headers.get("x-lemmas-caller"))
     if item not in PRICES:
-        return {"error": f"we do not sell {item}"}, 404
+        return {"error": "no such item"}, 404
     return {"item": item, "pence": PRICES[item]}
 `,
-      js: `const PRICES = { apple: 35, pear: 40, banana: 22, mango: 120 };
+      js: `const PRICES = { apple: 35, pear: 40, mango: 120 };
 
 export default {
   async fetch(request) {
-    const item = new URL(request.url).pathname.replace(/^\\/|\\/$/g, "");
-    console.log("price asked for", item, "by", request.headers.get("x-lemmas-caller"));
+    const item = new URL(request.url).pathname.slice(1);
     if (!(item in PRICES)) {
-      return Response.json({ error: \`we do not sell \${item}\` }, { status: 404 });
+      return Response.json({ error: "no such item" }, { status: 404 });
     }
     return Response.json({ item, pence: PRICES[item] });
   },
@@ -204,9 +216,9 @@ export default {
 `,
     }],
     tries: [
-      { url: "http://shop.lab.test/?items=apple,pear,mango" },
-      { url: "http://shop.lab.test/?items=apple,kiwi" },
-      { url: "http://prices.lab.test/banana" },
+      { say: "Ask prices for one price", url: "http://prices.lab.test/apple" },
+      { say: "Ask shop to add up a basket", url: "http://shop.lab.test/?items=apple,pear,mango" },
+      { say: "An item that isn't sold: 404", url: "http://shop.lab.test/?items=apple,kiwi" },
     ],
   },
   {
@@ -921,13 +933,15 @@ export default {
   },
   {
     id: "tables",
-    title: "Tables: records",
-    text: `<p>A function keeps data in <b>tables of records</b>. A record looks like <code>{ id, createdTime, fields }</code>, and its fields can be any JSON. A table comes into being with its first record.</p>
-<p>With <code>db</code> on its line, a function has its own database. Its tables are <code>env.TABLES.Tasks</code> in JavaScript and <code>lemmas_db.table("Tasks")</code> in Python.</p>
+    part: "tables",
+    title: "Records",
+    text: `<p>A function forgets everything between requests. To keep something, put it in a <b>table</b>. A table holds <b>records</b>, and a record is an id, the time it was made, and your own fields.</p>
+<p>The word <code>db</code> on the tenant line gives this function its own database. You don't have to create the table: it appears with its first record.</p>
 <ul><li><code>create(fields)</code> stores a record and gives it back with its new <code>id</code>.</li>
-<li><code>find(id)</code> reads one record. If there is none, it fails with the code <code>LEMMAS_NOT_FOUND</code>.</li>
-<li><code>all()</code> reads every record (<code>select().all()</code> in JavaScript).</li></ul>
-<p>Add two tasks, list them, then ask for one that isn't there. The Databases tab shows the table.</p>`,
+<li class="py"><code>all()</code> reads every record.</li>
+<li class="js"><code>select().all()</code> reads every record.</li>
+<li><code>find(id)</code> reads one record. If there isn't one, it fails with the code <code>LEMMAS_NOT_FOUND</code>.</li></ul>
+<p>The Databases tab, beside the Log, shows what is stored. To start a lesson again, press <b>Clear this lesson's data</b>.</p>`,
     fns: [{
       name: "tasks",
       db: true,
@@ -937,61 +951,62 @@ tasks = lemmas_db.table("Tasks")
 
 
 def handle(request):
-    if request.method == "POST":
-        return tasks.create(request.json()), 201
+    if request.path == "/add":
+        return tasks.create({"Name": "Write the docs", "Points": 3}), 201
 
-    record_id = request.path.strip("/")
-    if record_id:
-        try:
-            return tasks.find(record_id)
-        except lemmas_db.DbError as e:
-            if e.code == "LEMMAS_NOT_FOUND":
-                return {"error": "no such task"}, 404
+    if request.path == "/":
+        return tasks.all()
+
+    task_id = request.path.strip("/")
+    try:
+        return tasks.find(task_id)
+    except lemmas_db.DbError as e:
+        if e.code != "LEMMAS_NOT_FOUND":
             raise
-
-    return tasks.all()
+        return {"error": "no such task"}, 404
 `,
       js: `export default {
   async fetch(request, env) {
     const tasks = env.TABLES.Tasks;
+    const path = new URL(request.url).pathname;
 
-    if (request.method === "POST") {
-      const task = await tasks.create(await request.json());
+    if (path === "/add") {
+      const task = await tasks.create({ Name: "Write the docs", Points: 3 });
       return Response.json(task, { status: 201 });
     }
 
-    const id = new URL(request.url).pathname.slice(1);
-    if (id) {
-      try {
-        return Response.json(await tasks.find(id));
-      } catch (e) {
-        if (e.code === "LEMMAS_NOT_FOUND") return Response.json({ error: "no such task" }, { status: 404 });
-        throw e;
-      }
+    if (path === "/") {
+      return Response.json(await tasks.select().all());
     }
 
-    return Response.json(await tasks.select().all());
+    const id = path.slice(1);
+    try {
+      return Response.json(await tasks.find(id));
+    } catch (e) {
+      if (e.code !== "LEMMAS_NOT_FOUND") throw e;
+      return Response.json({ error: "no such task" }, { status: 404 });
+    }
   },
 };
 `,
     }],
     tries: [
-      { method: "POST", url: "http://tasks.lab.test/", body: `{"Name": "write the docs", "Points": 3}` },
-      { method: "POST", url: "http://tasks.lab.test/", body: `{"Name": "ship it", "Points": 8}` },
-      { url: "http://tasks.lab.test/" },
-      { url: "http://tasks.lab.test/rec00000000000000" },
+      { say: "Add a task", method: "POST", url: "http://tasks.lab.test/add", body: "" },
+      { say: "Add it again: a second record, with its own id", method: "POST", url: "http://tasks.lab.test/add", body: "" },
+      { say: "List every task", url: "http://tasks.lab.test/" },
+      { say: "Read a task that isn't there: 404", url: "http://tasks.lab.test/rec00000000000000" },
     ],
   },
   {
     id: "queries",
-    title: "Tables: queries",
-    text: `<p>You build a query a step at a time:</p>
-<ul><li><code>where(field, op, value)</code> is the main condition, read through that field's index: <code>=</code>, <code>in</code>, or a range (<code>&gt;</code>, <code>&gt;=</code>, <code>&lt;</code>, <code>&lt;=</code>). A query has one.</li>
-<li><code>filter(field, op, value)</code> adds more conditions, as many as you like, of any kind (<code>!=</code> and <code>contains</code> too).</li>
-<li><code>order("asc")</code> or <code>order("desc")</code> sorts along the <code>where</code> field. With no <code>where</code>, records come in the order they were made.</li>
-<li><code>limit(n)</code> caps the count, and <code>all()</code> runs the query.</li></ul>
-<p>There is no sort by another field: sort in your own code instead. That way no query is quietly slow on a big table.</p>
-<p>Add the books, then ask for the newer ones, the science fiction, and both together.</p>`,
+    part: "tables",
+    title: "Queries",
+    text: `<p>A <b>query</b> picks out some of a table's records. You build it a step at a time, and <code>all()</code> runs it.</p>
+<ul><li><code>where(field, op, value)</code> finds records by one field: <code>=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&lt;</code>, <code>&lt;=</code> or <code>in</code>. It is quick on a big table, and a query can have one.</li>
+<li><code>filter(field, op, value)</code> narrows what <code>where</code> found. Add as many as you like, and use any test, such as <code>!=</code> or <code>contains</code>.</li>
+<li><code>order("desc")</code> puts the highest value of the <code>where</code> field first, and <code>order("asc")</code> the lowest.</li>
+<li><code>limit(n)</code> stops after <code>n</code> records.</li></ul>
+<p>A query sorts only by its <code>where</code> field. To sort by another, sort the answer in your own code.</p>`,
     fns: [{
       name: "books",
       db: true,
@@ -1008,19 +1023,17 @@ BOOKS = [
 
 
 def handle(request):
-    if request.method == "POST":
+    if request.path == "/add":
         return books.create(BOOKS), 201
 
-    after = request.query.get("after")
-    genre = request.query.get("genre")
-    if after:
-        q = books.where("Year", ">", int(after)).order("desc")
+    if request.path == "/sf":
+        query = books.where("Genre", "=", "sf")
+    elif request.path == "/newest":
+        query = books.where("Year", ">", 1966).order("desc").limit(2)
     else:
-        q = books.order("asc")
-    if genre:
-        q = q.filter("Genre", "=", genre)
+        query = books.where("Year", ">", 1966).filter("Genre", "=", "sf")
 
-    return [f'{b["fields"]["Title"]} ({b["fields"]["Year"]})' for b in q.limit(10).all()]
+    return [book["fields"] for book in query.all()]
 `,
       js: `const BOOKS = [
   { Title: "Dune", Year: 1965, Genre: "sf" },
@@ -1032,37 +1045,44 @@ def handle(request):
 export default {
   async fetch(request, env) {
     const books = env.TABLES.Books;
-    if (request.method === "POST") {
+    const path = new URL(request.url).pathname;
+
+    if (path === "/add") {
       return Response.json(await books.create(BOOKS), { status: 201 });
     }
 
-    const url = new URL(request.url);
-    const after = url.searchParams.get("after");
-    const genre = url.searchParams.get("genre");
-    let q = after ? books.where("Year", ">", Number(after)).order("desc") : books.order("asc");
-    if (genre) q = q.filter("Genre", "=", genre);
+    let query;
+    if (path === "/sf") {
+      query = books.where("Genre", "=", "sf");
+    } else if (path === "/newest") {
+      query = books.where("Year", ">", 1966).order("desc").limit(2);
+    } else {
+      query = books.where("Year", ">", 1966).filter("Genre", "=", "sf");
+    }
 
-    const found = await q.limit(10).all();
-    return Response.json(found.map((b) => b.fields.Title + " (" + b.fields.Year + ")"));
+    const found = await query.all();
+    return Response.json(found.map((book) => book.fields));
   },
 };
 `,
     }],
     tries: [
-      { method: "POST", url: "http://books.lab.test/", body: "" },
-      { url: "http://books.lab.test/?after=1966" },
-      { url: "http://books.lab.test/?genre=sf" },
-      { url: "http://books.lab.test/?after=1966&genre=sf" },
+      { say: "Add the four books", method: "POST", url: "http://books.lab.test/add", body: "" },
+      { say: "The science fiction", url: "http://books.lab.test/sf" },
+      { say: "The two newest", url: "http://books.lab.test/newest" },
+      { say: "Science fiction since 1966", url: "http://books.lab.test/new-sf" },
     ],
   },
   {
     id: "changes",
-    title: "Tables: changing records",
-    text: `<ul><li><code>update(id, fields)</code> changes only the fields you give it. Giving a field <code>null</code> (<code>None</code>) empties it.</li>
-<li><code>increment(id, { Votes: 1 })</code> adds to a number in one step, so two votes at the same moment are both counted.</li>
-<li><code>update(id, fields, { when })</code> (<code>when=</code> in Python) makes the change only if the record still matches a filter, checked and changed in one step. If it doesn't match, the call fails with <code>LEMMAS_CONDITION</code>.</li></ul>
-<p>Make a task called "ship" and vote for it twice. Then let ada claim it, and watch grace's claim fail because someone already has it.</p>
-<p>There's more in the docs: <code>upsert</code> updates a record whose fields match or makes one if none does, and <code>transaction([...])</code> runs several calls all or nothing.</p>`,
+    part: "tables",
+    title: "Changing records",
+    text: `<p>Three calls change a record that is already there. Each takes the record's id.</p>
+<ul><li><code>update(id, fields)</code> changes the fields you give and leaves the rest alone.</li>
+<li><code>increment(id, fields)</code> adds to a number. Two votes at the same moment are both counted, which reading the number and writing it back can't promise.</li>
+<li class="py"><code>delete(id)</code> removes the record.</li>
+<li class="js"><code>destroy(id)</code> removes the record.</li></ul>
+<p>This function finds the task by its name first, to get the id.</p>`,
     fns: [{
       name: "tasks",
       db: true,
@@ -1072,75 +1092,142 @@ tasks = lemmas_db.table("Tasks")
 
 
 def handle(request):
-    name, _, action = request.path.strip("/").partition("/")
-    if not action:
-        return tasks.create({"Name": name, "Votes": 0}), 201
+    if request.path == "/add":
+        return tasks.create({"Name": "Ship it", "Votes": 0}), 201
 
-    task = tasks.where("Name", "=", name).first()
+    task = tasks.where("Name", "=", "Ship it").first()
     if task is None:
-        return {"error": f"no task {name}"}, 404
+        return {"error": "no such task"}, 404
 
-    if action == "vote":
+    if request.path == "/vote":
         return tasks.increment(task["id"], {"Votes": 1})
-
-    if action == "claim":
-        try:
-            return tasks.update(task["id"], {"Owner": request.query["by"]}, when={"Owner": {"empty": True}})
-        except lemmas_db.DbError as e:
-            if e.code == "LEMMAS_CONDITION":
-                return {"error": f'{task["fields"]["Owner"]} has it already'}, 409
-            raise
-
-    return {"error": "not found"}, 404
+    if request.path == "/finish":
+        return tasks.update(task["id"], {"Done": True})
+    if request.path == "/remove":
+        return tasks.delete(task["id"])
+    return task
 `,
       js: `export default {
   async fetch(request, env) {
     const tasks = env.TABLES.Tasks;
-    const url = new URL(request.url);
-    const [name, action] = url.pathname.split("/").filter(Boolean);
-    if (!action) {
-      return Response.json(await tasks.create({ Name: name, Votes: 0 }), { status: 201 });
+    const path = new URL(request.url).pathname;
+
+    if (path === "/add") {
+      const made = await tasks.create({ Name: "Ship it", Votes: 0 });
+      return Response.json(made, { status: 201 });
     }
 
-    const task = await tasks.where("Name", "=", name).first();
-    if (!task) return Response.json({ error: "no task " + name }, { status: 404 });
+    const task = await tasks.where("Name", "=", "Ship it").first();
+    if (!task) {
+      return Response.json({ error: "no such task" }, { status: 404 });
+    }
 
-    if (action === "vote") {
+    if (path === "/vote") {
       return Response.json(await tasks.increment(task.id, { Votes: 1 }));
     }
-
-    if (action === "claim") {
-      try {
-        const owner = url.searchParams.get("by");
-        return Response.json(await tasks.update(task.id, { Owner: owner }, { when: { Owner: { empty: true } } }));
-      } catch (e) {
-        if (e.code === "LEMMAS_CONDITION") return Response.json({ error: task.fields.Owner + " has it already" }, { status: 409 });
-        throw e;
-      }
+    if (path === "/finish") {
+      return Response.json(await tasks.update(task.id, { Done: true }));
     }
-
-    return Response.json({ error: "not found" }, { status: 404 });
+    if (path === "/remove") {
+      return Response.json(await tasks.destroy(task.id));
+    }
+    return Response.json(task);
   },
 };
 `,
     }],
     tries: [
-      { method: "POST", url: "http://tasks.lab.test/ship", body: "" },
-      { method: "POST", url: "http://tasks.lab.test/ship/vote", body: "" },
-      { method: "POST", url: "http://tasks.lab.test/ship/vote", body: "" },
-      { method: "POST", url: "http://tasks.lab.test/ship/claim?by=ada", body: "" },
-      { method: "POST", url: "http://tasks.lab.test/ship/claim?by=grace", body: "" },
+      { say: "Add a task", method: "POST", url: "http://tasks.lab.test/add", body: "" },
+      { say: "Vote for it", method: "POST", url: "http://tasks.lab.test/vote", body: "" },
+      { say: "Vote again", method: "POST", url: "http://tasks.lab.test/vote", body: "" },
+      { say: "Mark it done: the votes stay", method: "POST", url: "http://tasks.lab.test/finish", body: "" },
+      { say: "Remove it", method: "POST", url: "http://tasks.lab.test/remove", body: "" },
+    ],
+  },
+  {
+    id: "claims",
+    part: "tables",
+    title: "Change it only if",
+    text: `<p>Two people click "book this seat" at the same moment. If your code reads the seat, sees it is free, and then writes, both can win.</p>
+<p>Give <code>update</code> a <b>condition</b> instead: <span class="py"><code>when={"Holder": {"empty": True}}</code></span><span class="js"><code>{ when: { Holder: { empty: true } } }</code></span>. The database checks it and makes the change in one step, so only one of them can win.</p>
+<p>If the condition isn't true, nothing changes and the call fails with the code <code>LEMMAS_CONDITION</code>.</p>`,
+    fns: [{
+      name: "seats",
+      db: true,
+      py: `import lemmas_db
+
+seats = lemmas_db.table("Seats")
+
+PEOPLE = {"/ada": "Ada", "/grace": "Grace"}
+
+
+def handle(request):
+    if request.path == "/add":
+        return seats.create({"Seat": "A1"}), 201
+
+    seat = seats.where("Seat", "=", "A1").first()
+    if seat is None or request.path not in PEOPLE:
+        return {"error": "not found"}, 404
+
+    try:
+        return seats.update(
+            seat["id"],
+            {"Holder": PEOPLE[request.path]},
+            when={"Holder": {"empty": True}},
+        )
+    except lemmas_db.DbError as e:
+        if e.code != "LEMMAS_CONDITION":
+            raise
+        return {"error": "seat A1 is taken"}, 409
+`,
+      js: `const PEOPLE = { "/ada": "Ada", "/grace": "Grace" };
+
+export default {
+  async fetch(request, env) {
+    const seats = env.TABLES.Seats;
+    const path = new URL(request.url).pathname;
+
+    if (path === "/add") {
+      return Response.json(await seats.create({ Seat: "A1" }), { status: 201 });
+    }
+
+    const seat = await seats.where("Seat", "=", "A1").first();
+    if (!seat || !(path in PEOPLE)) {
+      return Response.json({ error: "not found" }, { status: 404 });
+    }
+
+    try {
+      const booked = await seats.update(
+        seat.id,
+        { Holder: PEOPLE[path] },
+        { when: { Holder: { empty: true } } },
+      );
+      return Response.json(booked);
+    } catch (e) {
+      if (e.code !== "LEMMAS_CONDITION") throw e;
+      return Response.json({ error: "seat A1 is taken" }, { status: 409 });
+    }
+  },
+};
+`,
+    }],
+    tries: [
+      { say: "Add seat A1", method: "POST", url: "http://seats.lab.test/add", body: "" },
+      { say: "Ada books it", method: "POST", url: "http://seats.lab.test/ada", body: "" },
+      { say: "Grace tries to book it: 409", method: "POST", url: "http://seats.lab.test/grace", body: "" },
     ],
   },
   {
     id: "rules",
-    title: "Fields: rules",
-    text: `<p>A table doesn't need a schema, but you can give a field a <b>rule</b>, and the store checks it on every write:</p>
-<ul><li><code>schema</code> is a small part of JSON Schema, such as <code>{ type: "string" }</code>.</li>
-<li><code>required: true</code> means every record must have the field.</li>
-<li><code>unique: true</code> means no two records can share a value.</li></ul>
-<p>A write that breaks a rule fails with <code>LEMMAS_RULE</code>, or <code>LEMMAS_DUPLICATE</code> for a value that's taken. <code>setField</code> (<code>set_field</code> in Python) with the same rule again changes nothing, so this function can set it on every request. <code>fields()</code> lists the rules.</p>
-<p>Sign up ada, then try her email again, a user with no email, and one whose email is a number. Last, list the rules.</p>`,
+    part: "tables",
+    title: "Field rules",
+    text: `<p>A field can hold anything until you give it a <b>rule</b>. Then the database checks every write, whichever function makes it.</p>
+<ul><li class="py"><code>schema={"type": "string"}</code> says what kind of value it holds.</li>
+<li class="js"><code>schema: { type: "string" }</code> says what kind of value it holds.</li>
+<li><code>required</code> means every record must have the field.</li>
+<li><code>unique</code> means no two records can have the same value.</li></ul>
+<p>A write that breaks a rule fails, and nothing is stored. The code is <code>LEMMAS_DUPLICATE</code> for a value that is taken, and <code>LEMMAS_RULE</code> for the rest.</p>
+<p>The function sets its rule on every request. That is fine: setting the same rule again changes nothing.</p>`,
     fns: [{
       name: "users",
       db: true,
@@ -1148,29 +1235,54 @@ def handle(request):
 
 users = lemmas_db.table("Users")
 
+USERS = {
+    "/ada": {"Name": "Ada", "Email": "ada@example.com"},
+    "/bob": {"Name": "Bob", "Email": "ada@example.com"},  # Ada's email
+    "/grace": {"Name": "Grace"},  # no email
+    "/alan": {"Name": "Alan", "Email": 42},  # not text
+}
+
 
 def handle(request):
-    users.set_field("Email", schema={"type": "string"}, required=True, unique=True)
+    users.set_field(
+        "Email",
+        schema={"type": "string"},
+        required=True,
+        unique=True,
+    )
 
-    if request.method == "GET":
-        return users.fields()
+    if request.path not in USERS:
+        return users.all()
 
     try:
-        return users.create(request.json()), 201
+        return users.create(USERS[request.path]), 201
     except lemmas_db.DbError as e:
         return {"error": str(e), "code": e.code}, 422
 `,
-      js: `export default {
+      js: `const USERS = {
+  "/ada": { Name: "Ada", Email: "ada@example.com" },
+  "/bob": { Name: "Bob", Email: "ada@example.com" }, // Ada's email
+  "/grace": { Name: "Grace" }, // no email
+  "/alan": { Name: "Alan", Email: 42 }, // not text
+};
+
+export default {
   async fetch(request, env) {
     const users = env.TABLES.Users;
-    await users.setField("Email", { schema: { type: "string" }, required: true, unique: true });
+    const path = new URL(request.url).pathname;
+    await users.setField("Email", {
+      schema: { type: "string" },
+      required: true,
+      unique: true,
+    });
 
-    if (request.method === "GET") {
-      return Response.json(await users.fields());
+    if (!(path in USERS)) {
+      return Response.json(await users.select().all());
     }
 
     try {
-      return Response.json(await users.create(await request.json()), { status: 201 });
+      const user = await users.create(USERS[path]);
+      return Response.json(user, { status: 201 });
     } catch (e) {
       return Response.json({ error: e.message, code: e.code }, { status: 422 });
     }
@@ -1179,20 +1291,21 @@ def handle(request):
 `,
     }],
     tries: [
-      { method: "POST", url: "http://users.lab.test/", body: `{"Email": "ada@example.com", "Name": "Ada"}` },
-      { method: "POST", url: "http://users.lab.test/", body: `{"Email": "ada@example.com", "Name": "Ada again"}` },
-      { method: "POST", url: "http://users.lab.test/", body: `{"Name": "No email"}` },
-      { method: "POST", url: "http://users.lab.test/", body: `{"Email": 42}` },
-      { url: "http://users.lab.test/" },
+      { say: "Add Ada", method: "POST", url: "http://users.lab.test/ada", body: "" },
+      { say: "Add Bob with Ada's email: refused", method: "POST", url: "http://users.lab.test/bob", body: "" },
+      { say: "Add Grace with no email: refused", method: "POST", url: "http://users.lab.test/grace", body: "" },
+      { say: "Add Alan with a number for an email: refused", method: "POST", url: "http://users.lab.test/alan", body: "" },
+      { say: "List the users: only Ada", url: "http://users.lab.test/" },
     ],
   },
   {
     id: "links",
-    title: "Fields: links and lookups",
-    text: `<ul><li>A <b>link</b> field holds the ids of records in another table: <code>{ link: { table: "Customers" } }</code>. A write with an id that has no record fails, and so does deleting a customer that orders still link to.</li>
-<li>A <b>lookup</b> field copies a field from the linked record: <code>{ lookup: { link: "Customer", field: "Name" } }</code>. The store keeps the copy up to date if the customer is renamed.</li>
-<li><code>select({ expand: ["Customer"] })</code> (<code>all(expand=[...])</code> in Python) brings each order's linked customer along, under <code>linked</code>.</li></ul>
-<p>Add a customer, place two orders for her, then list the orders.</p>`,
+    part: "tables",
+    title: "Links",
+    text: `<p>A <b>link</b> joins a record to one in another table. Here each order links to the customer who placed it.</p>
+<ul><li>The rule <span class="py"><code>link={"table": "Customers"}</code></span><span class="js"><code>link: { table: "Customers" }</code></span> makes <code>Customer</code> a link field. It holds a list of customer ids.</li>
+<li>The database keeps links true. An order can't link to a customer that isn't there, and a customer with orders can't be deleted.</li>
+<li><code>expand</code> brings the customer's record along with each order, under <code>linked</code>, so you don't have to look it up yourself.</li></ul>`,
     fns: [{
       name: "shop",
       db: true,
@@ -1204,102 +1317,186 @@ orders = lemmas_db.table("Orders")
 
 def handle(request):
     orders.set_field("Customer", link={"table": "Customers"})
-    orders.set_field("Who", lookup={"link": "Customer", "field": "Name"})
 
-    if request.path == "/customers":
-        return customers.create(request.json()), 201
+    if request.path == "/add":
+        ada = customers.create({"Name": "Ada", "City": "London"})
+        return orders.create({"Item": "tea", "Customer": [ada["id"]]}), 201
 
-    if request.method == "POST":
-        order = request.json()
-        customer = customers.where("Name", "=", order["customer"]).first()
-        if customer is None:
-            return {"error": "no such customer"}, 404
-        return orders.create({"Item": order["item"], "Customer": [customer["id"]]}), 201
+    if request.path == "/nobody":
+        try:
+            return orders.create({"Item": "cake", "Customer": ["rec00000000000000"]})
+        except lemmas_db.DbError as e:
+            return {"error": str(e), "code": e.code}, 422
 
     return orders.all(expand=["Customer"])
 `,
       js: `export default {
   async fetch(request, env) {
-    const { Customers, Orders } = env.TABLES;
-    await Orders.setField("Customer", { link: { table: "Customers" } });
-    await Orders.setField("Who", { lookup: { link: "Customer", field: "Name" } });
+    const customers = env.TABLES.Customers;
+    const orders = env.TABLES.Orders;
+    const path = new URL(request.url).pathname;
+    await orders.setField("Customer", { link: { table: "Customers" } });
 
-    if (new URL(request.url).pathname === "/customers") {
-      return Response.json(await Customers.create(await request.json()), { status: 201 });
+    if (path === "/add") {
+      const ada = await customers.create({ Name: "Ada", City: "London" });
+      const order = await orders.create({ Item: "tea", Customer: [ada.id] });
+      return Response.json(order, { status: 201 });
     }
 
-    if (request.method === "POST") {
-      const order = await request.json();
-      const customer = await Customers.where("Name", "=", order.customer).first();
-      if (!customer) return Response.json({ error: "no such customer" }, { status: 404 });
-      return Response.json(await Orders.create({ Item: order.item, Customer: [customer.id] }), { status: 201 });
+    if (path === "/nobody") {
+      try {
+        const order = { Item: "cake", Customer: ["rec00000000000000"] };
+        return Response.json(await orders.create(order));
+      } catch (e) {
+        return Response.json({ error: e.message, code: e.code }, { status: 422 });
+      }
     }
 
-    return Response.json(await Orders.select({ expand: ["Customer"] }).all());
+    return Response.json(await orders.select({ expand: ["Customer"] }).all());
   },
 };
 `,
     }],
     tries: [
-      { method: "POST", url: "http://shop.lab.test/customers", body: `{"Name": "ada"}` },
-      { method: "POST", url: "http://shop.lab.test/orders", body: `{"customer": "ada", "item": "tea"}` },
-      { method: "POST", url: "http://shop.lab.test/orders", body: `{"customer": "ada", "item": "cake"}` },
-      { url: "http://shop.lab.test/orders" },
+      { say: "Add Ada and her order for tea", method: "POST", url: "http://shop.lab.test/add", body: "" },
+      { say: "An order for a customer that isn't there: refused", method: "POST", url: "http://shop.lab.test/nobody", body: "" },
+      { say: "List the orders, each with its customer", url: "http://shop.lab.test/" },
     ],
   },
   {
-    id: "totals",
-    title: "Fields: formulas and totals",
-    text: `<ul><li>A <b>formula</b> field is worked out by the store each time the record is written: <code>{ formula: 'Price * Qty' }</code>, in CEL. To name a field the table doesn't have yet, write <code>fields["Price"]</code>.</li>
-<li>A <b>rollup</b> keeps a table's totals for each group as records are written, so reading them reads no records at all: <code>env.DB.rollup("Sales").define({ from: "Orders", by: ["Item"], sum: ["Total"] })</code> (<code>lemmas_db.rollup("Sales")</code> in Python). Besides <code>sum</code>, a rollup can keep <code>average</code>, <code>min</code>, <code>max</code> and <code>distinct</code>.</li></ul>
-<p>Place three orders, then read the totals for each item.</p>`,
+    id: "lookups",
+    part: "tables",
+    title: "Lookups",
+    text: `<p>A <b>lookup</b> field shows a field of the linked record. Here each order has a <code>CustomerName</code>, taken from the customer it links to.</p>
+<p>You never write a lookup field. The database fills it in, and when the customer's name changes, it changes in their orders too.</p>
+<p>The rule names the link to follow and the field to copy: <span class="py"><code>lookup={"link": "Customer", "field": "Name"}</code></span><span class="js"><code>lookup: { link: "Customer", field: "Name" }</code></span>. The value is a list, because a link can hold more than one record.</p>`,
     fns: [{
-      name: "sales",
+      name: "shop",
+      db: true,
+      py: `import lemmas_db
+
+customers = lemmas_db.table("Customers")
+orders = lemmas_db.table("Orders")
+
+
+def handle(request):
+    orders.set_field("Customer", link={"table": "Customers"})
+    orders.set_field("CustomerName", lookup={"link": "Customer", "field": "Name"})
+
+    if request.path == "/add":
+        ada = customers.create({"Name": "Ada"})
+        return orders.create({"Item": "tea", "Customer": [ada["id"]]}), 201
+
+    if request.path == "/rename":
+        ada = customers.where("Name", "=", "Ada").first()
+        if ada is None:
+            return {"error": "no customer called Ada"}, 404
+        return customers.update(ada["id"], {"Name": "Ada Lovelace"})
+
+    return orders.all()
+`,
+      js: `export default {
+  async fetch(request, env) {
+    const customers = env.TABLES.Customers;
+    const orders = env.TABLES.Orders;
+    const path = new URL(request.url).pathname;
+    await orders.setField("Customer", { link: { table: "Customers" } });
+    await orders.setField("CustomerName", {
+      lookup: { link: "Customer", field: "Name" },
+    });
+
+    if (path === "/add") {
+      const ada = await customers.create({ Name: "Ada" });
+      const order = await orders.create({ Item: "tea", Customer: [ada.id] });
+      return Response.json(order, { status: 201 });
+    }
+
+    if (path === "/rename") {
+      const ada = await customers.where("Name", "=", "Ada").first();
+      if (!ada) {
+        return Response.json({ error: "no customer called Ada" }, { status: 404 });
+      }
+      const renamed = await customers.update(ada.id, { Name: "Ada Lovelace" });
+      return Response.json(renamed);
+    }
+
+    return Response.json(await orders.select().all());
+  },
+};
+`,
+    }],
+    tries: [
+      { say: "Add Ada and her order: see CustomerName", method: "POST", url: "http://shop.lab.test/add", body: "" },
+      { say: "Rename Ada", method: "POST", url: "http://shop.lab.test/rename", body: "" },
+      { say: "List the orders: the name has changed", url: "http://shop.lab.test/" },
+    ],
+  },
+  {
+    id: "formulas",
+    part: "tables",
+    title: "Formulas",
+    text: `<p>A <b>formula</b> field is worked out from the record's other fields. Here <code>Total</code> is the price times the quantity.</p>
+<p>The database works it out each time the record is written, so you never set it yourself and it can't be out of date. You can query it like any other field.</p>
+<p>Inside a formula, <code>fields["Price"]</code> means this record's <code>Price</code>.</p>`,
+    fns: [{
+      name: "orders",
       db: true,
       py: `import lemmas_db
 
 orders = lemmas_db.table("Orders")
-sales = lemmas_db.rollup("Sales")
+
+ORDERS = {
+    "/tea": {"Item": "tea", "Price": 3, "Qty": 2},
+    "/cake": {"Item": "cake", "Price": 4, "Qty": 1},
+}
 
 
 def handle(request):
     orders.set_field("Total", formula='fields["Price"] * fields["Qty"]')
-    sales.define({"from": "Orders", "by": ["Item"], "sum": ["Total"]})
 
-    if request.method == "POST":
-        return orders.create(request.json()), 201
+    if request.path in ORDERS:
+        return orders.create(ORDERS[request.path]), 201
 
-    return sales.totals()
+    return orders.where("Total", ">", 5).all()
 `,
-      js: `export default {
+      js: `const ORDERS = {
+  "/tea": { Item: "tea", Price: 3, Qty: 2 },
+  "/cake": { Item: "cake", Price: 4, Qty: 1 },
+};
+
+export default {
   async fetch(request, env) {
     const orders = env.TABLES.Orders;
-    const sales = env.DB.rollup("Sales");
-    await orders.setField("Total", { formula: 'fields["Price"] * fields["Qty"]' });
-    await sales.define({ from: "Orders", by: ["Item"], sum: ["Total"] });
+    const path = new URL(request.url).pathname;
+    await orders.setField("Total", {
+      formula: 'fields["Price"] * fields["Qty"]',
+    });
 
-    if (request.method === "POST") {
-      return Response.json(await orders.create(await request.json()), { status: 201 });
+    if (path in ORDERS) {
+      const order = await orders.create(ORDERS[path]);
+      return Response.json(order, { status: 201 });
     }
 
-    return Response.json(await sales.totals());
+    return Response.json(await orders.where("Total", ">", 5).all());
   },
 };
 `,
     }],
     tries: [
-      { method: "POST", url: "http://sales.lab.test/", body: `{"Item": "tea", "Price": 3, "Qty": 2}` },
-      { method: "POST", url: "http://sales.lab.test/", body: `{"Item": "cake", "Price": 4, "Qty": 1}` },
-      { method: "POST", url: "http://sales.lab.test/", body: `{"Item": "tea", "Price": 3, "Qty": 1}` },
-      { url: "http://sales.lab.test/" },
+      { say: "Order two teas: see the Total", method: "POST", url: "http://orders.lab.test/tea", body: "" },
+      { say: "Order one cake", method: "POST", url: "http://orders.lab.test/cake", body: "" },
+      { say: "Orders with a Total over 5: only the tea", url: "http://orders.lab.test/" },
     ],
   },
   {
     id: "attachments",
-    title: "Fields: attachments",
-    text: `<p>A field can hold files. <code>upload(id, "File", bytes, { filename, contentType })</code> adds a file of up to 3 MB to a record's field. The field then lists it as <code>{ id, filename, size, type }</code>.</p>
-<p><code>env.DB.attachment(file)</code> reads a file back as a Response, which you can return as it is. In Python, <code>lemmas_db.attachment(file)</code> gives you its bytes.</p>
-<p>Ask for the logo before there is one, upload it, then look at it.</p>`,
+    part: "tables",
+    title: "Attachments",
+    text: `<p>A field can hold files as well as values. Make the record first, then upload the file to one of its fields.</p>
+<ul><li><code>upload(id, field, bytes, …)</code> stores a file of up to 3 MB. The field then lists its id, filename, size and type.</li>
+<li class="py"><code>lemmas_db.attachment(file)</code> gives you the file's bytes. The function sends them back with their type, so the browser shows a picture.</li>
+<li class="js"><code>env.DB.attachment(file)</code> gives you the file as a <code>Response</code>, ready to return, so the browser shows a picture.</li></ul>
+<p>The file here is a small picture, written out in the code as SVG.</p>`,
     fns: [{
       name: "files",
       db: true,
@@ -1308,49 +1505,202 @@ from wasi_http import Response
 
 docs = lemmas_db.table("Docs")
 
+LOGO = b"""<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
+  <circle cx="60" cy="60" r="50" fill="#7a5cff"/>
+</svg>"""
+
 
 def handle(request):
-    if request.method == "PUT":
+    if request.path == "/add":
         doc = docs.create({"Name": "logo"})
-        return docs.upload(doc["id"], "File", request.body, "logo.svg", "image/svg+xml"), 201
+        return docs.upload(doc["id"], "File", LOGO, "logo.svg", "image/svg+xml"), 201
 
     doc = docs.where("Name", "=", "logo").first()
     if doc is None:
         return {"error": "no logo yet"}, 404
+
     file = doc["fields"]["File"][0]
     return Response(lemmas_db.attachment(file), 200, [("content-type", file["type"])])
 `,
-      js: `export default {
+      js: `const LOGO = \`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
+  <circle cx="60" cy="60" r="50" fill="#7a5cff"/>
+</svg>\`;
+
+export default {
   async fetch(request, env) {
     const docs = env.TABLES.Docs;
 
-    if (request.method === "PUT") {
+    if (new URL(request.url).pathname === "/add") {
       const doc = await docs.create({ Name: "logo" });
-      const bytes = await request.bytes();
-      return Response.json(await docs.upload(doc.id, "File", bytes, { filename: "logo.svg", contentType: "image/svg+xml" }), { status: 201 });
+      const saved = await docs.upload(doc.id, "File", LOGO, {
+        filename: "logo.svg",
+        contentType: "image/svg+xml",
+      });
+      return Response.json(saved, { status: 201 });
     }
 
     const doc = await docs.where("Name", "=", "logo").first();
-    if (!doc) return Response.json({ error: "no logo yet" }, { status: 404 });
-    return env.DB.attachment(doc.fields.File[0]);
+    if (!doc) {
+      return Response.json({ error: "no logo yet" }, { status: 404 });
+    }
+
+    const file = doc.fields.File[0];
+    return env.DB.attachment(file);
   },
 };
 `,
     }],
     tries: [
-      { url: "http://files.lab.test/" },
-      { method: "PUT", url: "http://files.lab.test/", body: `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><circle cx="60" cy="60" r="50" fill="#7a5cff"/><text x="60" y="72" font-size="36" text-anchor="middle" fill="#fff">AL</text></svg>` },
-      { url: "http://files.lab.test/" },
+      { say: "Ask for the logo before there is one: 404", url: "http://files.lab.test/" },
+      { say: "Add the logo", method: "POST", url: "http://files.lab.test/add", body: "" },
+      { say: "See the logo", url: "http://files.lab.test/" },
+    ],
+  },
+  {
+    id: "totals",
+    part: "tables",
+    title: "Totals",
+    text: `<p>How many teas were sold? You could read every order and add them up, but that gets slow as orders pile up. A <b>rollup</b> keeps the answer ready instead: the database updates it with each order.</p>
+<p>The definition says:</p>
+<ul><li><code>from</code>: the table to add up.</li>
+<li><code>by</code>: the fields to group by. Here there is one total for each item.</li>
+<li><code>sum</code>: the fields to add up. There are also <code>average</code>, <code>min</code>, <code>max</code> and <code>distinct</code>.</li></ul>
+<p><code>totals()</code> reads the result. Each group also has a <code>count</code> of its records.</p>`,
+    fns: [{
+      name: "sales",
+      db: true,
+      py: `import lemmas_db
+
+orders = lemmas_db.table("Orders")
+sales = lemmas_db.rollup("Sales")
+
+ORDERS = {
+    "/tea": {"Item": "tea", "Qty": 2},
+    "/cake": {"Item": "cake", "Qty": 1},
+}
+
+
+def handle(request):
+    sales.define({"from": "Orders", "by": ["Item"], "sum": ["Qty"]})
+
+    if request.path in ORDERS:
+        return orders.create(ORDERS[request.path]), 201
+
+    return sales.totals()
+`,
+      js: `const ORDERS = {
+  "/tea": { Item: "tea", Qty: 2 },
+  "/cake": { Item: "cake", Qty: 1 },
+};
+
+export default {
+  async fetch(request, env) {
+    const orders = env.TABLES.Orders;
+    const sales = env.DB.rollup("Sales");
+    const path = new URL(request.url).pathname;
+    await sales.define({ from: "Orders", by: ["Item"], sum: ["Qty"] });
+
+    if (path in ORDERS) {
+      const order = await orders.create(ORDERS[path]);
+      return Response.json(order, { status: 201 });
+    }
+
+    return Response.json(await sales.totals());
+  },
+};
+`,
+    }],
+    tries: [
+      { say: "Sell two teas", method: "POST", url: "http://sales.lab.test/tea", body: "" },
+      { say: "Sell a cake", method: "POST", url: "http://sales.lab.test/cake", body: "" },
+      { say: "Sell two more teas", method: "POST", url: "http://sales.lab.test/tea", body: "" },
+      { say: "The totals: four teas, one cake", url: "http://sales.lab.test/" },
+    ],
+  },
+  {
+    id: "automations",
+    part: "tables",
+    title: "Automations",
+    text: `<p>An <b>automation</b> runs a function for you when something happens in the database. Here, each new user gets a welcome email, written to a second table.</p>
+<ul><li>The definition says what to wait for and what to run: when a record is <code>created</code> in <code>Users</code>, run the function <code>signup</code>.</li>
+<li class="py">The function's <code>automation(event)</code> is what runs. The new user is <code>event["record"]</code>.</li>
+<li class="js">The function's <code>automation(event, env)</code> is what runs. The new user is <code>event.record</code>.</li>
+<li>If it fails, Lab tries again later. So it can run more than once for one user.</li></ul>
+<p>An automation can also wait for a record to be <code>updated</code> or <code>deleted</code>, or run on a timer: <span class="py"><code>{"every": "15m", "function": "signup"}</code></span><span class="js"><code>{ every: "15m", function: "signup" }</code></span>.</p>
+<p>The Log shows each automation under the request that set it off.</p>`,
+    fns: [{
+      name: "signup",
+      db: true,
+      py: `import lemmas_db
+
+users = lemmas_db.table("Users")
+emails = lemmas_db.table("Emails")
+
+USERS = {"/ada": {"Name": "Ada"}, "/grace": {"Name": "Grace"}}
+
+
+def handle(request):
+    lemmas_db.automations().set("welcome", {
+        "table": "Users",
+        "on": "created",
+        "function": "signup",
+    })
+
+    if request.path in USERS:
+        return users.create(USERS[request.path]), 201
+
+    return [email["fields"] for email in emails.all()]
+
+
+# Runs after each new user is stored.
+def automation(event):
+    name = event["record"]["fields"]["Name"]
+    emails.create({"To": name, "Text": f"Welcome, {name}!"})
+`,
+      js: `const USERS = { "/ada": { Name: "Ada" }, "/grace": { Name: "Grace" } };
+
+export default {
+  async fetch(request, env) {
+    const path = new URL(request.url).pathname;
+    await env.AUTOMATIONS.set("welcome", {
+      table: "Users",
+      on: "created",
+      function: "signup",
+    });
+
+    if (path in USERS) {
+      const user = await env.TABLES.Users.create(USERS[path]);
+      return Response.json(user, { status: 201 });
+    }
+
+    const emails = await env.TABLES.Emails.select().all();
+    return Response.json(emails.map((email) => email.fields));
+  },
+
+  // Runs after each new user is stored.
+  async automation(event, env) {
+    const name = event.record.fields.Name;
+    await env.TABLES.Emails.create({ To: name, Text: "Welcome, " + name + "!" });
+  },
+};
+`,
+    }],
+    tries: [
+      { say: "Ada signs up", method: "POST", url: "http://signup.lab.test/ada", body: "" },
+      { say: "Grace signs up", method: "POST", url: "http://signup.lab.test/grace", body: "" },
+      { say: "Read the welcome emails", url: "http://signup.lab.test/" },
     ],
   },
   {
     id: "singletons",
-    title: "Singletons: counters and sequences",
-    text: `<p>A <b>singleton</b> is one small piece of state with a kind and a name, such as the visit counter for a page. Calls on one singleton run <b>one at a time, in order</b>, so two requests can never both read 41 and both write 42.</p>
-<ul><li><code>counter("visits").add()</code> adds one and gives back the new count.</li>
-<li><code>sequence("orders").next()</code> gives 1, 2, 3 and so on, never the same number twice.</li></ul>
-<p>They live in the function's database: <code>env.SINGLETONS</code> in JavaScript, <code>lemmas_db.counter(...)</code> and <code>lemmas_db.sequence(...)</code> in Python.</p>
-<p>Visit twice, then place two orders. The Databases tab shows each singleton.</p>`,
+    part: "singletons",
+    title: "Counters and sequences",
+    text: `<p>A <b>singleton</b> is one small thing with a name that every request shares, such as a visit counter. Requests take turns with it, one at a time, so it never loses count.</p>
+<ul><li class="py"><code>lemmas_db.counter("visits").add()</code> adds one and gives back the new count.</li>
+<li class="py"><code>lemmas_db.sequence("orders").next()</code> gives 1, then 2, then 3. It never gives the same number twice, so it suits order numbers.</li>
+<li class="js"><code>env.SINGLETONS.counter("visits").add()</code> adds one and gives back the new count.</li>
+<li class="js"><code>env.SINGLETONS.sequence("orders").next()</code> gives 1, then 2, then 3. It never gives the same number twice, so it suits order numbers.</li></ul>
+<p>Singletons are kept in the function's database, so the function needs <code>db</code> on its tenant line. The Databases tab, beside the Log, shows them.</p>`,
     fns: [{
       name: "shop",
       db: true,
@@ -1358,16 +1708,18 @@ def handle(request):
 
 
 def handle(request):
-    if request.method == "POST":
-        return {"order": lemmas_db.sequence("orders").next()}, 201
+    if request.path == "/order":
+        number = lemmas_db.sequence("orders").next()
+        return {"order_number": number}, 201
 
-    return {"visits": lemmas_db.counter("visits").add()}
+    visits = lemmas_db.counter("visits").add()
+    return {"visits": visits}
 `,
       js: `export default {
   async fetch(request, env) {
-    if (request.method === "POST") {
-      const order = await env.SINGLETONS.sequence("orders").next();
-      return Response.json({ order }, { status: 201 });
+    if (new URL(request.url).pathname === "/order") {
+      const number = await env.SINGLETONS.sequence("orders").next();
+      return Response.json({ order_number: number }, { status: 201 });
     }
 
     const visits = await env.SINGLETONS.counter("visits").add();
@@ -1377,58 +1729,86 @@ def handle(request):
 `,
     }],
     tries: [
-      { url: "http://shop.lab.test/" },
-      { url: "http://shop.lab.test/" },
-      { method: "POST", url: "http://shop.lab.test/orders", body: "" },
-      { method: "POST", url: "http://shop.lab.test/orders", body: "" },
+      { say: "Visit the shop", url: "http://shop.lab.test/" },
+      { say: "Visit again: the count goes up", url: "http://shop.lab.test/" },
+      { say: "Place an order", method: "POST", url: "http://shop.lab.test/order", body: "" },
+      { say: "Place another: the next number", method: "POST", url: "http://shop.lab.test/order", body: "" },
     ],
   },
   {
     id: "limits",
-    title: "Singletons: rate limits",
-    text: `<p>A <b>limiter</b> is a token bucket: <code>limiter(name, { capacity: 30, perSecond: 1 })</code> (<code>capacity=30, per_second=1</code> in Python) holds up to 30 tokens, and they refill at one a second. <code>take(cost)</code> answers <code>{ allowed, remaining }</code>.</p>
-<p>Name one limiter per caller, such as <code>"ip:1.2.3.4"</code>, and each caller gets its own bucket.</p>
-<p>Here a search costs 10 tokens, so an address gets three searches, then one every 10 seconds. Search four times: the fourth is refused with a 429.</p>`,
+    part: "singletons",
+    title: "Rate limits",
+    text: `<p>A <b>limiter</b> stops one caller asking too often. Think of a jar of tokens: each search takes some out, and when there aren't enough left the caller has to wait.</p>
+<ul><li><code>capacity</code> is how many tokens the jar holds. Here it is 600.</li>
+<li class="py"><code>per_second</code> is how many tokens go back in each second. Here it is 1.</li>
+<li class="js"><code>perSecond</code> is how many tokens go back in each second. Here it is 1.</li>
+<li><code>take(200)</code> takes 200 tokens, the cost of one search here, and says whether there were enough: <code>allowed</code>.</li></ul>
+<p>So a caller can search three times, and then once more every 200 seconds.</p>
+<p>Each caller gets a limiter of their own, named after them, so one person's searches don't use up another's. A refused search answers 429, which means too many requests.</p>`,
     fns: [{
       name: "search",
       db: true,
       py: `import lemmas_db
 
+LIMITERS = {"/ada": "search:ada", "/grace": "search:grace"}
+
 
 def handle(request):
-    ip = request.query.get("ip", "0.0.0.0")
-    limit = lemmas_db.limiter(f"ip:{ip}", capacity=30, per_second=1)
+    if request.path not in LIMITERS:
+        return {"error": "not found"}, 404
 
-    r = limit.take(10)
-    if not r["allowed"]:
+    name = LIMITERS[request.path]
+    limiter = lemmas_db.limiter(name, capacity=600, per_second=1)
+
+    if not limiter.take(200)["allowed"]:
         return {"error": "too many searches, try again soon"}, 429
-    return {"results": ["dune", "piranesi"], "remaining": r["remaining"]}
-`,
-      js: `export default {
-  async fetch(request, env) {
-    const ip = new URL(request.url).searchParams.get("ip") ?? "0.0.0.0";
-    const limit = env.SINGLETONS.limiter("ip:" + ip, { capacity: 30, perSecond: 1 });
 
-    const r = await limit.take(10);
-    if (!r.allowed) return Response.json({ error: "too many searches, try again soon" }, { status: 429 });
-    return Response.json({ results: ["dune", "piranesi"], remaining: r.remaining });
+    return {"results": ["Dune", "Piranesi"]}
+`,
+      js: `const LIMITERS = { "/ada": "search:ada", "/grace": "search:grace" };
+
+export default {
+  async fetch(request, env) {
+    const path = new URL(request.url).pathname;
+    if (!(path in LIMITERS)) {
+      return Response.json({ error: "not found" }, { status: 404 });
+    }
+
+    const limiter = env.SINGLETONS.limiter(LIMITERS[path], {
+      capacity: 600,
+      perSecond: 1,
+    });
+
+    const { allowed } = await limiter.take(200);
+    if (!allowed) {
+      const error = "too many searches, try again soon";
+      return Response.json({ error }, { status: 429 });
+    }
+
+    return Response.json({ results: ["Dune", "Piranesi"] });
   },
 };
 `,
     }],
     tries: [
-      { url: "http://search.lab.test/?ip=1.2.3.4" },
-      { url: "http://search.lab.test/?ip=1.2.3.4" },
-      { url: "http://search.lab.test/?ip=1.2.3.4" },
-      { url: "http://search.lab.test/?ip=1.2.3.4" },
+      { say: "Ada searches", url: "http://search.lab.test/ada" },
+      { say: "Ada searches again", url: "http://search.lab.test/ada" },
+      { say: "And a third time", url: "http://search.lab.test/ada" },
+      { say: "A fourth, too soon: 429", url: "http://search.lab.test/ada" },
+      { say: "Grace searches: she has her own limit", url: "http://search.lab.test/grace" },
     ],
   },
   {
     id: "singletons2",
-    title: "Singletons: state",
-    text: `<p><code>get("game", "g1")</code> (<code>lemmas_db.singleton("game", "g1")</code>) is a singleton of your own kind, holding any JSON state.</p>
-<p><code>apply(update, { when })</code> changes the state with MongoDB's update operators (<code>$inc</code>, <code>$set</code>, <code>$push</code>, ...), but only if <code>when</code>, a filter on the state, matches. It answers <code>{ applied, state }</code>. Calls run in turn, so nothing can sneak in between the check and the change.</p>
-<p>Score twice, finish the game, then try to score again: <code>when: { done: { $ne: true } }</code> refuses it.</p>`,
+    part: "singletons",
+    title: "Your own state",
+    text: `<p>When a counter isn't enough, make a singleton of your own that holds any JSON. This one is a game with a score.</p>
+<ul><li class="py"><code>lemmas_db.singleton("game", "g1")</code> is the game called <code>g1</code>.</li>
+<li class="js"><code>env.SINGLETONS.get("game", "g1")</code> is the game called <code>g1</code>.</li>
+<li><code>apply(change)</code> changes it. <code>$inc</code> adds to a number and <code>$set</code> sets a value.</li>
+<li><code>when</code> is a condition: the change is made only if it is true. Here a goal counts only if the game isn't over (<code>$ne</code> means "not equal").</li></ul>
+<p>The answer has the new <code>state</code>, and <code>applied</code> says whether the change was made.</p>`,
     fns: [{
       name: "game",
       db: true,
@@ -1439,44 +1819,52 @@ game = lemmas_db.singleton("game", "g1")
 
 def handle(request):
     if request.path == "/finish":
-        return game.apply({"$set": {"done": True}})
+        return game.apply({"$set": {"over": True}})
 
-    points = int(request.query.get("points", "1"))
-    r = game.apply({"$inc": {"score": points}}, when={"done": {"$ne": True}})
-    if not r["applied"]:
-        return {"error": "the game is over", "state": r["state"]}, 409
-    return r
+    result = game.apply({"$inc": {"score": 1}}, when={"over": {"$ne": True}})
+    if not result["applied"]:
+        return {"error": "the game is over", "state": result["state"]}, 409
+    return result
 `,
       js: `export default {
   async fetch(request, env) {
     const game = env.SINGLETONS.get("game", "g1");
-    const url = new URL(request.url);
 
-    if (url.pathname === "/finish") {
-      return Response.json(await game.apply({ $set: { done: true } }));
+    if (new URL(request.url).pathname === "/finish") {
+      return Response.json(await game.apply({ $set: { over: true } }));
     }
 
-    const points = Number(url.searchParams.get("points") ?? 1);
-    const r = await game.apply({ $inc: { score: points } }, { when: { done: { $ne: true } } });
-    if (!r.applied) return Response.json({ error: "the game is over", state: r.state }, { status: 409 });
-    return Response.json(r);
+    const result = await game.apply(
+      { $inc: { score: 1 } },
+      { when: { over: { $ne: true } } },
+    );
+    if (!result.applied) {
+      const { state } = result;
+      return Response.json({ error: "the game is over", state }, { status: 409 });
+    }
+    return Response.json(result);
   },
 };
 `,
     }],
     tries: [
-      { method: "POST", url: "http://game.lab.test/score?points=3", body: "" },
-      { method: "POST", url: "http://game.lab.test/score?points=4", body: "" },
-      { method: "POST", url: "http://game.lab.test/finish", body: "" },
-      { method: "POST", url: "http://game.lab.test/score?points=5", body: "" },
+      { say: "Score a goal", method: "POST", url: "http://game.lab.test/goal", body: "" },
+      { say: "Score another", method: "POST", url: "http://game.lab.test/goal", body: "" },
+      { say: "Finish the game", method: "POST", url: "http://game.lab.test/finish", body: "" },
+      { say: "Score after the end: 409", method: "POST", url: "http://game.lab.test/goal", body: "" },
     ],
   },
   {
     id: "lobby",
-    title: "Singletons: rooms",
-    text: `<p>A <b>room</b> is a shared map of keys. <code>room("lobby").merge({ ada: "here" })</code> sets keys, and a key set to <code>null</code> (<code>None</code>) is removed. <code>get()</code> reads <code>{ state }</code>.</p>
-<p>Use a room for presence: who is online, and what they are doing.</p>
-<p>Let ada and grace join, then ada leave, then see who is still in the lobby.</p>`,
+    part: "singletons",
+    title: "Rooms",
+    text: `<p>A <b>room</b> is a shared set of names and values. It suits things like who is online.</p>
+<ul><li class="py"><code>merge({"ada": "here"})</code> adds or changes a name, and leaves the others alone.</li>
+<li class="py"><code>merge({"ada": None})</code> removes it.</li>
+<li class="js"><code>merge({ ada: "here" })</code> adds or changes a name, and leaves the others alone.</li>
+<li class="js"><code>merge({ ada: null })</code> removes it.</li>
+<li><code>get()</code> reads the room. The names are under <code>state</code>.</li></ul>
+<p>Many people can join and leave at once, and nobody's change overwrites another's.</p>`,
     fns: [{
       name: "lobby",
       db: true,
@@ -1486,140 +1874,119 @@ lobby = lemmas_db.room("lobby")
 
 
 def handle(request):
-    user = request.query.get("user")
-    if request.method == "PUT":
-        return lobby.merge({user: request.query.get("status", "here")})
-    if request.method == "DELETE":
-        return lobby.merge({user: None})
+    if request.path == "/ada/join":
+        return lobby.merge({"ada": "here"})
+
+    if request.path == "/grace/join":
+        return lobby.merge({"grace": "here"})
+
+    if request.path == "/ada/leave":
+        return lobby.merge({"ada": None})
+
     return lobby.get()["state"]
 `,
       js: `export default {
   async fetch(request, env) {
     const lobby = env.SINGLETONS.room("lobby");
-    const url = new URL(request.url);
-    const user = url.searchParams.get("user");
+    const path = new URL(request.url).pathname;
 
-    if (request.method === "PUT") {
-      return Response.json(await lobby.merge({ [user]: url.searchParams.get("status") ?? "here" }));
+    if (path === "/ada/join") {
+      return Response.json(await lobby.merge({ ada: "here" }));
     }
-    if (request.method === "DELETE") {
-      return Response.json(await lobby.merge({ [user]: null }));
+
+    if (path === "/grace/join") {
+      return Response.json(await lobby.merge({ grace: "here" }));
     }
-    return Response.json((await lobby.get()).state);
+
+    if (path === "/ada/leave") {
+      return Response.json(await lobby.merge({ ada: null }));
+    }
+
+    const { state } = await lobby.get();
+    return Response.json(state);
   },
 };
 `,
     }],
     tries: [
-      { method: "PUT", url: "http://lobby.lab.test/?user=ada", body: "" },
-      { method: "PUT", url: "http://lobby.lab.test/?user=grace&status=away", body: "" },
-      { method: "DELETE", url: "http://lobby.lab.test/?user=ada", body: "" },
-      { url: "http://lobby.lab.test/" },
+      { say: "Ada joins", method: "POST", url: "http://lobby.lab.test/ada/join", body: "" },
+      { say: "Grace joins", method: "POST", url: "http://lobby.lab.test/grace/join", body: "" },
+      { say: "Ada leaves", method: "POST", url: "http://lobby.lab.test/ada/leave", body: "" },
+      { say: "Who is in the lobby? Only Grace", url: "http://lobby.lab.test/" },
     ],
   },
   {
     id: "locks",
-    title: "Singletons: locks",
-    text: `<p>A <b>lock</b> lets one worker at a time do a job. <code>lock("nightly").acquire({ holder, leaseMs })</code> (<code>holder=..., lease_ms=...</code> in Python) answers <code>{ ok, holder, until }</code>.</p>
-<p>The holder keeps the lock until it calls <code>release(holder)</code> or the lease runs out. That way a worker that crashes can't hold the lock forever.</p>
-<p>Have two workers race for the lock, then let the first one finish so the second one gets it.</p>`,
+    part: "singletons",
+    title: "Locks",
+    text: `<p>Some jobs must not run twice at once, such as a nightly report. A <b>lock</b> lets one worker in and turns the others away.</p>
+<ul><li><code>acquire</code> asks for the lock. <code>ok</code> says whether you got it, and <code>holder</code> says who has it.</li>
+<li><code>release(holder)</code> gives it back when the job is done.</li>
+<li class="py"><code>lease_ms</code> is how long the lock lasts if it is never given back. Here it is a minute, so a worker that crashes can't block the job for ever.</li>
+<li class="js"><code>leaseMs</code> is how long the lock lasts if it is never given back. Here it is a minute, so a worker that crashes can't block the job for ever.</li></ul>`,
     fns: [{
-      name: "jobs",
+      name: "report",
       db: true,
       py: `import lemmas_db
 
-lock = lemmas_db.lock("nightly")
+lock = lemmas_db.lock("nightly-report")
+
+WORKERS = ["worker1", "worker2"]
 
 
 def handle(request):
-    worker = request.query.get("worker", "w1")
-    if request.path == "/done":
+    worker, _, action = request.path.strip("/").partition("/")
+    if worker not in WORKERS:
+        return {"error": "not found"}, 404
+
+    if action == "done":
         return lock.release(worker)
 
-    r = lock.acquire(holder=worker, lease_ms=60_000)
-    if not r["ok"]:
-        return {"error": f'{r["holder"]} is running it'}, 409
-    return r
+    result = lock.acquire(holder=worker, lease_ms=60_000)
+    if not result["ok"]:
+        return {"error": f'{result["holder"]} is running it'}, 409
+    return result
 `,
-      js: `export default {
-  async fetch(request, env) {
-    const lock = env.SINGLETONS.lock("nightly");
-    const url = new URL(request.url);
-    const worker = url.searchParams.get("worker") ?? "w1";
+      js: `const WORKERS = ["worker1", "worker2"];
 
-    if (url.pathname === "/done") {
+export default {
+  async fetch(request, env) {
+    const lock = env.SINGLETONS.lock("nightly-report");
+    const [worker, action] = new URL(request.url).pathname.slice(1).split("/");
+    if (!WORKERS.includes(worker)) {
+      return Response.json({ error: "not found" }, { status: 404 });
+    }
+
+    if (action === "done") {
       return Response.json(await lock.release(worker));
     }
 
-    const r = await lock.acquire({ holder: worker, leaseMs: 60000 });
-    if (!r.ok) return Response.json({ error: r.holder + " is running it" }, { status: 409 });
-    return Response.json(r);
-  },
-};
-`,
-    }],
-    tries: [
-      { method: "POST", url: "http://jobs.lab.test/run?worker=w1", body: "" },
-      { method: "POST", url: "http://jobs.lab.test/run?worker=w2", body: "" },
-      { method: "POST", url: "http://jobs.lab.test/done?worker=w1", body: "" },
-      { method: "POST", url: "http://jobs.lab.test/run?worker=w2", body: "" },
-    ],
-  },
-  {
-    id: "automations",
-    title: "Automations",
-    text: `<p>An <b>automation</b> runs a function when something happens in a database. <code>env.AUTOMATIONS.set("welcome", { table: "Users", on: "created", function: "signup" })</code> (<code>lemmas_db.automations().set(...)</code> in Python) runs <code>signup</code> once for each new user, after the write is stored.</p>
-<p>The function gets each event in its <code>automation(event, env)</code> handler (<code>automation(event)</code> in Python). <code>event.record</code> is the record. If the handler throws, the event is sent again later.</p>
-<p>Besides <code>created</code>, an automation can fire on <code>updated</code> and <code>deleted</code>, on <code>matches</code> (a filter), and on a schedule: <code>{ every: "15m" }</code> or <code>{ cron: "0 2 * * *" }</code>. A function can only be called for a database on its own line.</p>
-<p>Sign up two users, then read the welcome emails the automation wrote. The Log shows each event under the request that caused it.</p>`,
-    fns: [{
-      name: "signup",
-      db: true,
-      py: `import lemmas_db
-
-users = lemmas_db.table("Users")
-emails = lemmas_db.table("Emails")
-
-
-def handle(request):
-    lemmas_db.automations().set("welcome", {"table": "Users", "on": "created", "function": "signup"})
-
-    if request.method == "POST":
-        return users.create(request.json()), 201
-    return [e["fields"] for e in emails.all()]
-
-
-def automation(event):
-    name = event["record"]["fields"]["Name"]
-    emails.create({"To": name, "Text": f"Welcome, {name}!"})
-`,
-      js: `export default {
-  async fetch(request, env) {
-    await env.AUTOMATIONS.set("welcome", { table: "Users", on: "created", function: "signup" });
-
-    if (request.method === "POST") {
-      return Response.json(await env.TABLES.Users.create(await request.json()), { status: 201 });
+    const result = await lock.acquire({ holder: worker, leaseMs: 60_000 });
+    if (!result.ok) {
+      const error = result.holder + " is running it";
+      return Response.json({ error }, { status: 409 });
     }
-    const emails = await env.TABLES.Emails.select().all();
-    return Response.json(emails.map((e) => e.fields));
-  },
-
-  // Called once for each new user, after the write is stored.
-  async automation(event, env) {
-    const name = event.record.fields.Name;
-    await env.TABLES.Emails.create({ To: name, Text: "Welcome, " + name + "!" });
+    return Response.json(result);
   },
 };
 `,
     }],
     tries: [
-      { method: "POST", url: "http://signup.lab.test/", body: `{"Name": "ada"}` },
-      { method: "POST", url: "http://signup.lab.test/", body: `{"Name": "grace"}` },
-      { url: "http://signup.lab.test/" },
+      { say: "Worker 1 starts the report", method: "POST", url: "http://report.lab.test/worker1/start", body: "" },
+      { say: "Worker 2 tries too: 409", method: "POST", url: "http://report.lab.test/worker2/start", body: "" },
+      { say: "Worker 1 is done", method: "POST", url: "http://report.lab.test/worker1/done", body: "" },
+      { say: "Now worker 2 gets the lock", method: "POST", url: "http://report.lab.test/worker2/start", body: "" },
     ],
   },
 ];
-export const LESSONS = [...COURSE, ...EXAMPLES];
+
+// The course's parts, each a short course of its own on the page.
+export const PARTS = [
+  { id: "functions", title: "Functions" },
+  { id: "tables", title: "Tables" },
+  { id: "singletons", title: "Singletons" },
+];
+export const LESSONS = COURSE;
 
 export const LANGS = {
   python: { title: "Python", file: "app.py", key: "py", mode: "python", program: "python", size: "25 MB" },

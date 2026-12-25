@@ -19,11 +19,6 @@ database and see what the app wrote.
 Code: [`app.js`](app.js) and [`app.py`](app.py), the same app in each
 language, on the plain API with no framework.
 
-**Try it in the browser:** [the course page](https://crunchy000.github.io/Training/functions/#javascript/ex-table-explorer).
-Seed it, then click around: sort by a column, filter, open a record,
-change it and save. Every page wants the admin password, so the address
-carries it: `http://admin:lab@tables.lab.test/`.
-
 ## What it shows
 
 - **Paging with offsets.** A select answers at most 100 records and an

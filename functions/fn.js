@@ -1,8 +1,10 @@
-// The functions course's page: lessons on the left, the lesson's functions
-// in an editor, and a browser that sends requests to them through the
-// simulated platform (worker.js, platform.js). JSON answers are
-// pretty-printed by the browser (../kubernetes/kube/browser.js).
-import { LESSONS as ALL, LANGS } from "./lessons.js";
+// The functions course's page: a lesson's text and its requests to try on
+// the left, the lesson's functions in an editor, and a browser that sends
+// requests to them through the simulated platform (worker.js, platform.js).
+// The course is in parts (Functions, Tables, Singletons), each a short
+// list of lessons. JSON answers are pretty-printed by the browser
+// (../kubernetes/kube/browser.js).
+import { LESSONS as ALL, LANGS, PARTS } from "./lessons.js";
 
 // Lessons marked hidden are kept in lessons.js but not shown.
 const LESSONS = ALL.filter((l) => !l.hidden);
@@ -16,6 +18,8 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const dec = new TextDecoder();
 const CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'";
 let lang = "python", at = 0, fnAt = 0, ed = null, browser = null;
+// The language last chosen, for a link that names none.
+const lastLang = () => { try { const l = localStorage.getItem("fn:lang"); return LANGS[l] ? l : "python"; } catch { return "python"; } };
 
 // ---- what the visitor typed, per lesson, language and function -----------
 const key = (l, i, f) => `fn:${l}:${LESSONS[i].id}:${f}`;
@@ -77,34 +81,27 @@ let deployed = null;
 function functions() {
   keep();
   const L = LANGS[lang];
-  // An example's function may have more files than app.py / app.js (a
-  // framework, vendored): they are deployed beside it, as they are.
-  return LESSONS[at].fns.map((f, i) => ({ name: f.name, lang, db: !!f.db, databases: f.databases ?? [], calls: f.calls ?? [], vars: f.vars ?? {}, fetch: f.fetch ?? 0, obj: f.obj ?? 0, tail: f.tail ?? null, files: { ...(f[`${L.key}Files`] ?? {}), [L.file]: srcOf(lang, at, i) } }));
+  return LESSONS[at].fns.map((f, i) => ({ name: f.name, lang, db: !!f.db, databases: f.databases ?? [], calls: f.calls ?? [], vars: f.vars ?? {}, fetch: f.fetch ?? 0, obj: f.obj ?? 0, tail: f.tail ?? null, files: { [L.file]: srcOf(lang, at, i) } }));
 }
-// And its vendored packages (Flask, say): too big for the lessons, they are
-// fetched the first time they're deployed, from packages/ (examples/build.mjs).
-const packages = new Map();
-const packagesOf = (path) => {
-  if (!packages.has(path)) packages.set(path, fetch(new URL(path, import.meta.url).href + new URL(import.meta.url).search).then((r) => {
-    if (!r.ok) throw new Error(`${path}: ${r.status} (the example's packages are not on this site)`);
-    return r.json();
-  }).catch((e) => { packages.delete(path); throw e; }));
-  return packages.get(path);
-};
 async function deploy() {
   if (!worker) start();
   await ready;
   const fns = functions(), sig = JSON.stringify([tenant(), fns]);
   if (sig === deployed) return;
-  const vendored = LESSONS[at].fns.map((f) => f[`${LANGS[lang].key}Packages`]);
-  if (vendored.some(Boolean)) status("fetching the example's packages…");
-  const more = await Promise.all(vendored.map((p) => p ? packagesOf(p) : {}));
-  await send({ op: "deploy", tenant: tenant(), fns: fns.map((f, i) => ({ ...f, files: { ...more[i], ...f.files } })) });
+  await send({ op: "deploy", tenant: tenant(), fns });
   deployed = sig;
 }
 
 // ---- the browser's network: each request goes to the platform -------------
-let busy = false, done = 0;
+let busy = false, done = 0, pressed = null;   // pressed: the Try button whose request is on its way
+function answered(status) {
+  const b = pressed;
+  pressed = null;
+  if (!b?.isConnected) return;
+  const got = b.querySelector(".got");
+  got.textContent = status ?? "failed";
+  got.className = `got s${String(status ?? 5)[0]}`;
+}
 const net = {
   async request(req) {
     if (busy) return { error: { msg: "a request is still running" } };
@@ -118,15 +115,18 @@ const net = {
         stop();
         logRequest(req, null, [{ fn: "platform", stream: "err", text: `stopped: the request ran for more than ${LIMIT_MS / 1000} s (an endless loop?)` }], []);
         status("stopped");
+        answered(null);
         return { error: { msg: `the function ran for more than ${LIMIT_MS / 1000} seconds and was stopped` } };
       }
       for (const [k, v] of Object.entries(r.save)) store((s) => s.put(v, k));
       logRequest(req, r, r.log, r.trace);
       status(`${r.status} in ${r.ms} ms`);
+      answered(r.status);
       if (!$("p-db").hidden) showDatabases();
       return { res: { status: r.status, headers: r.headers, body: r.body } };
     } catch (e) {
       status(`failed: ${e.message}`);
+      answered(null);
       return { error: { msg: e.message } };
     } finally { clearTimeout(timer); busy = false; done++; }
   },
@@ -187,41 +187,49 @@ function showFn(i, save = true) {
   $("line").textContent = parts.join(" ");
   ed?.set(srcOf(lang, at, i), LANGS[lang].mode);
 }
+// The lessons of a part, as [lesson, its index] pairs.
+const inPart = (part) => LESSONS.map((x, k) => [x, k]).filter(([x]) => x.part === part);
 function open(l, i, push = true) {
   keep();
   lang = LANGS[l] ? l : "python";
+  try { localStorage.setItem("fn:lang", lang); } catch {}
   at = Math.min(Math.max(0, i | 0), LESSONS.length - 1);
-  // An example in one language only (the blogs: Flask in Python, Hono in
-  // JavaScript) is listed in that language only. Asked for in the other
-  // (by switching language, or a link), it opens in its own language.
-  const langs = LESSONS[at].langs ?? Object.keys(LANGS);
-  if (!langs.includes(lang)) lang = langs[0];
   const L = LESSONS[at];
+  document.body.dataset.lang = lang;   // the lesson's text shows this language's words (fn.css)
   for (const b of document.querySelectorAll(".langs button")) b.setAttribute("aria-selected", String(b.dataset.lang === lang));
-  // The lessons in this language, then the examples under a heading of their own.
-  const shown = LESSONS.map((x, k) => [x, k]).filter(([x]) => inLang(x, lang));
-  $("lessons").replaceChildren(...shown.flatMap(([x, k], n) => {
+  // The course's parts, and the lessons of this one.
+  const part = PARTS.find((p) => p.id === L.part) ?? PARTS[0], shown = inPart(part.id), n = shown.findIndex(([, k]) => k === at);
+  $("parts").replaceChildren(...PARTS.map((p) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.setAttribute("role", "tab"); b.dataset.part = p.id; b.textContent = p.title;
+    b.setAttribute("aria-selected", String(p === part));
+    return b;
+  }));
+  $("lessons").replaceChildren(...shown.map(([x, k]) => {
     const li = document.createElement("li"), b = document.createElement("button");
     b.type = "button"; b.textContent = x.title; b.dataset.i = k;
     if (k === at) b.setAttribute("aria-current", "true");
     li.append(b);
-    if (x.group && x.group !== shown[n - 1]?.[0].group) {
-      const h = document.createElement("li");
-      h.className = "group"; h.textContent = x.group;
-      return [h, li];
-    }
-    return [li];
+    return li;
   }));
+  showList(false);
+  $("lesson-n").textContent = `${part.title} · lesson ${n + 1} of ${shown.length}`;
   $("lesson-title").textContent = L.title;
   $("lesson-text").innerHTML = L.text;
   $("tries").replaceChildren(...L.tries.map((t, k) => {
     const li = document.createElement("li"), b = document.createElement("button");
     const m = t.method ?? "GET";
     b.type = "button"; b.dataset.k = k;
-    b.innerHTML = `<span class="m ${m}">${m}</span>${esc(t.url.replace(/^http:\/\//, ""))}${t.body ? ` <span class="b">${esc(t.body.length > 60 ? t.body.slice(0, 57) + "…" : t.body)}</span>` : ""}`;
+    b.innerHTML = `${t.say ? `<span class="say">${esc(t.say)}</span>` : ""}<span class="req"><span class="m ${m}">${m}</span> ${esc(t.url.replace(/^http:\/\//, ""))}${t.body ? ` <span class="b">${esc(t.body.length > 60 ? t.body.slice(0, 57) + "…" : t.body)}</span>` : ""}</span><span class="got"></span>`;
     b.title = `${m} ${t.url}${t.body ? "\n" + t.body : ""}`;
     li.append(b); return li;
   }));
+  // Back and Next: within the part, then on to the next part's first lesson.
+  const before = shown[n - 1]?.[1] ?? inPart(PARTS[PARTS.indexOf(part) - 1]?.id).at(-1)?.[1];
+  const after = shown[n + 1]?.[1] ?? inPart(PARTS[PARTS.indexOf(part) + 1]?.id)[0]?.[1];
+  const step = (b, k, label) => { b.hidden = k === undefined; if (k !== undefined) { b.dataset.i = k; b.textContent = label(LESSONS[k]); } };
+  step($("prev"), before, () => "← Back");
+  step($("next"), after, (x) => `Next: ${x.part === L.part ? x.title : PARTS.find((p) => p.id === x.part).title} →`);
   $("fn-tabs").replaceChildren(...L.fns.map((f, k) => {
     const b = document.createElement("button");
     b.type = "button"; b.setAttribute("role", "tab"); b.dataset.i = k; b.textContent = `${f.name}/${LANGS[lang].file}`;
@@ -229,37 +237,46 @@ function open(l, i, push = true) {
   }));
   fnAt = 0;
   showFn(0, false);
-  document.title = `${L.title} · Functions, tables and singletons (${LANGS[lang].title})`;
-  if (push || lang !== l) history.replaceState(null, "", `#${lang}/${L.group ? L.id : at + 1}`);
+  document.title = `${L.title} · ${part.title} (${LANGS[lang].title})`;
+  if (push) history.replaceState(null, "", `#${lang}/${L.id}`);
   if (browser) { browser.show(intro()); document.querySelector("#browser .br-url input").value = L.tries[0].url; }
   if (!$("p-db").hidden) showDatabases();
 }
-const intro = () => `<!doctype html><meta http-equiv="Content-Security-Policy" content="${CSP}"><body style="font:15px/1.5 system-ui,sans-serif;margin:1.5rem;color:#333"><h2 style="margin:0 0 .5rem">${esc(LESSONS[at].title)}</h2><p>This browser sends its requests to the lesson's functions, running in this page. Pick one of the requests under <b>Try</b>, or type an address such as <code>${esc(LESSONS[at].tries[0].url)}</code>.</p>`;
+// The list of the part's lessons, folded away until asked for.
+function showList(on) {
+  $("lessons").hidden = !on;
+  $("toggle-lessons").setAttribute("aria-expanded", String(on));
+}
+const intro = () => `<!doctype html><meta http-equiv="Content-Security-Policy" content="${CSP}"><body style="font:15px/1.5 system-ui,sans-serif;margin:1.5rem;color:#333"><h2 style="margin:0 0 .5rem">${esc(LESSONS[at].title)}</h2><p>Answers appear here. Press a request under <b>Try it</b>, or type an address such as <code>${esc(LESSONS[at].tries[0].url)}</code> and press Go.</p>`;
 function tryIt(t) {
   // A try's body is JSON, or a form's fields with `form: true`.
   browser.open(t.url, t.method && t.method !== "GET" ? { method: t.method, body: t.body ?? "", json: !t.form } : {});
 }
-// #LANG/N (the Nth lesson) or #LANG/ID (a lesson by its id: the examples' write-ups link to theirs).
+// #LANG/ID (a lesson by its id), #LANG/N (the Nth lesson), or #ID alone
+// (the landing page's links to each part: in the language last chosen).
 const fromHash = () => {
-  const m = /^#(\w+)(?:\/([\w-]+))?/.exec(location.hash);
-  if (!m) return ["python", 0];
-  const byId = LESSONS.findIndex((l) => l.id === m[2]);
-  return [m[1], byId >= 0 ? byId : (+m[2] || 1) - 1];
+  const m = /^#([\w-]+)(?:\/([\w-]+))?/.exec(location.hash);
+  if (!m) return [lastLang(), 0];
+  const [l, what] = LANGS[m[1]] ? [m[1], m[2]] : [lastLang(), m[1]];
+  const byId = LESSONS.findIndex((x) => x.id === what);
+  return [l, byId >= 0 ? byId : (+what || 1) - 1];
 };
 
-const inLang = (x, l) => (x.langs ?? Object.keys(LANGS)).includes(l);
-// Switching language on an example the other language hasn't opens its
-// twin there (the Flask blog for the Hono one), or else the first example.
-const switchTo = (l) => {
-  const L = LESSONS[at];
-  if (inLang(L, l)) return at;
-  const twin = LESSONS.findIndex((x) => x.id === L.twin);
-  return twin >= 0 && inLang(LESSONS[twin], l) ? twin : LESSONS.findIndex((x) => x.group === L.group && inLang(x, l));
-};
-document.querySelector(".langs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) open(b.dataset.lang, switchTo(b.dataset.lang)); });
+document.querySelector(".langs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) open(b.dataset.lang, at); });
+$("parts").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) open(lang, inPart(b.dataset.part)[0][1]); });
+$("toggle-lessons").addEventListener("click", () => showList($("lessons").hidden));
 $("lessons").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) open(lang, +b.dataset.i); });
+for (const id of ["prev", "next"]) $(id).addEventListener("click", (e) => { open(lang, +e.currentTarget.dataset.i); $("lesson-title").scrollIntoView({ block: "nearest" }); });
 $("fn-tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) showFn(+b.dataset.i); });
-$("tries").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) tryIt(LESSONS[at].tries[+b.dataset.k]); });
+$("tries").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b || busy) return;
+  pressed = b;
+  b.querySelector(".got").textContent = "…";
+  tryIt(LESSONS[at].tries[+b.dataset.k]);
+  // On a narrow screen the browser is below: bring its answer into view.
+  $("browser").scrollIntoView({ block: "nearest", behavior: "smooth" });
+});
 $("reset-code").addEventListener("click", () => {
   const f = LESSONS[at].fns[fnAt];
   try { localStorage.removeItem(key(lang, at, f.name)); } catch {}

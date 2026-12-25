@@ -6,12 +6,13 @@ tail functions, and snapshots. Each one is a folder with its code, the
 tenant line it needs, and a walkthrough (its `README.md`) that explains the
 code, shows how to deploy it on Lab, and ends with exercises.
 
-Most of them also run in the browser, as lessons of the
-[functions course](https://crunchy000.github.io/Training/functions/), under
-**Examples**, in the languages they're written in: the Flask blog is
-listed under Python and the Hono blog under JavaScript.
+They go further than the
+[functions course](https://crunchy000.github.io/Training/functions/), whose
+lessons are one idea each: read the course first. The examples are here on
+GitHub only, not on the course's page. Each still runs on the course's
+simulated platform, where its checks run it (below).
 
-| # | Example | What it shows | Languages | Runs in the course page |
+| # | Example | What it shows | Languages | Runs on the simulated platform |
 |---|---|---|---|---|
 | 1 | [Hit counter badge](hit-counter/) | Singletons: a counter for each page, a limiter for each visitor, an SVG answer | JS, Python | Yes |
 | 2 | [Link shortener](link-shortener/) | A table, filters, atomic `increment`, a slug claimed with a singleton, redirects | JS, Python | Yes |
@@ -41,23 +42,24 @@ Lab's own docs are the reference: `core/DOCSTORE.md` in the Lab repository
 for tables, singletons and snapshots, and `core/CAPABI.md` for everything
 else a function can reach.
 
-## How an example becomes a lesson
+## How an example is checked
 
 `examples/build.mjs` turns each folder's `example.json` (title, summary,
 functions, and the requests to try, with the status each should answer)
-and its code into `functions/examples.js`, which the course page loads
-after its own lessons. Run it after changing an example:
+and its code into `examples/examples.js`. Run it after changing an
+example:
 
 ```sh
-node examples/build.mjs           # write functions/examples.js
+node examples/build.mjs           # write examples/examples.js
 node examples/build.mjs --check   # what CI runs: is it up to date?
 ```
 
-`functions/test.mjs` then runs every example's requests in both languages,
-in Node and in Chromium, and checks the statuses in `example.json`.
+`functions/test.mjs` then runs every example's requests in both languages
+on the course's simulated platform, in Node, and checks the statuses in
+`example.json`.
 
 An example with vendored packages (the Flask blog) lists their folders
 under `packages` in `example.json`. They aren't committed: run the
 example's `vendor.sh` first, and `build.mjs` writes their `.py` files to
-`functions/packages/`, which the page fetches when it deploys the example.
+`examples/packages/`, which the checks read when they deploy the example.
 CI does both.

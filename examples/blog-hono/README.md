@@ -19,12 +19,6 @@ a JSON API, and an admin area behind a password.
 Code: [`app.js`](app.js). Hono itself is [`hono.js`](hono.js), bundled
 from npm by esbuild (see "Hono on Lab" below).
 
-**Try it in the browser:** [the course page](https://crunchy000.github.io/Training/functions/#javascript/ex-blog-hono).
-The page's browser shows the HTML, follows the redirects and submits the
-forms. For the admin pages, put the user and password in the address,
-`http://admin:lab@blog.lab.test/admin`, and it sends them as Basic
-credentials.
-
 The same blog in Python is [the Flask blog](../blog-flask/). It uses the
 same tables and fields, so the two can share one database.
 

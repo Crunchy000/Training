@@ -15,9 +15,6 @@ example shows two of Lab's tools for it, **conditional writes** and
 
 Code: [`app.js`](app.js) and [`app.py`](app.py), which do the same thing.
 
-**Try it in the browser:** [JavaScript](https://crunchy000.github.io/Training/functions/#javascript/ex-ticket-booth)
-or [Python](https://crunchy000.github.io/Training/functions/#python/ex-ticket-booth).
-
 ## What it shows
 
 - Two tables, `Events` (`Name`, `Seats`, `Left`) and `Tickets` (`Event`,

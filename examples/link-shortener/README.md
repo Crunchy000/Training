@@ -14,11 +14,6 @@ people can't get the same one.
 
 Code: [`app.js`](app.js) and [`app.py`](app.py), which do the same thing.
 
-**Try it in the browser:** [JavaScript](https://crunchy000.github.io/Training/functions/#javascript/ex-link-shortener)
-or [Python](https://crunchy000.github.io/Training/functions/#python/ex-link-shortener).
-The course page's browser follows the redirect, and since it can only
-reach the lesson's functions, it shows where the link would have gone.
-
 ## What it shows
 
 - `env.TABLES.Links`: a **table of records** in Airtable's shape, `{id,
@@ -150,8 +145,7 @@ and if the claim fails the loop takes the next number.
 2. Add a form at `GET /`: an HTML page with a `<form method="post">` that
    posts `url` and `slug` as `application/x-www-form-urlencoded`
    (`await request.formData()` in JS, `urllib.parse.parse_qs(request.text())`
-   in Python), then redirects back to `/` with 303. The course page's
-   browser submits forms, so you can try it there.
+   in Python), then redirects back to `/` with 303.
 3. Make `GET /SLUG` take two database calls instead of a scan: keep the
    record's id in the claim (`$set: {taken: true, id}`), and read it with
    `get("slug", slug).get()` before `links.find(id)`.

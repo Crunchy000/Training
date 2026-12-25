@@ -1,7 +1,7 @@
 # Uptime checker
 
 Three functions that work together to watch some websites, and a fourth
-that stands in for the websites in the course page:
+that stands in for the websites where there is no internet (the course's checks):
 
 | Function | Its line says | What it does |
 |---|---|---|
@@ -12,12 +12,11 @@ that stands in for the websites in the course page:
 
 Each folder has `app.js` and `app.py`, which do the same thing.
 
-**Try it in the browser:** [JavaScript](https://crunchy000.github.io/Training/functions/#javascript/ex-uptime-checker)
-or [Python](https://crunchy000.github.io/Training/functions/#python/ex-uptime-checker).
-The Log shows the whole chain for one `POST /check`: status calls probe,
-probe fetches each site, probe's log goes to alerts, and alerts posts to
-the webhook. The course page can't reach the internet, so
-`https://example.com/` is down there, with `destination-not-found`.
+One `POST /check` runs the whole chain: status calls probe, probe fetches
+each site, probe's log goes to alerts, and alerts posts to the webhook.
+The course's checks run it on the course's simulated platform, which
+can't reach the internet, so `https://example.com/` is down there, with
+`destination-not-found`.
 
 ## What it shows
 
@@ -131,8 +130,8 @@ The rules Lab enforces, so a tail can't become a loop or a hole:
 - It runs on the same runners as any request, and its CPU counts as its
   tenant's.
 
-The course page delivers the batch right after each request instead of a
-second later, so you can see it in the same Log entry.
+The course's simulated platform delivers the batch right after each
+request instead of a second later.
 
 ### What's missing: a schedule
 
@@ -153,7 +152,7 @@ service pointed at it, which is a nice irony.
    alerts  tenant=20 key=KEY code=/app db=uptime fetch=1 env=/secrets/20/alerts.env jsrt alerts
    ```
 
-   The `site` function is only for the course page. Leave it out.
+   The `site` function is only for the course's checks. Leave it out.
 
 2. **Deploy** each function's folder under its own name:
 

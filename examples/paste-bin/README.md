@@ -17,11 +17,6 @@ what you list, filter and sort in records.
 
 Code: [`app.js`](app.js) and [`app.py`](app.py), which do the same thing.
 
-**Try it in the browser:** [JavaScript](https://crunchy000.github.io/Training/functions/#javascript/ex-paste-bin)
-or [Python](https://crunchy000.github.io/Training/functions/#python/ex-paste-bin).
-The Databases tab shows the records and the objects, and the Log shows
-each object call.
-
 ## What it shows
 
 - `env.OBJECTS`, the tenant's object storage, in the shape of a Cloudflare

@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Functions, tables and singletons</title>
+<title>Lab functions</title>
 <meta name="description" content="Learn Lab's functions, tables of records, singletons and automations in Python and JavaScript, in your browser.">
 <link rel="stylesheet" href="fn.css">
 </head>
 <body>
 <header class="top">
-  <span class="crumb"><a href="../">Training</a> / Functions</span>
+  <span class="crumb"><a href="../">Training</a> / Lab functions</span>
   <nav class="langs" role="tablist" aria-label="Language">
     <button type="button" role="tab" data-lang="python">Python</button>
     <button type="button" role="tab" data-lang="javascript">JavaScript</button>
@@ -18,22 +18,33 @@
   <span id="status" class="muted small" role="status">loading…</span>
 </header>
 <main class="fn">
-  <aside class="side" aria-label="Lessons">
-    <h1>Functions, tables and singletons</h1>
-    <ol id="lessons" class="lessons"></ol>
+  <aside class="side" aria-label="Lesson">
+    <div class="pick">
+      <h1 class="sr">Lab functions: a course in three parts</h1>
+      <nav id="parts" class="parts" role="tablist" aria-label="Parts of the course"></nav>
+      <ol id="lessons" class="lessons" hidden></ol>
+    </div>
     <article class="lesson">
+      <p class="where"><span id="lesson-n" class="muted small"></span> <button type="button" id="toggle-lessons" class="link small" aria-expanded="false" aria-controls="lessons">All lessons</button></p>
       <h2 id="lesson-title"></h2>
       <div id="lesson-text"></div>
-      <h3>Try</h3>
-      <ul id="tries" class="tries"></ul>
     </article>
+    <section class="lesson try" aria-label="Try it">
+      <h3>Try it</h3>
+      <p class="muted small">Press each request in order, and read its answer in the browser.</p>
+      <ol id="tries" class="tries"></ol>
+    </section>
+    <nav class="step" aria-label="Lessons">
+      <button type="button" id="prev">← Back</button>
+      <button type="button" id="next">Next →</button>
+    </nav>
   </aside>
   <section class="work" aria-label="Code">
     <div class="tabs" id="fn-tabs" role="tablist" aria-label="Functions"></div>
     <div class="line"><span class="muted">tenant line</span> <code id="line"></code></div>
     <div id="ed" class="ed"></div>
     <div class="bar small">
-      <span class="muted">Each request runs the code as it is in the editor. Changes are kept in this browser.</span>
+      <span class="muted">You can change the code: each request runs what is in the editor.</span>
       <span class="grow"></span>
       <button type="button" id="reset-code" class="link">Reset the code</button>
     </div>

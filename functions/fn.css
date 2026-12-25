@@ -14,25 +14,38 @@ button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2p
 .link { font: inherit; color: var(--ink); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
 
 .fn { flex: 1; display: grid; grid-template-columns: 320px minmax(0, 1fr) minmax(0, 1fr); gap: 16px; padding: 16px; min-height: 0; }
-.side { min-width: 0; }
-.side h1 { font-size: 20px; margin: 0 0 12px; }
-.lessons { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 4px; counter-reset: n; }
+.side { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.parts { display: flex; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 3px; }
+.parts button { flex: 1; font: inherit; font-size: 14px; color: var(--muted); background: none; border: 0; border-radius: 7px; padding: 6px 8px; cursor: pointer; }
+.parts button[aria-selected="true"] { background: #2a2d34; color: var(--ink); font-weight: 600; }
+.lessons { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; counter-reset: n; }
+.lessons[hidden] { display: none; }
 .lessons button { counter-increment: n; width: 100%; text-align: left; font: inherit; font-size: 14px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
 .lessons button::before { content: counter(n) ". "; color: var(--muted); }
 .lessons button[aria-current="true"] { border-color: var(--accent); }
-.lessons li.group { margin: 10px 0 2px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
-.lesson p.readme a { color: var(--accent); }
-.lesson { font-size: 14px; }
-.lesson h2 { font-size: 17px; margin: 0 0 6px; }
-.lesson h3 { font-size: 14px; margin: 14px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.lesson { font-size: 15px; }
+.lesson .where { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 4px; }
+.lesson h2 { font-size: 20px; margin: 0 0 8px; }
+.lesson h3 { font-size: 14px; margin: 0 0 4px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
 .lesson p, .lesson ul { margin: 0 0 10px; }
 .lesson ul { padding-left: 20px; }
-.tries { list-style: none; padding: 0 !important; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
-.tries button { width: 100%; text-align: left; font: 12px/1.4 ui-monospace, monospace; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lesson li { margin-bottom: 4px; }
+/* A lesson's words for one language only (class py or js) show in that language. */
+body[data-lang="python"] #lesson-text .js, body[data-lang="javascript"] #lesson-text .py { display: none; }
+.tries { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; counter-reset: t; }
+.tries button { counter-increment: t; width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px; align-items: baseline; text-align: left; font: inherit; font-size: 14px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; cursor: pointer; }
+.tries button::before { content: counter(t); grid-row: 1 / span 2; align-self: center; width: 22px; height: 22px; border-radius: 50%; background: #2a2d34; color: var(--muted); font-size: 12px; display: grid; place-items: center; }
 .tries button:hover { border-color: var(--accent); }
-.tries .m { display: inline-block; min-width: 52px; font-weight: 700; color: var(--ok); }
-.tries .m.POST { color: #ffcb6b; } .tries .m.PATCH { color: var(--call); } .tries .m.DELETE { color: var(--err); }
-.tries .b { color: var(--muted); }
+.tries .say { grid-column: 2; }
+.tries .req { grid-column: 2; font: 12px/1.4 ui-monospace, monospace; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tries .got { grid-column: 3; grid-row: 1 / span 2; align-self: center; font: 600 12px ui-monospace, monospace; color: var(--muted); }
+.tries .got.s2 { color: var(--ok); } .tries .got.s4, .tries .got.s5 { color: var(--err); }
+.tries .m { font-weight: 700; color: var(--ok); }
+.tries .m.POST, .tries .m.PUT { color: #ffcb6b; } .tries .m.PATCH { color: var(--call); } .tries .m.DELETE { color: var(--err); }
+.step { display: flex; justify-content: space-between; gap: 8px; }
+.step button { font: inherit; font-size: 14px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; cursor: pointer; }
+.step button[hidden] { display: none; }
+.step #next { margin-left: auto; border-color: var(--accent); }
 
 .work, .right { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; }
 .tabs { display: flex; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--line); background: #14161a; overflow-x: auto; }
@@ -79,4 +92,10 @@ button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2p
 .log .s2 { color: var(--ok); } .log .s4, .log .s5 { color: var(--err); }
 
 @media (max-width: 1300px) { .fn { grid-template-columns: 300px minmax(0, 1fr); } .right { grid-column: 1 / -1; min-height: 640px; } }
-@media (max-width: 800px) { .fn { grid-template-columns: 1fr; padding: 10px; } .ed { min-height: 300px; } }
+/* One column: the lesson's text, its code, the requests to try, then the browser with their answers. */
+@media (max-width: 800px) {
+  .fn { grid-template-columns: minmax(0, 1fr); padding: 10px; gap: 12px; }
+  .side { display: contents; }
+  .pick { order: 1; } .side > .lesson { order: 2; } .work { order: 3; } .side > .try { order: 4; } .right { order: 5; min-height: 560px; } .step { order: 6; }
+  .ed { min-height: 240px; }
+}

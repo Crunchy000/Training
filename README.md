@@ -7,9 +7,9 @@ Hands-on courses that run in the browser.
 | Course | Live | Source |
 |---|---|---|
 | Kubernetes: a cluster in your browser | <https://crunchy000.github.io/Training/kubernetes/> | [`kubernetes/`](kubernetes/README.md) |
-| Functions, tables and singletons | <https://crunchy000.github.io/Training/functions/> | [`functions/`](functions/README.md) |
+| Lab functions, in three parts: Functions, Tables, Singletons | <https://crunchy000.github.io/Training/functions/> | [`functions/`](functions/README.md) |
 | Playgrounds: Python, Ruby and JavaScript | <https://crunchy000.github.io/Training/playground/> | [`playground/`](playground/) |
-| Example apps for Lab functions | <https://crunchy000.github.io/Training/functions/> (under Examples) | [`examples/`](examples/README.md) |
+| Example apps for Lab functions | On GitHub only: [`examples/`](examples/README.md) | [`examples/`](examples/README.md) |
 
 The Kubernetes course is a simulated three-node cluster with real Python,
 Ruby and JavaScript (QuickJS) apps, compiled to WebAssembly and run by the
@@ -19,13 +19,14 @@ The functions course is Lab's functions platform, simulated in the page:
 Python and JavaScript functions that answer HTTP requests, call each other,
 keep state in tables of records and singletons on Lab's own document store
 (up to Lab main), and run when records change (automations), with a
-browser that pretty-prints JSON. See [functions/README.md](functions/README.md).
+browser that pretty-prints JSON. It is in three short parts (Functions,
+Tables, Singletons). See [functions/README.md](functions/README.md).
 
 The example apps (`examples/`) are small, complete apps on Lab's
 functions, each with a walkthrough: a hit counter badge, a link
 shortener, a ticket booth, a paste bin and an uptime checker in
-JavaScript and Python, and a blog on Hono. Each also runs in the
-functions course page, as a lesson under Examples. See
+JavaScript and Python, and a blog on Hono. They are read here on GitHub,
+not on the course's page; the course's checks run each of them. See
 [examples/README.md](examples/README.md).
 
 The playgrounds are short examples to read, run and change (`playground/lessons.js`),

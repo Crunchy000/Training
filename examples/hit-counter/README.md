@@ -18,9 +18,6 @@ Lab's state that changes one call at a time:
 Code: [`app.js`](app.js) (JavaScript) and [`app.py`](app.py) (Python). They
 do the same thing, line for line.
 
-**Try it in the browser:** [the course page, JavaScript](https://crunchy000.github.io/Training/functions/#javascript/ex-hit-counter)
-or [Python](https://crunchy000.github.io/Training/functions/#python/ex-hit-counter).
-
 ## What it shows
 
 - A plain handler with no framework: `fetch(request, env, ctx)` in JS,
@@ -79,7 +76,7 @@ database, and a name is just a key.
 ### Who's looking
 
 The badge sets a `visitor` cookie the first time it's loaded, and reads it
-after that. For trying it with curl or in the course page,
+after that. For trying it with curl,
 `?visitor=NAME` stands in for the cookie. The cookie is
 `SameSite=None; Secure` because the badge is an image on another site's
 page.

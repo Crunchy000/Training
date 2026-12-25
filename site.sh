@@ -12,8 +12,6 @@ cp site/* _site/
 (cd kubernetes/web && cp *.html *.js *.css *.wasm *.img.gz ../../_site/kubernetes/ && cp -r kube ../../_site/kubernetes/)
 cp playground/*.html playground/*.css playground/*.js _site/playground/
 cp functions/*.html functions/*.css functions/*.js functions/docstore.wasm _site/functions/ && cp functions/lib/* _site/functions/lib/
-# The examples' vendored packages (examples/build.mjs writes them, after each example's vendor.sh).
-if [[ -d functions/packages ]]; then cp -r functions/packages _site/functions/; fi
 # Pages caches every file for 10 minutes: version each reference so a
 # browser never mixes a new page with old modules.
 if [[ "${1:-dev}" == serve ]]; then

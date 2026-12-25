@@ -24,17 +24,14 @@ its packages go beside `app.py`, put there by [`vendor.sh`](vendor.sh)
 from the pinned [`requirements.txt`](requirements.txt) (see "Flask on
 Lab" below). They aren't committed: run `./vendor.sh` once after a clone.
 
-**Try it in the browser:** [the course page](https://crunchy000.github.io/Training/functions/#python/ex-blog-flask).
-The page's browser shows the HTML, follows the redirects and submits the
-forms. For the admin pages, put the user and password in the address,
-`http://admin:lab@blog.lab.test/admin`, and it sends them as Basic
-credentials. The first request takes a second or two: Python reads
-Flask's 2 MB of source on every request, as a fresh Lab function does
-before it has a layer (see "What it costs" below).
+The course's checks run it on the course's simulated platform. There,
+each request takes a second or two: Python reads Flask's 2 MB of source
+on every request, as a fresh Lab function does before it has a layer
+(see "What it costs" below).
 
 > **On Lab itself, Flask needs Lab PR 407** (`wasi_http.wsgi`), which is
-> still open. The course page already has the adapter, copied from that
-> PR. Until it merges, the app runs here but not on a Lab cluster.
+> still open. The course's simulated platform already has the adapter, copied
+> from that PR. Until it merges, the app runs there but not on a Lab cluster.
 
 ## What it shows
 
@@ -217,8 +214,8 @@ are compiled files to load. Lab PR 407 makes `lemmas deploy` compile the
 `.py` files to `.pyc` (with Python 3.14, as Lab runs) before it signs the
 zip. In its checks, building a Flask function's layer (its first start)
 took about 2 seconds from the compiled files and 7 to 8 from source, under
-emulation, and later requests took 90 to 130 ms. The course page has no compiled files and no layers, so each
-request here imports Flask from source, which takes a second or two.
+emulation, and later requests took 90 to 130 ms. The course's simulated platform has no compiled files and no layers, so each
+request there imports Flask from source, which takes a second or two.
 
 For an app this size, the [Hono blog](../blog-hono/) is lighter: Hono is
 23 KB. Flask is worth it when you know it already, or want its

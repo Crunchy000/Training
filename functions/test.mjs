@@ -5,9 +5,11 @@
 //     records come back from a save), and
 //     tables of records and singletons (docstore.wasm, Lab's native store,
 //     and the db task's REST calls) do what they say.
+//     The example apps (../examples/) are run here too, though they are
+//     not on the page.
 //  2. In headless Chromium, on the page: each lesson's requests through the
-//     browser, JSON pretty-printed, the log and the Databases tab, data kept
-//     across a reload, and an endless loop stopped.
+//     browser, the course's parts, JSON pretty-printed, the log and the
+//     Databases tab, data kept across a reload, and an endless loop stopped.
 // Usage: node functions/test.mjs [_site]   (after ./site.sh; needs playwright)
 import { createServer } from "node:http";
 import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -18,8 +20,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const site = resolve(process.argv[2] ?? "_site");
 const require = createRequire(join(here, "../kubernetes/package.json"));
-const { LESSONS } = await import(pathToFileURL(join(site, "functions/lessons.js")));
-const VISIBLE = LESSONS.filter((l) => !l.hidden);   // the page's lessons (hidden ones are checked in Node only)
+const { LESSONS: COURSE, PARTS } = await import(pathToFileURL(join(site, "functions/lessons.js")));
+// The example apps (../examples/) are not on the page: they are checked here, in Node, from the repository.
+const { EXAMPLES } = await import(pathToFileURL(join(here, "../examples/examples.js")));
+const LESSONS = [...COURSE, ...EXAMPLES];
+const VISIBLE = COURSE.filter((l) => !l.hidden);   // the page's lessons
 const { makePlatform, STORE } = await import(pathToFileURL(join(site, "functions/platform.js")));
 const enc = new TextEncoder(), dec = new TextDecoder();
 
@@ -28,18 +33,18 @@ const report = (ok, what, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
 
 // What each lesson's tries should answer, in order.
 const EXPECT = {
-  hello: [200, 200], routes: [200, 200, 404, 201, 400], calls: [200, 200, 200],
-  tables: [201, 201, 200, 404], queries: [201, 200, 200, 200], changes: [201, 200, 200, 200, 409],
-  rules: [201, 422, 422, 422, 200], links: [201, 201, 201, 200], totals: [201, 201, 201, 200], attachments: [404, 201, 200],
-  singletons: [200, 200, 201, 201], limits: [200, 200, 200, 429], singletons2: [200, 200, 200, 409], lobby: [200, 200, 200, 200], locks: [200, 409, 200, 200],
-  automations: [201, 201, 200],
+  hello: [200, 200], routes: [200, 200, 404, 404], bodies: [200, 201, 400], calls: [200, 200, 404],
+  tables: [201, 201, 200, 404], queries: [201, 200, 200, 200], changes: [201, 200, 200, 200, 200], claims: [201, 200, 409],
+  rules: [201, 422, 422, 422, 200], links: [201, 422, 200], lookups: [201, 200, 200], formulas: [201, 201, 200], attachments: [404, 201, 200],
+  totals: [201, 201, 201, 200], automations: [201, 201, 200],
+  singletons: [200, 200, 201, 201], limits: [200, 200, 200, 429, 200], singletons2: [200, 200, 200, 409], lobby: [200, 200, 200, 200], locks: [200, 409, 200, 200],
 };
 const KEY = { python: "py", javascript: "js" }, FILE = { python: "app.py", javascript: "app.js" };
 
 // ---- 1. the platform, in Node ----------------------------------------------
 const programs = { python: new WebAssembly.Module(readFileSync(join(site, "kubernetes/python.wasm"))), qjs: new WebAssembly.Module(readFileSync(join(site, "kubernetes/qjs.wasm"))), docstore: new WebAssembly.Module(readFileSync(join(site, "functions/docstore.wasm"))) };
 const lib = Object.fromEntries(readdirSync(join(site, "functions/lib")).map((f) => [f, readFileSync(join(site, "functions/lib", f), "utf8")]));
-const packagesOf = (path) => path ? JSON.parse(readFileSync(join(site, "functions", path), "utf8")) : {};   // vendored, as the page fetches them
+const packagesOf = (path) => path ? JSON.parse(readFileSync(join(here, "../examples", path), "utf8")) : {};   // an example's vendored packages (examples/build.mjs)
 const fnsOf = (L, lang) => L.fns.map((f) => ({ ...f, lang, files: { ...packagesOf(f[`${KEY[lang]}Packages`]), ...(f[`${KEY[lang]}Files`] ?? {}), [FILE[lang]]: f[KEY[lang]] } }));
 const expectOf = (L) => EXPECT[L.id] ?? L.expect;   // an example's are in its example.json
 const langsOf = (L) => L.langs ?? ["python", "javascript"];
@@ -58,9 +63,9 @@ for (const lang of ["python", "javascript"]) {
   // The lessons' answers say what they should.
   p.deploy("check-js", fnsOf(LESSONS.find((l) => l.id === "calls"), "javascript"));
   const shop = JSON.parse(text(ask(p, { url: "http://shop.lab.test/?items=apple,pear,mango" })));
-  report(shop.total_pence === 195 && shop.basket.length === 3, "a call's answers come back to the caller", JSON.stringify(shop));
+  report(shop.total_pence === 195 && shop.items.length === 3, "a call's answers come back to the caller", JSON.stringify(shop));
   const r = ask(p, { url: "http://shop.lab.test/?items=apple" });
-  report(r.trace.some((t) => t.kind === "call" && t.to === "prices" && t.status === 200) && r.log.some((l) => l.fn === "prices" && /by shop/.test(l.text)), "a call is traced, and the callee sees its caller", JSON.stringify(r.trace) + JSON.stringify(r.log));
+  report(r.trace.some((t) => t.kind === "call" && t.to === "prices" && t.status === 200), "a call is traced", JSON.stringify(r.trace) + JSON.stringify(r.log));
 
   // call= and db are enforced.
   p.deploy("rules", [
@@ -134,25 +139,38 @@ for (const lang of ["python", "javascript"]) {
       report(text(r) === want || JSON.stringify(JSON.parse(text(r))) === want, `${f === "qj" ? "javascript" : "python"}: the query builder: one where, filters, highest first, a limit; a where an index cannot serve refused`, text(r) + r.log.map((l) => l.text).join("\n"));
     }
   }
-  // What the table, field and automation lessons' answers say, in both languages.
+  {
+    // The callee sees who called (Lab's x-lemmas-caller).
+    p.deploy("caller", [
+      { name: "a", lang: "javascript", calls: ["b"], files: { "app.js": `export default { async fetch() { return call("b", "/"); } };` } },
+      { name: "b", lang: "python", files: { "app.py": "def handle(request):\n    return {'by': request.headers.get('x-lemmas-caller')}\n" } },
+    ]);
+    const by = text(ask(p, { url: "http://a.lab.test/" }));
+    report(by === '{"by":"a"}', "the callee sees its caller", by);
+  }
+  // What the lessons' answers say, in both languages.
   for (const lang of ["python", "javascript"]) {
     const run = (id) => { const L = LESSONS.find((l) => l.id === id); p.deploy(`${id}-${lang}`, fnsOf(L, lang)); return L.tries.map((t) => { const r = ask(p, t); try { r.json = JSON.parse(text(r)); } catch { r.json = null; } return r; }); };
-    const q = run("queries");
-    const c = run("changes");
-    const r = run("rules");
-    const l = run("links");
-    const s = run("totals");
-    const a = run("attachments");
-    const au = run("automations");
-    report(JSON.stringify(q[1].json) === '["Klara and the Sun (2021)","Piranesi (2020)","Earthsea (1968)"]' && JSON.stringify(q[3].json) === '["Klara and the Sun (2021)"]'
-      && c[2].json.fields.Votes === 2 && c[3].json.fields.Owner === "ada" && /ada has it/.test(text(c[4]))
-      && r[1].json.code === "LEMMAS_DUPLICATE" && r[2].json.code === "LEMMAS_RULE" && r[3].json.code === "LEMMAS_RULE" && r[4].json[0].unique === true
-      && l[1].json.fields.Who[0] === "ada" && l[3].json[1].linked.Customer[0].fields.Name === "ada"
-      && JSON.stringify(s[3].json) === '[{"by":{"Item":"cake"},"count":1,"sum":{"Total":4}},{"by":{"Item":"tea"},"count":2,"sum":{"Total":9}}]'
+    const [q, c, cl, r, l, lo, f, a, s, au, li, lb] = ["queries", "changes", "claims", "rules", "links", "lookups", "formulas", "attachments", "totals", "automations", "limits", "lobby"].map(run);
+    const titles = (x) => x.json.map((b) => b.Title).join();
+    report(titles(q[1]) === "Dune,Klara and the Sun" && titles(q[2]) === "Klara and the Sun,Piranesi" && titles(q[3]) === "Klara and the Sun"
+      && c[2].json.fields.Votes === 2 && c[3].json.fields.Done === true && c[3].json.fields.Votes === 2 && c[4].json.deleted === true
+      && cl[1].json.fields.Holder === "Ada" && /taken/.test(text(cl[2]))
+      && r[1].json.code === "LEMMAS_DUPLICATE" && r[2].json.code === "LEMMAS_RULE" && r[3].json.code === "LEMMAS_RULE" && r[4].json.length === 1
+      && l[1].json.code === "LEMMAS_RULE" && l[2].json.length === 1 && l[2].json[0].linked.Customer[0].fields.Name === "Ada"
+      && lo[0].json.fields.CustomerName[0] === "Ada" && lo[2].json[0].fields.CustomerName[0] === "Ada Lovelace"
+      && f[0].json.fields.Total === 6 && f[2].json.length === 1 && f[2].json[0].fields.Item === "tea"
       && text(a[2]).startsWith("<svg") && a[2].headers.some(([k, v]) => k === "content-type" && v === "image/svg+xml")
-      && au.slice(0, 2).every((x) => x.trace.some((t) => t.kind === "automation" && t.status === 204)) && JSON.stringify(au[2].json) === '[{"Text":"Welcome, ada!","To":"ada"},{"Text":"Welcome, grace!","To":"grace"}]',
-      `${lang}: queries, increment and when, field rules, a link and its lookup, a formula and a rollup, an attachment, an automation`,
-      [q, c, r, l, s, a, au].map((g) => g.map((x) => `${x.status} ${text(x).slice(0, 160)}`).join("\n")).join("\n--\n"));
+      && JSON.stringify(s[3].json) === '[{"by":{"Item":"cake"},"count":1,"sum":{"Qty":1}},{"by":{"Item":"tea"},"count":2,"sum":{"Qty":4}}]'
+      && au.slice(0, 2).every((x) => x.trace.some((t) => t.kind === "automation" && t.status === 204)) && JSON.stringify(au[2].json) === '[{"Text":"Welcome, Ada!","To":"Ada"},{"Text":"Welcome, Grace!","To":"Grace"}]'
+      && li[3].status === 429 && li[4].status === 200 && JSON.stringify(lb[3].json) === '{"grace":"here"}',
+      `${lang}: queries, changes, a change with a condition, field rules, a link, a lookup, a formula, an attachment, a rollup, an automation, a limiter for each caller, a room`,
+      [q, c, cl, r, l, lo, f, a, s, au, li, lb].map((g) => g.map((x) => `${x.status} ${text(x).slice(0, 160)}`).join("\n")).join("\n--\n"));
+  }
+  {
+    // The lessons use fixed data: none writes a request's body, or its query, into a table.
+    const unsafe = COURSE.filter((x) => !x.hidden && x.part !== "functions").flatMap((x) => x.fns.flatMap((fn) => ["py", "js"].filter((k) => /request\.(json|query|body|bytes|text|form)|searchParams/.test(fn[k])).map((k) => `${x.id} (${k})`)));
+    report(unsafe.length === 0 && COURSE.filter((x) => !x.hidden).every((x) => PARTS.some((p) => p.id === x.part) && x.tries.every((t) => t.say)), "the table and singleton lessons use fixed data; every lesson has a part, and every request says what it does", unsafe.join(", "));
   }
   {
     // An automation's function must have the database on its line; a
@@ -336,17 +354,35 @@ for (const lang of ["python", "javascript"]) {
   }
 }
 {
-  // Each language lists its own examples; switching language on a blog opens the other blog.
+  // The course's parts: each lists its own lessons; Next goes on to the next part; a lesson's
+  // text shows the chosen language's words; a link to a lesson opens it by its id.
   const at = (id) => VISIBLE.findIndex((l) => l.id === id);
   const listed = () => page.locator("#lessons li").allTextContents();
-  await page.evaluate((k) => window.__fn.open("python", k), at("ex-blog-flask"));
-  const py = await listed();
+  await page.evaluate((k) => window.__fn.open("python", k), at("calls"));
+  const fns = await listed(), where = await page.textContent("#lesson-n"), hash = await page.evaluate(() => location.hash);
+  await page.click("#next");
+  const tables = await listed(), opened = await page.textContent("#lesson-title");
+  await page.click('.parts button[data-part="singletons"]');
+  const singles = await listed();
+  await page.click("#toggle-lessons");
+  const open = await page.locator("#lessons").isVisible();
+  await page.click("#lessons li:nth-child(2) button");
+  const picked = await page.textContent("#lesson-title"), closed = !(await page.locator("#lessons").isVisible());
+  const pyText = await page.locator("#lesson-text").innerText();
   await page.click('.langs button[data-lang="javascript"]');
-  const js = await listed(), switched = await page.evaluate(() => location.hash);
-  await page.evaluate((k) => window.__fn.open("python", k, false), at("ex-blog-hono"));
-  const linked = await page.evaluate(() => location.hash);
-  report(py.includes("Blog on Flask") && !py.includes("Blog on Hono") && js.includes("Blog on Hono") && !js.includes("Blog on Flask") && py.includes("Paste bin") && js.includes("Paste bin") && switched === "#javascript/ex-blog-hono" && linked === "#javascript/ex-blog-hono",
-    "each language lists its own examples; switching language on a blog opens the other blog", JSON.stringify({ py, js, switched, linked }));
+  const jsText = await page.locator("#lesson-text").innerText();
+  await page.goto(`${base}/functions/#tables`);
+  await page.waitForFunction(() => window.__fn?.editor, null, { timeout: 30_000 });
+  const linked = [await page.textContent("#lesson-title"), await page.evaluate(() => window.__fn.lang)];
+  await page.evaluate(() => window.__fn.ready());
+  report(fns.join() === "A function,Routes and status codes,Methods and JSON bodies,Calling another function" && /Functions · lesson 4 of 4/.test(where) && hash === "#python/calls"
+    && opened === "Records" && tables.length === 11 && singles.length === 5 && open && picked === "Rate limits" && closed
+    && /per_second/.test(pyText) && !/perSecond/.test(pyText) && /perSecond/.test(jsText) && !/per_second/.test(jsText) && linked.join() === "Records,javascript",
+    "the course's parts list their own lessons; Next goes on to the next part; the text is the chosen language's; a link opens a lesson by its id", JSON.stringify({ fns, where, hash, opened, tables, singles, open, picked, closed, linked }));
+  // A pressed request shows its status beside it.
+  await page.evaluate((k) => window.__fn.open("python", k), at("routes"));
+  await tryAt(2);
+  report(await page.textContent("#tries li:nth-child(3) .got") === "404", "a pressed request shows its status", await page.textContent("#tries li:nth-child(3) .got"));
 }
 {
   await page.evaluate(() => window.__fn.open("python", 0));
@@ -361,9 +397,9 @@ for (const lang of ["python", "javascript"]) {
 }
 {
   // A POST typed into the bar, then the counter kept across a reload.
-  await page.evaluate(() => window.__fn.open("javascript", 1));
+  await page.evaluate((k) => window.__fn.open("javascript", k), VISIBLE.findIndex((l) => l.id === "bodies"));
   await page.selectOption(".br-m", "POST");
-  await page.fill(".br-url input", "http://books.lab.test/books");
+  await page.fill(".br-url input", "http://books.lab.test/");
   await page.fill(".br-body textarea", `{"title": "Typed"}`);
   const n = await page.evaluate(() => window.__fn.done);
   await page.click(".br-go");
@@ -386,7 +422,7 @@ for (const lang of ["python", "javascript"]) {
   await page.waitForFunction(() => window.__fn?.editor, null, { timeout: 30_000 });
   await page.evaluate(() => window.__fn.ready());
   await tryAt(0);
-  report((await frame().locator("pre.raw").textContent()).includes('"score": 10'), "a singleton's state is kept across a reload", await frame().locator("pre.raw").textContent());
+  report((await frame().locator("pre.raw").textContent()).includes('"score": 3'), "a singleton's state is kept across a reload", await frame().locator("pre.raw").textContent());
 }
 {
   // An edit runs, and is kept; an endless loop is stopped.

@@ -1,34 +1,58 @@
-# Functions, tables and singletons
+# Lab functions: a course in three parts
 
 **Live:** <https://crunchy000.github.io/Training/functions/>
 
 A course on Lab's functions platform (Lab's `core/CAPABI.md`: "Calls
-between functions", "Databases"; `core/DOCSTORE.md`), simulated in the browser. Short
-lessons, one idea each, every one a single function of 10 to 25 lines
-in Python and in JavaScript, with three to five requests to try:
+between functions", "Databases"; `core/DOCSTORE.md`), simulated in the
+browser. It is in three parts, each a short course of its own, so that
+nobody meets twenty lessons at once:
 
-1. A function: `handle(request)` / `fetch(request, env, ctx)`
-2. Routes, methods and status codes
-3. Calling another function: `call(...)` and `call=` on the tenant line
-4. Tables: records (`create`, `find`, `all`)
-5. Tables: queries (`where`, `filter`, `order`, `limit`)
-6. Tables: changing records (`update`, `increment`, `when`)
-7. Fields: rules (a type, required, unique)
-8. Fields: links and lookups
-9. Fields: formulas and totals (a rollup)
-10. Fields: attachments
-11. Singletons: counters and sequences
-12. Singletons: rate limits
-13. Singletons: state (`apply` with `when`)
-14. Singletons: rooms
-15. Singletons: locks
-16. Automations: a function's `automation(event)` run for each new record
+**Functions** (<https://crunchy000.github.io/Training/functions/>)
 
-After them come the **example apps** (`../examples/`, built into
-`examples.js` by `../examples/build.mjs`): each a small app with a
-walkthrough, run here as a lesson. Each language lists its own: the
-examples in both, and the blogs in theirs (Flask under Python, Hono under
-JavaScript). Switching language on a blog opens the other one.
+1. A function: `handle(request)` / `fetch(request)`
+2. Routes and status codes
+3. Methods and JSON bodies
+4. Calling another function: `call(...)` and `call=` on the tenant line
+
+**Tables** (<https://crunchy000.github.io/Training/functions/#tables>)
+
+1. Records (`create`, `all`, `find`)
+2. Queries (`where`, `filter`, `order`, `limit`)
+3. Changing records (`update`, `increment`, `delete`)
+4. Change it only if (`update` with `when`)
+5. Field rules (a type, required, unique)
+6. Links
+7. Lookups
+8. Formulas
+9. Attachments
+10. Totals (a rollup)
+11. Automations: a function's `automation(event)` run for each new record
+
+**Singletons** (<https://crunchy000.github.io/Training/functions/#singletons>)
+
+1. Counters and sequences
+2. Rate limits
+3. Your own state (`apply` with `when`)
+4. Rooms
+5. Locks
+
+How the lessons are written (`lessons.js`):
+
+* One idea each, in plain words, with one function of about 10 to 30
+  lines (the calls lesson has two).
+* Each request to try says what it does ("Ada books it", "Grace tries to
+  book it: 409"), and shows its status once pressed.
+* The text shows the chosen language's names only (an element with class
+  `py` or `js` in a lesson's text).
+* **Fixed data.** The table and singleton lessons write values that are
+  in the code, never what a request sends: passing a request's body to
+  `create` lets a caller set any field, so the lessons don't show it
+  (`test.mjs` checks that none reads a body or a query). Reading a body
+  and checking it is the functions part's third lesson.
+
+The **example apps** (`../examples/`) are no longer on the page: they are
+read on GitHub, each with a walkthrough. `test.mjs` still runs them on
+the simulated platform, from `../examples/examples.js`.
 
 Tables, singletons and automations follow Lab main (e1a7af0, after PR
 503) (`core/DOCSTORE.md`, "The API", "Field rules", "Links", "Formula
