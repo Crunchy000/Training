@@ -9,11 +9,11 @@
 // the runtime at /lab. What the function asks of the platform it writes
 // to a device file and reads the answer back from it, synchronously:
 //
-//   /dev/lab/db       the db link: tables' and singletons' REST calls (lab_db / env.TABLES)
+//   /dev/lab/db       the db link: tables' and singletons' REST calls (lemmas_db / env.TABLES)
 //   /dev/lab/call     an HTTP request for another function (call())
 //   /dev/lab/fetch    an outgoing request (fetch()): the course's internet
 //                     is the tenant's own functions, at http://NAME.lab.test/
-//   /dev/lab/obj      an object call (env.OBJECTS / lab_objects): the
+//   /dev/lab/obj      an object call (env.OBJECTS / lemmas_objects): the
 //                     tenant's object storage, kept as the store's bucket is
 //   /dev/lab/respond  the function's response
 //
@@ -168,10 +168,10 @@ export function makePlatform({ programs, lib, saved = {} }) {
     const stdin = enc.encode(JSON.stringify({ method: req.method, path: req.path, headers: req.headers, body: b64(req.body), url: req.url }));
     const py = fn.lang === "python";
     const argv = py ? ["python", "-S", "/lab/run.py"] : ["qjs", "--std", "/lab/run.js"];
-    // Its environment (env= on its line): `vars`, named in LAB_VARS for JS's env.
+    // Its environment (env= on its line): `vars`, named in LEMMAS_VARS for JS's env.
     const vars = Object.entries(fn.vars ?? {}).map(([k, v]) => `${k}=${v}`);
-    if (vars.length) vars.push(`LAB_VARS=${Object.keys(fn.vars).join(",")}`);
-    const w = new WASI(argv, ["HOME=/tmp", "PYTHONDONTWRITEBYTECODE=1", `LAB_FUNCTION=${fn.name}`, ...vars], [new OpenFile(new File(stdin)), new ConsoleStdout(out), new ConsoleStdout(err), new PreopenDirectory("/", root)], { debug: false });
+    if (vars.length) vars.push(`LEMMAS_VARS=${Object.keys(fn.vars).join(",")}`);
+    const w = new WASI(argv, ["HOME=/tmp", "PYTHONDONTWRITEBYTECODE=1", `LEMMAS_FUNCTION=${fn.name}`, ...vars], [new OpenFile(new File(stdin)), new ConsoleStdout(out), new ConsoleStdout(err), new PreopenDirectory("/", root)], { debug: false });
     let code;
     try {
       const inst = new WebAssembly.Instance(py ? programs.python : programs.qjs, { wasi_snapshot_preview1: w.wasiImport });
@@ -192,39 +192,89 @@ export function makePlatform({ programs, lib, saved = {} }) {
   }
 
   // /dev/lab/db: the db link. Lab's db task takes REST calls on it:
-  // tables of records and singletons (restCall).
+  // tables of records, attachments and singletons (restCall), and
+  // automations and their events.
   function dbDevice(fn, bytes, counts, ctx) {
     const t0 = performance.now();
     let m;
-    try { m = parseWire(bytes); } catch (e) { return jsonAnswer({ error: e.message, kind: "refused", code: "LAB_BAD_REQUEST" }, 400); }
+    try { m = parseWire(bytes); } catch (e) { return jsonAnswer({ error: e.message, kind: "refused", code: "LEMMAS_BAD_REQUEST" }, 400); }
     const [method, target = ""] = m.line.split(" ");
-    if (target.startsWith("/v0/") || target.startsWith("/singleton/")) return restCall(fn, databasesOf(fn), method, target, m.body, counts, ctx, t0);
-    const error = "a request is /v0/BASE/TABLE (tables of records) or /singleton/BASE/KIND/NAME";
+    if (/^\/(v0|singleton|attachments|automations|events)\//.test(target)) return restCall(fn, databasesOf(fn), method, target, m.body, counts, ctx, t0);
+    const error = "a request is /v0/BASE/TABLE[/RECORD] (tables of records), /v0/BASE/batch, /singleton/BASE/KIND/NAME or /automations/BASE[/NAME]";
     ctx.trace.push({ fn: fn.name, kind: "rest", db: "?", what: `${method} ${target}`, error });
-    return jsonAnswer({ error, kind: "refused", code: "LAB_BAD_REQUEST" }, 400);
+    return jsonAnswer({ error, kind: "refused", code: "LEMMAS_BAD_REQUEST" }, 400);
   }
 
-  // The db link's REST calls (Lab PR 402): tables of records,
-  // /v0/BASE/TABLE[/RECORD] and /v0/BASE/batch, and singletons,
-  // /singleton/BASE/KIND/NAME. BASE is _ for the function's own database
-  // (its line's first), else a name its line gives it.
+  // The tenant's functions as Lab's registry lists them, and each of the
+  // page's database keys as Lab's (a function's own: its name; the
+  // tenant's: 0.NAME), for the db task's check of an automation's
+  // function (its line must give it the database).
+  function registry() {
+    const lines = [], keys = {};
+    for (const f of fns.values()) {
+      if (tails.has(f.name)) continue;
+      lines.push([f.name, "tenant=0", ...(f.db ? ["db"] : []), ...(f.databases?.length ? [`db=${f.databases.join(",")}`] : [])].join(" "));
+      for (const [label, key] of databasesOf(f)) keys[key] = key.includes("/fn/") ? label : `0.${label}`;
+    }
+    return { lines: lines.join("\n"), keys };
+  }
+
+  // The db link's REST calls (Lab PR 402 and since): tables of records,
+  // /v0/BASE/TABLE[/RECORD] and /v0/BASE/batch, attachments,
+  // /attachments/BASE/ID, singletons, /singleton/BASE/KIND/NAME, and
+  // automations, /automations/BASE[/NAME] and /events/BASE/ID. BASE is _
+  // for the function's own database (its line's first), else a name its
+  // line gives it. The answer is the db task's, as it sends it.
   function restCall(fn, mine, method, target, body, counts, ctx, t0) {
     const seg = target.split("?")[0].split("/")[2] ?? "";
     let base;
     try { base = decodeURIComponent(seg); } catch { base = seg; }
     const what = `${method} ${target}`;
-    const text = dec.decode(body);
-    const refuse = (error) => { ctx.trace.push({ fn: fn.name, kind: "rest", db: base, what, body: text, error }); return jsonAnswer({ error, kind: "refused" }, 403); };
+    const binary = /\/uploadAttachment(\?|$)/.test(target);
+    const text = binary ? `(${body.length} bytes)` : dec.decode(body);
+    const refuse = (error) => { ctx.trace.push({ fn: fn.name, kind: "rest", db: base, what, body: text, error }); return jsonAnswer({ error, kind: "refused", code: "LEMMAS_NO_DATABASE" }, 403); };
     if (!mine.length) return refuse("this function has no database (no db on its tenant's line, or no db task)");
     if (++counts.db > LIMITS.dbCalls) return refuse(`too many database calls: this request has made all it may (${LIMITS.dbCalls})`);
     const found = base === "_" ? mine[0] : mine.find(([n]) => n === base);
     if (!found) return refuse(`${base} is not a database this function has (db=NAME on its tenant's line)`);
     if (!store) return refuse("tables are not on this platform");
     const [label, key] = found;
-    const r = store.call({ op: "rest", db: key, method, target, body: text });
-    if (r.status === 200 && !(method === "GET" || target.endsWith("/listRecords"))) ctx.dirty.add(STORE);
-    ctx.trace.push({ fn: fn.name, kind: "rest", db: label, own: key.includes("/fn/"), what, body: text, status: r.status, error: r.status === 200 ? undefined : r.body?.error, answer: r.status === 200 ? r.body : undefined, ms: Math.round(performance.now() - t0) });
-    return jsonAnswer(r.body ?? { error: r.error, kind: "sql", code: r.code }, r.status ?? 400);
+    const reg = /^\/automations\//.test(target) ? registry() : null;
+    const r = store.call({ op: "rest", db: key, method, target, ...(binary ? { body64: b64(body) } : { body: text }), by: `fn:${fn.name}`, ...(reg ? { lines: reg.lines, key: reg.keys[key] } : {}) });
+    const reads = method === "GET" || /\/(listRecords|totals)$/.test(target.split("?")[0]) || target.startsWith("/events/");
+    if (r.status === 200 && !reads) ctx.dirty.add(STORE);
+    const file = r.status === 200 && r.body && typeof r.body.file === "string" && typeof r.body.type === "string";
+    ctx.trace.push({ fn: fn.name, kind: "rest", db: label, own: key.includes("/fn/"), what, body: text, status: r.status, error: r.status === 200 ? undefined : r.body?.error, answer: r.status === 200 ? (file ? { type: r.body.type, bytes: atob(r.body.file).length } : r.body) : undefined, ms: Math.round(performance.now() - t0) });
+    return r.wire ? unb64(r.wire) : jsonAnswer(r.body ?? { error: r.error, kind: "refused", code: r.code }, r.status ?? 400);
+  }
+
+  // The automations' events (Lab's db task's auto_task and send): those
+  // the request's writes made, and what a sweep finds due (schedules,
+  // alarms, tries again), each sent to its function as a request through
+  // the gateway, as a visitor's would be. How the function answered
+  // (2xx: done; 408, 429, 5xx: again later; else given up) goes back to
+  // the store. An event's function may write records that make more
+  // events: those go in the next round, up to 8.
+  function deliverEvents(ctx) {
+    if (!store) return;
+    for (let round = 0; round < 8; round++) {
+      const reg = registry();
+      const { jobs = [] } = store.call({ op: "jobs", lines: reg.lines, keys: reg.keys });
+      if (!jobs.length) return;
+      ctx.dirty.add(STORE);
+      for (const j of jobs) {
+        const f = fns.get(j.function);
+        if (j.refused || !f) { ctx.trace.push({ fn: j.function, kind: "automation", automation: j.automation, event: j.id, error: j.refused ?? `no function ${j.function}` }); continue; }
+        const m = parseWire(unb64(j.request));
+        const [method, path] = m.line.split(" ");
+        const t0 = performance.now(), at = ctx.trace.length;
+        ctx.trace.push(null);
+        const r = run(f, { method, path, url: `http://${f.name}.lab.test${path}`, headers: [["host", `${f.name}.lab.test`], ...m.headers.filter(([k]) => k !== "host" && k !== "connection")], body: m.body }, ctx);
+        const ms = Math.round(performance.now() - t0);
+        ctx.trace[at] = { fn: f.name, kind: "automation", automation: j.automation, event: j.id, method, path, status: r.status, ms };
+        store.call({ op: "finish", id: j.id, status: r.status, ms });
+      }
+    }
   }
 
   // /dev/lab/fetch: "METHOD URL HTTP/1.1", headers, body, as Lab's egress
@@ -308,7 +358,7 @@ export function makePlatform({ programs, lib, saved = {} }) {
   }
 
   // A tailed function's log, posted to its tail after each request, as
-  // Lab's tail task posts a batch: POST /tail, X-Lab-Tail: the function,
+  // Lab's tail task posts a batch: POST /tail, X-Lemmas-Tail: the function,
   // its lines grouped by run (core/README.md, "Tail functions"). On Lab a
   // batch goes once its first line has waited flush_ms (1 s), or 64 KiB.
   function deliverTails(ctx) {
@@ -321,7 +371,7 @@ export function makePlatform({ programs, lib, saved = {} }) {
       const body = enc.encode(JSON.stringify({ function: name, dropped_lines: 0, lost_bytes: 0, events }));
       const t0 = performance.now(), at = ctx.trace.length;
       ctx.trace.push(null);
-      const r = run(tail, { method: "POST", path: "/tail", url: `http://${tail.name}.lab.test/tail`, headers: [["host", `${tail.name}.lab.test`], ["content-type", "application/json"], ["x-lab-tail", name], ["content-length", String(body.length)]], body }, ctx);
+      const r = run(tail, { method: "POST", path: "/tail", url: `http://${tail.name}.lab.test/tail`, headers: [["host", `${tail.name}.lab.test`], ["content-type", "application/json"], ["x-lemmas-tail", name], ["content-length", String(body.length)]], body }, ctx);
       ctx.trace[at] = { fn: name, kind: "tail", to: tail.name, method: "POST", path: "/tail", status: r.status, ms: Math.round(performance.now() - t0), note: `${events.reduce((a, e) => a + e.logs.length, 0)} lines` };
     }
   }
@@ -344,7 +394,7 @@ export function makePlatform({ programs, lib, saved = {} }) {
     const at = ctx.trace.length;
     ctx.trace.push(null);
     ctx.depth++;
-    const r = run(callee, { method, path: u.pathname + u.search, url: `http://${name}.lab.test${u.pathname}${u.search}`, headers: m.headers.filter(([k]) => k !== "content-length").concat([["x-lab-caller", fn.name]]), body: m.body }, ctx);
+    const r = run(callee, { method, path: u.pathname + u.search, url: `http://${name}.lab.test${u.pathname}${u.search}`, headers: m.headers.filter(([k]) => k !== "content-length").concat([["x-lemmas-caller", fn.name]]), body: m.body }, ctx);
     ctx.depth--;
     ctx.trace[at] = { fn: fn.name, kind: "call", to: name, method, path: u.pathname + u.search, status: r.status, ms: r.ms };
     return wireResponse(r.status, r.headers, r.body);
@@ -386,6 +436,7 @@ export function makePlatform({ programs, lib, saved = {} }) {
         u.username = ""; u.password = "";
         r = run(fn, { method: method.toUpperCase(), path: u.pathname + u.search, url: u.href, headers: [["host", u.host], ...hs, ...(body.length ? [["content-length", String(body.length)]] : [])], body }, ctx);
       }
+      deliverEvents(ctx);
       if (ctx.runs.length) deliverTails(ctx);
       const save = {};
       if (ctx.dirty.has(STORE)) save[STORE] = store.dump();

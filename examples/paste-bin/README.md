@@ -26,7 +26,7 @@ each object call.
 
 - `env.OBJECTS`, the tenant's object storage, in the shape of a Cloudflare
   R2 binding: `put`, `get`, `head`, `delete` and `list`. In Python it's
-  the module `lab_objects`, also reachable as `env.OBJECTS`.
+  the module `lemmas_objects`, also reachable as `env.OBJECTS`.
 - A **conditional put**: `onlyIf: {etagDoesNotMatch: "*"}` (Python:
   `if_none_match="*"`) writes only if there's no object at that key yet.
 - `obj=N` on the tenant line: how many object calls each request may make.
@@ -100,7 +100,7 @@ them up.
    paste tenant=20 key=KEY code=/app db obj=20 jsrt paste
    ```
 
-2. **Deploy** this folder: `lab --deploy http://DEPLOY-SERVICE:8090 --key
+2. **Deploy** this folder: `lemmas --deploy http://DEPLOY-SERVICE:8090 --key
    paste.key --as paste deploy .`
 
 3. **Try it:**
@@ -114,7 +114,7 @@ them up.
    curl -s -X DELETE "$P/q3ZpT0aX?token=..."
    ```
 
-4. **Look at the index** from outside: `lab db records fn:paste Pastes
+4. **Look at the index** from outside: `lemmas db records fn:paste Pastes
    --sort -Created --fields Paste,Title,Size`.
 
 ## Exercises

@@ -22,7 +22,7 @@ use core::ops::Bound;
 use crate::mem::Mem;
 use crate::prelude::*;
 use crate::sst::*;
-use crate::store::{par_map, retry, Env, PutErr};
+use crate::store::{checked, par_map, retry, Env, PutErr};
 use crate::{sha256, Error};
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -35,7 +35,9 @@ pub struct Manifest {
     pub levels: Vec<Vec<RunInfo>>,
 }
 
-const MAGIC: &[u8; 8] = b"DOCSTM1\n";
+/// A manifest that names each run's meta sum; one of before (`M1`) names none.
+const MAGIC: &[u8; 8] = b"DOCSTM2\n";
+const MAGIC_V1: &[u8; 8] = b"DOCSTM1\n";
 
 impl Manifest {
     pub fn encode(&self) -> Vec<u8> {
@@ -53,6 +55,7 @@ impl Manifest {
                 }
                 put_bytes(&mut o, &r.min_key);
                 put_bytes(&mut o, &r.max_key);
+                put_bytes(&mut o, r.meta_sum.as_ref().map_or(&[][..], |s| &s[..]));
             }
         }
         let h = sha256(&[&o]);
@@ -61,9 +64,10 @@ impl Manifest {
     }
 
     pub fn decode(b: &[u8]) -> Option<Manifest> {
-        if b.len() < 8 + 16 + 32 + 32 || &b[..8] != MAGIC {
+        if b.len() < 8 + 16 + 32 + 32 || (&b[..8] != MAGIC && &b[..8] != MAGIC_V1) {
             return None;
         }
+        let v2 = &b[..8] == MAGIC;
         let (body, h) = b.split_at(b.len() - 32);
         if sha256(&[body]).as_slice() != h {
             return None;
@@ -96,7 +100,14 @@ impl Manifest {
                 }
                 let min_key = get_bytes(body, &mut p)?.to_vec();
                 let max_key = get_bytes(body, &mut p)?.to_vec();
-                l.push(RunInfo { id, size: v[0], meta_off: v[1], meta_len: v[2], entries: v[3], max_seq: v[4], min_key, max_key });
+                let meta_sum = match v2 {
+                    false => None,
+                    true => match get_bytes(body, &mut p)? {
+                        [] => None,
+                        s => Some(<[u8; 32]>::try_from(s).ok()?),
+                    },
+                };
+                l.push(RunInfo { id, size: v[0], meta_off: v[1], meta_len: v[2], entries: v[3], max_seq: v[4], min_key, max_key, meta_sum });
             }
             levels.push(l);
         }
@@ -209,8 +220,8 @@ impl<E: Env> Tree<E> {
         let prefix = self.key("manifest/");
         let names = retry(env, || env.list(&prefix)).await?;
         for name in names.iter().rev() {
-            if let Some(b) = retry(env, || env.get(name)).await? {
-                return Manifest::decode(&b).ok_or_else(|| Error::Corrupt(format!("manifest {name}")));
+            if let Some(m) = checked(env, || format!("manifest {name}"), || env.get(name), Manifest::decode).await? {
+                return Ok(m);
             }
         }
         Ok(Manifest::default())
@@ -224,8 +235,8 @@ impl<E: Env> Tree<E> {
         let mut n = m.number + 1;
         loop {
             let key = self.key(&format!("manifest/{}", seq_name(n)));
-            let Some(b) = retry(env, || env.get(&key)).await? else { break };
-            found = Some(Manifest::decode(&b).ok_or_else(|| Error::Corrupt(format!("manifest {n}")))?);
+            let Some(m) = checked(env, || format!("manifest {n}"), || env.get(&key), Manifest::decode).await? else { break };
+            found = Some(m);
             n += 1;
         }
         Ok(found)
@@ -237,8 +248,16 @@ impl<E: Env> Tree<E> {
         }
         let env = &*self.env;
         let key = self.key(&r.id);
-        let b = retry(env, || env.get_range(&key, r.meta_off, r.meta_len)).await?.ok_or(Error::Conflict)?;
-        let m = Arc::new(RunMeta::decode(&b).ok_or_else(|| Error::Corrupt(format!("run meta {}", r.id)))?);
+        let m = checked(env, || format!("run meta {}", r.id), || env.get_range(&key, r.meta_off, r.meta_len), |b| {
+            if r.check_meta(b) {
+                RunMeta::decode(b)
+            } else {
+                None
+            }
+        })
+        .await?
+        .ok_or(Error::Conflict)?;
+        let m = Arc::new(m);
         self.metas.borrow_mut().insert(r.id.clone(), m.clone());
         Ok(m)
     }
@@ -281,10 +300,13 @@ impl<E: Env> Tree<E> {
         };
         let env = &*self.env;
         let key = self.key(&r.id);
-        let raw = retry(env, || env.get_range(&key, off, len as u64)).await?.ok_or(Error::Conflict)?;
+        let what = || format!("block {} of {}", i, r.id);
+        let entries = checked(env, what, || env.get_range(&key, off, len as u64), |raw| if m.check_block(i, raw) { decode_entries(raw) } else { None })
+            .await?
+            .ok_or(Error::Conflict)?;
         self.stats.borrow_mut().blocks_fetched += 1;
-        let entries = Arc::new(decode_entries(&raw).ok_or_else(|| Error::Corrupt(format!("block {} of {}", i, r.id)))?);
-        self.cache.insert(&id, i as u32, entries.clone(), raw.len() + entries.len() * 48);
+        let entries = Arc::new(entries);
+        self.cache.insert(&id, i as u32, entries.clone(), len as usize + entries.len() * 48);
         Ok(entries)
     }
 
@@ -388,7 +410,25 @@ impl<E: Env> Tree<E> {
                 sources.push(Source::Run(RunCursor { run: r.clone(), meta: m, first: start, blk: start, pos: 0, cur: None, ahead: ahead.clamp(1, 16) }));
             }
         }
-        Ok(Scan { tree: self, view: v.clone(), lo: lo.to_vec(), hi: hi.to_vec(), sources, heads: Vec::new(), started: false })
+        Ok(Scan { tree: self, view: v.clone(), lo: lo.to_vec(), hi: hi.to_vec(), sources, heads: Vec::new(), started: false, rev: false })
+    }
+
+    /// `scan` from the highest key down: the entries with lo <= key < hi
+    /// in the reverse of key order.
+    pub async fn scan_rev<'a>(&'a self, v: &View, lo: &[u8], hi: &[u8], ahead: usize) -> Result<Scan<'a, E>, Error> {
+        let mut sources = vec![Source::Mem(MemSource { buf: Vec::new(), pos: 0, after: None, done: false })];
+        for l in v.manifest.levels.iter() {
+            for r in l {
+                if r.max_key.as_slice() < lo || r.min_key.as_slice() >= hi {
+                    continue;
+                }
+                let m = self.meta(r).await?;
+                // The last block that begins below `hi`.
+                let Some(start) = m.blocks.partition_point(|b| b.0.as_slice() < hi).checked_sub(1) else { continue };
+                sources.push(Source::Run(RunCursor { run: r.clone(), meta: m, first: start, blk: start, pos: 0, cur: None, ahead: ahead.clamp(1, 16) }));
+            }
+        }
+        Ok(Scan { tree: self, view: v.clone(), lo: lo.to_vec(), hi: hi.to_vec(), sources, heads: Vec::new(), started: false, rev: true })
     }
 
     fn new_run_id(&self) -> String {
@@ -415,7 +455,7 @@ impl<E: Env> Tree<E> {
         {
             let mut metas = self.metas.borrow_mut();
             for (_, i, m) in &bodies {
-                metas.insert(i.id.clone(), Arc::new(RunMeta { blocks: m.blocks.clone(), bloom: m.bloom.clone(), tenants: m.tenants.clone() }));
+                metas.insert(i.id.clone(), Arc::new(RunMeta { blocks: m.blocks.clone(), bloom: m.bloom.clone(), tenants: m.tenants.clone(), sums: m.sums.clone() }));
             }
         }
         let items: Vec<(String, Vec<u8>)> = bodies.into_iter().map(|(body, i, _)| (i.id, body)).collect();
@@ -442,7 +482,10 @@ impl<E: Env> Tree<E> {
                 Ok(()) => return Ok(true),
                 Err(PutErr::Exists) => {
                     // Ours, from a put whose answer was lost? Then it stored.
-                    let got = retry(env, || env.get(&key)).await?;
+                    // Read until it checks out: one damaged on the way and
+                    // taken for another node's would have our runs, which
+                    // it names, deleted.
+                    let got = checked(env, || format!("manifest {}", m.number), || env.get(&key), |b| Manifest::decode(b).map(|_| b.to_vec())).await?;
                     if got.as_deref() == Some(body.as_slice()) {
                         return Ok(true);
                     }
@@ -519,28 +562,24 @@ impl<E: Env> Tree<E> {
         let Some((out_level, upper, lower)) = plan else { return Ok(None) };
         let bottom = out_level + 1 >= cur.levels.len() || cur.levels[out_level + 1..].iter().all(|l| l.is_empty());
 
-        // Read every input whole (one GET each) and merge, newest first.
+        // Read every input whole (one GET each), each block checked
+        // against the run's meta (a run that does not check out is read
+        // again, and never merged), and merge, newest first.
         let inputs: Vec<RunInfo> = upper.iter().chain(lower.iter()).cloned().collect();
         let env = &*self.env;
-        let bodies = par_map(&inputs, 8, |i| {
+        let mut metas = Vec::new();
+        for r in &inputs {
+            metas.push(self.meta(r).await?);
+        }
+        let metas = &metas;
+        let lists = par_map(&inputs, 8, |i| {
             let r = &inputs[i];
             async move {
                 let key = self.key(&r.id);
-                retry(env, || env.get(&key)).await?.ok_or(Error::Conflict)
+                checked(env, || format!("run {}", r.id), || env.get(&key), |b| run_entries(r, &metas[i], b)).await?.ok_or(Error::Conflict)
             }
         })
         .await?;
-        let mut lists = Vec::new();
-        for (r, b) in inputs.iter().zip(&bodies) {
-            let m = self.meta(r).await?;
-            let mut v = Vec::with_capacity((r.entries as usize).min(1 << 20));
-            for (_, off, len) in &m.blocks {
-                let blk = b.get(*off as usize..*off as usize + *len as usize).ok_or_else(|| Error::Corrupt(r.id.clone()))?;
-                v.extend(decode_entries(blk).ok_or_else(|| Error::Corrupt(r.id.clone()))?);
-            }
-            lists.push(v);
-        }
-        drop(bodies);
         let in_bytes: u64 = inputs.iter().map(|r| r.size).sum();
         let merged = merge_lists(lists).filter(move |(_, _, v)| !(bottom && v.is_none()));
         let outs = self.write_runs(merged, self.opts.run_bytes).await?;
@@ -651,10 +690,17 @@ pub struct Scan<'a, E: Env> {
     sources: Vec<Source>,
     heads: Vec<Option<(Vec<u8>, u64, Val)>>,
     started: bool,
+    /// From the highest key down (`Tree::scan_rev`): a run's `blk` then
+    /// counts down (past 0 it wraps, which is past the end), and `pos`
+    /// is how many of the block's entries are still to come.
+    rev: bool,
 }
 
 impl<'a, E: Env> Scan<'a, E> {
     async fn advance(&mut self, i: usize) -> Result<Option<(Vec<u8>, u64, Val)>, Error> {
+        if self.rev {
+            return self.advance_rev(i).await;
+        }
         let tree = self.tree;
         match &mut self.sources[i] {
             Source::Mem(m) => loop {
@@ -720,6 +766,74 @@ impl<'a, E: Env> Scan<'a, E> {
         }
     }
 
+    /// `advance`, of a scan from the highest key down.
+    async fn advance_rev(&mut self, i: usize) -> Result<Option<(Vec<u8>, u64, Val)>, Error> {
+        let tree = self.tree;
+        // May block `b` of a run hold a key at or past `lo`? (Its keys
+        // are below the next block's first.)
+        let reaches = |meta: &RunMeta, b: usize, lo: &[u8]| meta.blocks.get(b + 1).is_none_or(|next| next.0.as_slice() > lo);
+        match &mut self.sources[i] {
+            Source::Mem(m) => loop {
+                if m.pos < m.buf.len() {
+                    m.pos += 1;
+                    return Ok(Some(m.buf[m.pos - 1].clone()));
+                }
+                if m.done {
+                    return Ok(None);
+                }
+                let end = m.after.as_deref().unwrap_or(self.hi.as_slice());
+                m.buf = self.view.mem.range_rev(&self.lo, end, 256);
+                m.pos = 0;
+                m.done = m.buf.len() < 256;
+                m.after = m.buf.last().map(|e| e.0.clone());
+                if m.buf.is_empty() {
+                    return Ok(None);
+                }
+            },
+            Source::Run(c) => loop {
+                if c.blk >= c.meta.blocks.len() {
+                    return Ok(None);
+                }
+                if c.cur.is_none() {
+                    if !reaches(&c.meta, c.blk, &self.lo) {
+                        c.blk = usize::MAX;
+                        return Ok(None);
+                    }
+                    if !tree.cached(&c.run, c.blk) {
+                        // Read ahead, as forwards: the few blocks before
+                        // this one that are in the range, at once.
+                        let mut want = Vec::new();
+                        for b in (c.blk.saturating_sub(c.ahead - 1)..=c.blk).rev() {
+                            if !reaches(&c.meta, b, &self.lo) {
+                                break;
+                            }
+                            want.push(b);
+                        }
+                        let (run, meta) = (&c.run, &c.meta);
+                        let want = &want;
+                        par_map(want, tree.opts.fetch_parallel, |i| async move { tree.block(run, meta, want[i]).await.map(|_| ()) }).await?;
+                        c.ahead = (c.ahead * 2).min(16);
+                    }
+                    let blk = tree.block(&c.run, &c.meta, c.blk).await?;
+                    c.pos = if c.blk == c.first { blk.partition_point(|e| e.key.as_slice() < self.hi.as_slice()) } else { blk.len() };
+                    c.cur = Some(blk);
+                }
+                let Some(blk) = c.cur.as_ref() else { continue };
+                if c.pos > 0 {
+                    c.pos -= 1;
+                    let e = &blk[c.pos];
+                    if e.key.as_slice() < self.lo.as_slice() {
+                        c.blk = usize::MAX;
+                        return Ok(None);
+                    }
+                    return Ok(Some((e.key.clone(), e.seq, e.val.clone())));
+                }
+                c.cur = None;
+                c.blk = c.blk.wrapping_sub(1);
+            },
+        }
+    }
+
     /// The next (key, seq, value-or-tombstone).
     pub async fn next_entry(&mut self) -> Result<Option<(Vec<u8>, u64, Val)>, Error> {
         if !self.started {
@@ -731,7 +845,7 @@ impl<'a, E: Env> Scan<'a, E> {
                 .sources
                 .iter()
                 .filter_map(|s| match s {
-                    Source::Run(c) if c.blk < c.meta.blocks.len() && c.meta.blocks[c.blk].0.as_slice() < self.hi.as_slice() && !tree.cached(&c.run, c.blk) => Some((&c.run, &c.meta, c.blk)),
+                    Source::Run(c) if c.blk < c.meta.blocks.len() && (self.rev || c.meta.blocks[c.blk].0.as_slice() < self.hi.as_slice()) && !tree.cached(&c.run, c.blk) => Some((&c.run, &c.meta, c.blk)),
                     _ => None,
                 })
                 .collect();
@@ -746,14 +860,14 @@ impl<'a, E: Env> Scan<'a, E> {
                 self.heads.push(h);
             }
         }
-        // Lowest key; on a tie the first source (mem, then level 0 newest
-        // first, then deeper levels) wins.
+        // Lowest key (highest, from the top down); on a tie the first
+        // source (mem, then level 0 newest first, then deeper levels) wins.
         let mut best: Option<usize> = None;
         for i in 0..self.heads.len() {
             if let Some(h) = &self.heads[i] {
                 let better = match best {
                     None => true,
-                    Some(b) => self.heads[b].as_ref().is_some_and(|x| h.0 < x.0),
+                    Some(b) => self.heads[b].as_ref().is_some_and(|x| if self.rev { h.0 > x.0 } else { h.0 < x.0 }),
                 };
                 if better {
                     best = Some(i);
@@ -768,5 +882,90 @@ impl<'a, E: Env> Scan<'a, E> {
             }
         }
         Ok(Some(out))
+    }
+}
+
+/// Every entry of run `r` from its whole body `b`, block by block, each
+/// checked against the run's meta; None if any does not check out.
+fn run_entries(r: &RunInfo, m: &RunMeta, b: &[u8]) -> Option<Vec<Entry>> {
+    if b.len() as u64 != r.size || !r.check_meta(b.get(r.meta_off as usize..(r.meta_off as usize).checked_add(r.meta_len as usize)?)?) {
+        return None;
+    }
+    let mut v = Vec::with_capacity((r.entries as usize).min(1 << 20));
+    for (i, (_, off, len)) in m.blocks.iter().enumerate() {
+        let blk = b.get(*off as usize..(*off as usize).checked_add(*len as usize)?)?;
+        if !m.check_block(i, blk) {
+            return None;
+        }
+        v.extend(decode_entries(blk)?);
+    }
+    Some(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `b` with its magic changed to `magic` and its own sum made again.
+    fn as_magic(b: &[u8], magic: &[u8; 8], drop_last: bool) -> Vec<u8> {
+        let mut body = b[..b.len() - 32].to_vec();
+        body[..8].copy_from_slice(magic);
+        if drop_last {
+            body.pop();
+        }
+        let h = sha256(&[&body]);
+        body.extend_from_slice(&h);
+        body
+    }
+
+    #[test]
+    fn manifests_old_and_new_read_and_no_other() {
+        // The smallest: no runs.
+        let empty = Manifest { number: 3, flushed: 9, flushed_hash: [7; 32], levels: vec![] };
+        let b = empty.encode();
+        assert_eq!(Manifest::decode(&b), Some(empty.clone()));
+        assert_eq!(Manifest::decode(&as_magic(&b, MAGIC_V1, false)), Some(empty.clone()), "a DOCSTM1 manifest");
+        assert_eq!(Manifest::decode(&as_magic(&b, b"DOCSTM3\n", false)), None, "another magic, its sum right");
+        // One run without a meta sum: DOCSTM1 is the same less the sum's
+        // (empty) bytes, the last of the body.
+        let r = RunInfo {
+            id: "n-1".into(),
+            size: 100,
+            meta_off: 60,
+            meta_len: 40,
+            min_key: b"a".to_vec(),
+            max_key: b"b".to_vec(),
+            entries: 2,
+            max_seq: 9,
+            meta_sum: None,
+        };
+        let one = Manifest { levels: vec![vec![r.clone()]], ..empty.clone() };
+        let b = one.encode();
+        assert_eq!(Manifest::decode(&b), Some(one.clone()));
+        assert_eq!(Manifest::decode(&as_magic(&b, MAGIC_V1, true)), Some(one.clone()));
+        let summed = Manifest { levels: vec![vec![RunInfo { meta_sum: Some([5; 32]), ..r }]], ..empty };
+        assert_eq!(Manifest::decode(&summed.encode()), Some(summed));
+        // At most 64 levels.
+        let deep = |n| Manifest { levels: vec![vec![]; n], ..Manifest::default() };
+        assert_eq!(Manifest::decode(&deep(64).encode()), Some(deep(64)));
+        assert_eq!(Manifest::decode(&deep(65).encode()), None);
+    }
+
+    #[test]
+    fn compaction_reads_only_a_whole_run() {
+        let mut b = RunBuilder::new(256, 10);
+        for i in 0..100u32 {
+            b.add(format!("k{i:04}").as_bytes(), i as u64, &Some(Arc::new(vec![7; 20])));
+        }
+        let (body, info, meta) = b.finish("r".into());
+        assert_eq!(run_entries(&info, &meta, &body).map(|v| v.len()), Some(100));
+        // Every block and the meta check out, but the run is not the size
+        // its manifest says.
+        let mut longer = body.clone();
+        longer.push(0);
+        assert!(run_entries(&info, &meta, &longer).is_none());
+        let mut flipped = body.clone();
+        flipped[info.meta_off as usize] ^= 1;
+        assert!(run_entries(&info, &meta, &flipped).is_none());
     }
 }

@@ -3,6 +3,13 @@
 //! manifest names each run's meta range, so opening a run is one ranged GET
 //! and reading a key is at most one more (one block), unless the block is
 //! cached.
+//!
+//! Checked end to end: the manifest (itself hashed) holds the SHA-256 of
+//! each run's meta, and the meta the SHA-256 of each block, so bytes the
+//! store damaged, at rest or on the way, or a range it cut short, are
+//! refused, never taken for entries (`RunMeta::check_block`,
+//! `RunInfo::check_meta`). A run written before the sums has none, and is
+//! checked only for its lengths; its next compaction writes it with them.
 
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
@@ -152,6 +159,16 @@ pub struct RunInfo {
     pub max_key: Vec<u8>,
     pub entries: u64,
     pub max_seq: u64,
+    /// SHA-256 of the meta (`meta_off`, `meta_len`), if the run has one.
+    pub meta_sum: Option<[u8; 32]>,
+}
+
+impl RunInfo {
+    /// Whether `b` is the run's meta as written: its length, and its sum
+    /// where the run has one.
+    pub fn check_meta(&self, b: &[u8]) -> bool {
+        b.len() as u64 == self.meta_len && self.meta_sum.is_none_or(|s| crate::sha256(&[b]) == s)
+    }
 }
 
 /// A run's block index and filter, held in memory while the run is live.
@@ -163,6 +180,9 @@ pub struct RunMeta {
     /// tombstones' keys), by tenant, sorted. A run written before these
     /// were kept has none.
     pub tenants: Vec<(Vec<u8>, u64)>,
+    /// SHA-256 of each block, in order; none in a run written before the
+    /// sums were kept.
+    pub sums: Vec<[u8; 32]>,
 }
 
 impl RunMeta {
@@ -190,7 +210,28 @@ impl RunMeta {
                 return None;
             }
         }
-        Some(RunMeta { blocks, bloom: Bloom { bits, k }, tenants })
+        let mut sums = Vec::new();
+        if p < b.len() {
+            if get_varint(b, &mut p)? != n as u64 {
+                return None;
+            }
+            for _ in 0..n {
+                let mut s = [0u8; 32];
+                s.copy_from_slice(b.get(p..p.checked_add(32)?)?);
+                p += 32;
+                sums.push(s);
+            }
+        }
+        if p != b.len() {
+            return None;
+        }
+        Some(RunMeta { blocks, bloom: Bloom { bits, k }, tenants, sums })
+    }
+    /// Whether `raw` is block `i` as written: its length, and its sum where
+    /// the run has them.
+    pub fn check_block(&self, i: usize, raw: &[u8]) -> bool {
+        let Some(&(_, _, len)) = self.blocks.get(i) else { return false };
+        raw.len() == len as usize && (self.sums.is_empty() || self.sums.get(i).is_some_and(|s| crate::sha256(&[raw]) == *s))
     }
     /// The bytes of `tenant`'s entries in the run.
     pub fn tenant_bytes(&self, tenant: &[u8]) -> u64 {
@@ -206,7 +247,7 @@ impl RunMeta {
         }
     }
     pub fn mem_bytes(&self) -> usize {
-        self.bloom.bytes() + self.blocks.iter().map(|b| b.0.len() + 24).sum::<usize>() + self.tenants.iter().map(|t| t.0.len() + 32).sum::<usize>()
+        self.bloom.bytes() + self.blocks.iter().map(|b| b.0.len() + 24).sum::<usize>() + self.tenants.iter().map(|t| t.0.len() + 32).sum::<usize>() + self.sums.len() * 32
     }
 }
 
@@ -218,6 +259,7 @@ pub struct RunBuilder {
     cur: Vec<u8>,
     cur_first: Option<Vec<u8>>,
     blocks: Vec<(Vec<u8>, u64, u32)>,
+    sums: Vec<[u8; 32]>,
     keys: Vec<Vec<u8>>,
     min_key: Option<Vec<u8>>,
     max_key: Vec<u8>,
@@ -234,6 +276,7 @@ impl RunBuilder {
             cur: Vec::new(),
             cur_first: None,
             blocks: Vec::new(),
+            sums: Vec::new(),
             keys: Vec::new(),
             min_key: None,
             max_key: Vec::new(),
@@ -267,6 +310,7 @@ impl RunBuilder {
     fn finish_block(&mut self) {
         if let Some(first) = self.cur_first.take() {
             self.blocks.push((first, self.data.len() as u64, self.cur.len() as u32));
+            self.sums.push(crate::sha256(&[&self.cur]));
             self.data.append(&mut self.cur);
         }
     }
@@ -295,6 +339,11 @@ impl RunBuilder {
             put_bytes(&mut meta, t);
             put_varint(&mut meta, *n);
         }
+        put_varint(&mut meta, self.sums.len() as u64);
+        for s in &self.sums {
+            meta.extend_from_slice(s);
+        }
+        let meta_sum = Some(crate::sha256(&[&meta]));
         let meta_off = self.data.len() as u64;
         let meta_len = meta.len() as u64;
         let mut body = self.data;
@@ -308,8 +357,9 @@ impl RunBuilder {
             max_key: self.max_key,
             entries: self.keys.len() as u64,
             max_seq: self.max_seq,
+            meta_sum,
         };
-        (body, info, RunMeta { blocks: self.blocks, bloom, tenants: self.tenants })
+        (body, info, RunMeta { blocks: self.blocks, bloom, tenants: self.tenants, sums: self.sums })
     }
 }
 
@@ -430,5 +480,64 @@ mod tests {
         }
         let fp = (0..n).filter(|i| m2.bloom.may_contain(format!("key{:08}", i * 2 + 1).as_bytes())).count();
         assert!(fp < (n as usize) / 50, "false positives {fp}");
+    }
+
+    #[test]
+    fn a_meta_without_tenants_or_sums_reads() {
+        // No blocks, k = 3, no filter bits: the format before tenants' bytes.
+        let m = RunMeta::decode(&[0, 3, 0]).expect("an old meta");
+        assert!(m.blocks.is_empty() && m.tenants.is_empty() && m.sums.is_empty());
+        assert_eq!(m.bloom.k, 3);
+        // With tenants' bytes but no sums: the format before sums.
+        let m = RunMeta::decode(&[0, 3, 0, 1, 1, b'a', 5]).expect("a meta before sums");
+        assert_eq!(m.tenants, vec![(b"a".to_vec(), 5)]);
+        assert!(m.sums.is_empty());
+        // A tenant twice is refused.
+        assert!(RunMeta::decode(&[0, 3, 0, 2, 1, b'a', 5, 1, b'a', 6]).is_none());
+    }
+
+    #[test]
+    fn blocks_and_meta_checked() {
+        let mut b = RunBuilder::new(256, 10);
+        for i in 0..400u32 {
+            b.add(format!("k{i:06}").as_bytes(), i as u64, &Some(Arc::new(vec![7; 30])));
+        }
+        let (body, info, meta) = b.finish("r".into());
+        let mb = &body[info.meta_off as usize..(info.meta_off + info.meta_len) as usize];
+        assert!(info.check_meta(mb));
+        let m = RunMeta::decode(mb).unwrap();
+        assert_eq!(m.sums.len(), m.blocks.len());
+        assert_eq!(m.sums, meta.sums);
+        for (i, (_, off, len)) in m.blocks.iter().enumerate() {
+            let blk = &body[*off as usize..(*off + *len as u64) as usize];
+            assert!(m.check_block(i, blk));
+            // Cut short, a byte longer, a bit flipped anywhere: refused.
+            assert!(!m.check_block(i, &blk[..blk.len() - 1]));
+            assert!(!m.check_block(i, &[blk, &[0]].concat()));
+            for at in [0, blk.len() / 2, blk.len() - 1] {
+                let mut bad = blk.to_vec();
+                bad[at] ^= 4;
+                assert!(!m.check_block(i, &bad));
+            }
+            assert!(!m.check_block(i + 1000, blk));
+        }
+        // The meta: any bit of it, or its length.
+        for at in 0..mb.len() {
+            let mut bad = mb.to_vec();
+            bad[at] ^= 1 << (at % 8);
+            assert!(!info.check_meta(&bad), "meta damaged at {at} passed");
+        }
+        assert!(!info.check_meta(&mb[..mb.len() - 1]));
+        // A meta with more bytes after its sums, or sums for fewer blocks, is not one.
+        assert!(RunMeta::decode(&[mb, &[0]].concat()).is_none());
+        // A run from before the sums: no meta sum, no block sums; its blocks
+        // are checked for their lengths alone.
+        let old = RunMeta { blocks: m.blocks.clone(), bloom: m.bloom.clone(), tenants: m.tenants.clone(), sums: Vec::new() };
+        let (_, off, len) = old.blocks[0];
+        let blk = &body[off as usize..(off + len as u64) as usize];
+        assert!(old.check_block(0, blk));
+        assert!(!old.check_block(0, &blk[..blk.len() - 1]));
+        let info_old = RunInfo { meta_sum: None, ..info.clone() };
+        assert!(info_old.check_meta(mb) && !info_old.check_meta(&mb[1..]));
     }
 }

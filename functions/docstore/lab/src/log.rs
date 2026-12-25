@@ -32,7 +32,7 @@ use crate::lsm::{seq_name, Manifest, Tree, TreeOpts, View};
 use crate::mem::{Mem, Val};
 use crate::prelude::*;
 use crate::sst::{get_bytes, get_varint, put_bytes, put_varint};
-use crate::store::{retry, Env, PutErr};
+use crate::store::{checked, retry, Env, PutErr};
 use crate::{sha256, Error};
 
 #[derive(Debug, Clone)]
@@ -71,6 +71,8 @@ pub struct Opts {
     pub tenant_wait_ms: u64,
     /// What one transaction (one call, or one batch of calls) may do.
     pub call: CallLimits,
+    /// How queries use indexes (`indexes`).
+    pub index: crate::indexes::IndexOpts,
 }
 
 /// Limits on one transaction: entries read (each key a get looks up and
@@ -106,6 +108,7 @@ impl Default for Opts {
             tenant_queue: 4096,
             tenant_wait_ms: 5000,
             call: CallLimits::default(),
+            index: crate::indexes::IndexOpts::default(),
         }
     }
 }
@@ -199,13 +202,30 @@ pub struct ReadSet {
 }
 
 impl ReadSet {
-    /// Did any of `written` (sorted) land in what was read?
-    pub fn hit(&self, written: &[Vec<u8>]) -> bool {
-        self.keys.iter().any(|k| written.binary_search(k).is_ok())
-            || self.ranges.iter().any(|(lo, hi)| {
-                let i = written.partition_point(|w| w < lo);
-                i < written.len() && written[i] < *hi
-            })
+    /// Did any of `written` land in what was read: is any of it a key
+    /// read, or in a range scanned? Exactly that, proven
+    /// (`docconflict::hit`, for a list `Sorted` holds).
+    pub fn hit(&self, written: &Sorted) -> bool {
+        crate::docconflict::hit(&self.keys, &self.ranges, &written.0)
+    }
+}
+
+/// Keys written, strictly sorted: the only form the conflict check
+/// takes. Made by Rust's `sort` and `dedup`, trusted to give the order
+/// `docconflict` is proven over (Rust's order on `[u8]` is `lex_lt`),
+/// and checked with the verified `is_sorted` in debug builds and tests.
+#[derive(Debug, Default, Clone)]
+pub struct Sorted(Vec<Vec<u8>>);
+
+impl Sorted {
+    pub fn new(mut keys: Vec<Vec<u8>>) -> Sorted {
+        keys.sort();
+        keys.dedup();
+        debug_assert!(crate::docconflict::is_sorted(&keys));
+        Sorted(keys)
+    }
+    pub fn keys(&self) -> &[Vec<u8>] {
+        &self.0
     }
 }
 
@@ -242,6 +262,9 @@ pub struct DbStats {
     pub over_quota: u64,
     pub over_queue: u64,
     pub over_call: u64,
+    /// Refused at commit: a transaction that was refused a key outside
+    /// its bound, or (none should be) holds one no earlier check caught.
+    pub outside: u64,
 }
 
 pub struct Inner<E: Env> {
@@ -249,7 +272,7 @@ pub struct Inner<E: Env> {
     pub opts: Opts,
     view: RefCell<View>,
     /// Keys each recent record wrote (sorted), for validation.
-    ring: RefCell<VecDeque<(u64, Arc<Vec<Vec<u8>>>)>>,
+    ring: RefCell<VecDeque<(u64, Arc<Sorted>)>>,
     queue: RefCell<VecDeque<Pending>>,
     /// A group is being put.
     leading: Cell<bool>,
@@ -271,6 +294,15 @@ pub struct Inner<E: Env> {
     /// them, to take away when a manifest covers the record.
     mem_usage: RefCell<BTreeMap<Vec<u8>, u64>>,
     mem_recs: RefCell<VecDeque<(u64, Vec<(Vec<u8>, u64)>)>>,
+    /// The tables whose indexes this node's calls saw to differ from
+    /// what their rules declare (`indexes`).
+    pub indexes: crate::indexes::Work,
+    /// The databases with lookup fields to bring up to date (`lookups`).
+    pub lookups: crate::lookups::Work,
+    /// The events this node's commits queued, to send now (`automations`).
+    pub born: crate::automations::Born,
+    /// The rollups this node is to build, fold and clear away (`rollups`).
+    pub totals: crate::rollups::Work,
 }
 
 /// A database's log and tree, open on this node.
@@ -314,6 +346,10 @@ impl<E: Env> Db<E> {
             id_clock: Cell::new((0, 0)),
             mem_usage: RefCell::new(BTreeMap::new()),
             mem_recs: RefCell::new(VecDeque::new()),
+            indexes: crate::indexes::Work::default(),
+            lookups: crate::lookups::Work::default(),
+            born: crate::automations::Born::default(),
+            totals: crate::rollups::Work::default(),
         });
         // A record past the tail means one is missing (or unreadable):
         // refuse rather than let the next commit fill the gap. Others may
@@ -337,7 +373,7 @@ impl<E: Env> Db<E> {
         Ok(Db { inner })
     }
 
-    pub fn begin(&self, space: Option<Space>) -> Txn<E> {
+    pub fn begin(&self, space: Space) -> Txn<E> {
         self.inner.begin(space)
     }
 }
@@ -347,18 +383,21 @@ impl<E: Env> Inner<E> {
         self.view.borrow().clone()
     }
 
-    pub fn begin(self: &Rc<Self>, space: Option<Space>) -> Txn<E> {
-        let bound = space.as_ref().map(|s| s.prefix().to_vec());
+    /// A transaction on one database: every key it reads or writes is
+    /// that database's (`Txn::check`, `Txn::gate`). There is no other kind
+    /// but `begin_tenant`'s, bound to one tenant's keys.
+    pub fn begin(self: &Rc<Self>, space: Space) -> Txn<E> {
+        let bound = space.prefix().to_vec();
         let view = self.view();
-        Txn { db: self.clone(), space, bound, start: view.tail, view, reads: ReadSet::default(), writes: BTreeMap::new(), latest: false, used: Used::default() }
+        Txn { db: self.clone(), space: Some(space), bound, refused: Default::default(), start: view.tail, view, reads: ReadSet::default(), writes: BTreeMap::new(), latest: false, used: Used::default(), restoring: None, hold: None, born: Vec::new(), after: Vec::new(), catalog: None, by: None }
     }
 
     /// A transaction on every database of `tenant` (listing them): keys
     /// outside the tenant's are refused.
     pub fn begin_tenant(self: &Rc<Self>, tenant: &str) -> Result<Txn<E>, Error> {
-        let bound = Some(crate::keys::tenant_prefix(tenant)?);
+        let bound = crate::keys::tenant_prefix(tenant)?;
         let view = self.view();
-        Ok(Txn { db: self.clone(), space: None, bound, start: view.tail, view, reads: ReadSet::default(), writes: BTreeMap::new(), latest: false, used: Used::default() })
+        Ok(Txn { db: self.clone(), space: None, bound, refused: Default::default(), start: view.tail, view, reads: ReadSet::default(), writes: BTreeMap::new(), latest: false, used: Used::default(), restoring: None, hold: None, born: Vec::new(), after: Vec::new(), catalog: None, by: None })
     }
 
     /// The bytes `tenant` stores, as an upper bound: its entries in every
@@ -400,10 +439,12 @@ impl<E: Env> Inner<E> {
             let start = self.view.borrow().tail;
             let keys: Vec<String> = (start + 1..=start + batch).map(|s| self.log_key(s)).collect();
             let keys = &keys;
-            let got = crate::store::par_map(keys, 16, |i| async move { retry(env, || env.get(&keys[i])).await }).await?;
-            for (i, b) in got.into_iter().enumerate() {
-                let Some(b) = b else { break };
-                let r = Record::decode(&b).ok_or_else(|| Error::Corrupt(format!("log record {} does not check out", start + 1 + i as u64)))?;
+            let got = crate::store::par_map(keys, 16, |i| async move {
+                checked(env, || format!("log record {} does not check out", start + 1 + i as u64), || env.get(&keys[i]), Record::decode).await
+            })
+            .await?;
+            for (i, r) in got.into_iter().enumerate() {
+                let Some(r) = r else { break };
                 if r.seq != start + 1 + i as u64 {
                     return Err(Error::Corrupt(format!("log record {} holds number {}", start + 1 + i as u64, r.seq)));
                 }
@@ -468,7 +509,7 @@ impl<E: Env> Inner<E> {
             }
         }
         let mut ring = self.ring.borrow_mut();
-        ring.push_back((r.seq, Arc::new(keys)));
+        ring.push_back((r.seq, Arc::new(Sorted::new(keys))));
         while ring.len() > self.opts.ring {
             ring.pop_front();
         }
@@ -541,6 +582,12 @@ impl<E: Env> Inner<E> {
     /// A whole record's worth waits.
     fn record_full(&self) -> bool {
         self.queue.borrow().len() >= self.opts.group_max || self.queued_bytes.get() >= self.opts.group_bytes
+    }
+
+    /// The commits waiting to be put: how busy the node is with its
+    /// calls (work beside them waits while they are many).
+    pub fn waiting(&self) -> usize {
+        self.queue.borrow().len()
     }
 
     /// Put one group: everything queued now (up to the limits).
@@ -642,7 +689,7 @@ impl<E: Env> Inner<E> {
             let mut writes: BTreeMap<Vec<u8>, Val> = BTreeMap::new();
             let mut keep = Vec::new();
             for p in batch.drain(..) {
-                let group_keys: Vec<Vec<u8>> = writes.keys().cloned().collect();
+                let group_keys = Sorted::new(writes.keys().cloned().collect());
                 if self.stale(p.start, &p.reads, tail) || p.reads.hit(&group_keys) {
                     self.stats.borrow_mut().conflicts += 1;
                     answer(p, Err(Error::Conflict));
@@ -668,11 +715,11 @@ impl<E: Env> Inner<E> {
                     Err(PutErr::Exists) => break Ok(false),
                     Err(PutErr::Other(e)) => {
                         // Did it store? Ours (same node, same nonce) means yes.
-                        match retry(env, || env.get(&key)).await {
-                            Ok(Some(b)) => match Record::decode(&b) {
-                                Some(r) if r.node == self.opts.node && r.nonce == nonce => break Ok(true),
-                                _ => break Ok(false),
-                            },
+                        // (Read until it checks out: one damaged on the way
+                        // and taken for another node's would be our commit
+                        // answered as not applied.)
+                        match checked(env, || format!("log record {seq} does not check out"), || env.get(&key), Record::decode).await {
+                            Ok(Some(r)) => break Ok(r.node == self.opts.node && r.nonce == nonce),
                             Ok(None) if env.now_ms().saturating_sub(t0) < self.opts.put_deadline_ms => {
                                 env.sleep_ms(5).await;
                                 continue;
@@ -847,25 +894,50 @@ impl Future for Wait {
 }
 
 /// A transaction: reads from a snapshot, writes buffered until commit.
-/// With a space, every key it reads or writes must be that database's
-/// (the verified `dockeys::within`): a key outside is refused, and the
-/// transaction can then commit nothing.
+/// Every key it reads or writes must start with its bound, a database's
+/// prefix or (`begin_tenant`) a tenant's, built by the verified
+/// `dockeys`: each read is checked before the store is asked
+/// (`check`, `check_range`, the verified `dockeys::within` and
+/// `dockeys::range_within`), each write as it is buffered, and the whole
+/// read and write set again at commit (`gate`), the one way to the log.
+/// A key outside is refused, and the transaction can then commit
+/// nothing. The fields that hold keys are private to this module.
 pub struct Txn<E: Env> {
     db: Rc<Inner<E>>,
-    pub space: Option<Space>,
+    space: Option<Space>,
     /// Every key read or written starts with this (a database's or a
-    /// tenant's prefix, from `dockeys`); `None`: any key (upkeep only).
-    bound: Option<Vec<u8>>,
+    /// tenant's prefix, from `dockeys`).
+    bound: Vec<u8>,
+    /// Refused a key or range outside the bound: it commits nothing.
+    refused: core::cell::Cell<bool>,
     pub start: u64,
     view: View,
-    pub reads: ReadSet,
-    pub writes: BTreeMap<Vec<u8>, Val>,
+    reads: ReadSet,
+    writes: BTreeMap<Vec<u8>, Val>,
     /// Set by an operation meant to act on the latest state (an update or
     /// delete): if it ends up writing nothing, its commit still checks the
     /// log's tail, so "matched nothing" is never the answer of a stale node.
     pub latest: bool,
     /// What it has done so far, against `Opts::call`.
     pub used: Used,
+    /// A restore's transaction: the restore's token (`snapshots`).
+    pub restoring: Option<String>,
+    /// What a restore's hold on the database was at this transaction's
+    /// view, once looked at (`hold`).
+    hold: Option<Val>,
+    /// The keys of the events it queued for this node to send once it is
+    /// stored (`automations`).
+    born: Vec<Vec<u8>>,
+    /// What this transaction has for the node's background tasks, told
+    /// once it has committed (`after_commit`).
+    after: Vec<Box<dyn FnOnce(&Inner<E>)>>,
+    /// The catalog of the collection it last read one of (`docs`): a call
+    /// on a table reads it at each step, and it is one read.
+    pub(crate) catalog: Option<(String, crate::docs::Catalog)>,
+    /// Who the call is from, as whoever runs the transaction names them
+    /// (the db task: a function, a tenant's key, a person's account):
+    /// kept on the records it makes and changes (`details`).
+    pub by: Option<String>,
 }
 
 /// A transaction's reads and writes so far (see `CallLimits`).
@@ -877,9 +949,14 @@ pub struct Used {
 }
 
 impl<E: Env> Txn<E> {
-    /// The tenant whose keys it may touch (none: upkeep).
+    /// The database it is bound to (none: a tenant-wide one).
+    pub fn space(&self) -> Option<&Space> {
+        self.space.as_ref()
+    }
+
+    /// The tenant whose keys it may touch.
     pub fn tenant(&self) -> &[u8] {
-        self.bound.as_deref().map_or(&[], crate::keys::tenant_of)
+        crate::keys::tenant_of(&self.bound)
     }
 
     fn over(&self, what: &str, limit: u64) -> Error {
@@ -910,26 +987,47 @@ impl<E: Env> Txn<E> {
     }
 
     fn check(&self, key: &[u8]) -> Result<(), Error> {
-        match &self.bound {
-            Some(b) if !crate::dockeys::within(key, b) => Err(Error::Invalid("a key outside the request's database".into())),
-            _ => Ok(()),
+        if crate::dockeys::within(key, &self.bound) {
+            Ok(())
+        } else {
+            self.refused.set(true);
+            Err(Error::Invalid("a key outside the request's database".into()))
         }
     }
 
+    /// `[lo, hi)` within the bound (verified: every key of a range
+    /// `range_within` passes starts with the bound). An empty range
+    /// (`hi <= lo`) reads nothing; its `lo` must still be inside.
     fn check_range(&self, lo: &[u8], hi: &[u8]) -> Result<(), Error> {
-        if let Some(b) = &self.bound {
-            // [lo, hi) is inside if lo is and hi is at most the bound's end.
-            let end = crate::keys::prefix_end(b);
-            if !crate::dockeys::within(lo, b) || hi > end.as_slice() {
-                return Err(Error::Invalid("a range outside the request's database".into()));
-            }
+        if !crate::dockeys::within(lo, &self.bound) || (lo < hi && !crate::dockeys::range_within(lo, hi, &self.bound)) {
+            self.refused.set(true);
+            return Err(Error::Invalid("a range outside the request's database".into()));
         }
         Ok(())
+    }
+
+    /// Every key and range read and every key written, against the bound
+    /// once more: the last check before the log, so a read or write that
+    /// some path recorded without `check` cannot commit, nor can a
+    /// transaction that was refused one (whatever its caller did with the
+    /// refusal).
+    fn gate(&self) -> Result<(), Error> {
+        let b = self.bound.as_slice();
+        let keys_in = self.reads.keys.iter().all(|k| crate::dockeys::within(k, b));
+        let ranges_in = self.reads.ranges.iter().all(|(lo, hi)| crate::dockeys::within(lo, b) && (lo >= hi || crate::dockeys::range_within(lo, hi, b)));
+        let writes_in = self.writes.keys().all(|k| crate::dockeys::within(k, b));
+        if keys_in && ranges_in && writes_in && !self.refused.get() {
+            Ok(())
+        } else {
+            self.db.stats.borrow_mut().outside += 1;
+            Err(Error::Invalid("a transaction touched a key outside its database".into()))
+        }
     }
 
     /// The value at `key` (own writes first) and the record that wrote it.
     pub async fn get_versioned(&mut self, key: &[u8]) -> Result<Option<(u64, Arc<Vec<u8>>)>, Error> {
         self.check(key)?;
+        self.not_being_restored().await?;
         if let Some(v) = self.writes.get(key) {
             return Ok(v.clone().map(|v| (u64::MAX, v)));
         }
@@ -945,6 +1043,7 @@ impl<E: Env> Txn<E> {
 
     /// Several keys at once (store reads at once).
     pub async fn get_many(&mut self, keys: &[Vec<u8>]) -> Result<Vec<Option<Arc<Vec<u8>>>>, Error> {
+        self.not_being_restored().await?;
         let mut out = vec![None; keys.len()];
         let mut need = Vec::new();
         let mut idx = Vec::new();
@@ -972,14 +1071,37 @@ impl<E: Env> Txn<E> {
     /// as far as was returned. `ahead`: blocks read at once from a run's
     /// first miss (a scan that continues an earlier one).
     pub async fn scan(&mut self, lo: &[u8], hi: &[u8], max: usize, ahead: usize) -> Result<(Vec<(Vec<u8>, Arc<Vec<u8>>)>, bool), Error> {
+        self.scan_as(lo, hi, max, ahead, true, false).await
+    }
+
+    /// `scan` from the highest key down: up to `max` live entries with
+    /// lo <= key < hi in the reverse of key order, and whether the range
+    /// has more below them; recorded as read from the last returned up.
+    pub async fn scan_rev(&mut self, lo: &[u8], hi: &[u8], max: usize, ahead: usize) -> Result<(Vec<(Vec<u8>, Arc<Vec<u8>>)>, bool), Error> {
+        self.scan_as(lo, hi, max, ahead, true, true).await
+    }
+
+    /// `scan`, but only the keys returned are recorded as read, not the
+    /// range: a key that comes to be among them meanwhile is no conflict.
+    /// For a transaction that changes just what it found (a rollup's
+    /// additions folded into its total, while more are written).
+    pub async fn scan_keys(&mut self, lo: &[u8], hi: &[u8], max: usize, ahead: usize) -> Result<(Vec<(Vec<u8>, Arc<Vec<u8>>)>, bool), Error> {
+        self.scan_as(lo, hi, max, ahead, false, false).await
+    }
+
+    async fn scan_as(&mut self, lo: &[u8], hi: &[u8], max: usize, ahead: usize, range: bool, rev: bool) -> Result<(Vec<(Vec<u8>, Arc<Vec<u8>>)>, bool), Error> {
         self.check_range(lo, hi)?;
+        self.not_being_restored().await?;
         if lo >= hi {
             return Ok((Vec::new(), false));
         }
         let mut out: Vec<(Vec<u8>, Arc<Vec<u8>>)> = Vec::new();
         let tree = &self.db.tree;
-        let mut sc = tree.scan(&self.view, lo, hi, ahead).await?;
-        let own: Vec<(Vec<u8>, Val)> = self.writes.range::<[u8], _>((Bound::Included(lo), Bound::Excluded(hi))).map(|(k, v)| (k.clone(), v.clone())).collect();
+        let mut sc = if rev { tree.scan_rev(&self.view, lo, hi, ahead).await? } else { tree.scan(&self.view, lo, hi, ahead).await? };
+        let mut own: Vec<(Vec<u8>, Val)> = self.writes.range::<[u8], _>((Bound::Included(lo), Bound::Excluded(hi))).map(|(k, v)| (k.clone(), v.clone())).collect();
+        if rev {
+            own.reverse();
+        }
         let mut own = own.into_iter().peekable();
         let mut tree_head = sc.next_entry().await?;
         let mut more = false;
@@ -988,7 +1110,13 @@ impl<E: Env> Txn<E> {
                 (None, None) => break,
                 (Some(_), None) => true,
                 (None, Some(_)) => false,
-                (Some((ok, _)), Some((tk, _, _))) => ok.as_slice() <= tk.as_slice(),
+                (Some((ok, _)), Some((tk, _, _))) => {
+                    if rev {
+                        ok.as_slice() >= tk.as_slice()
+                    } else {
+                        ok.as_slice() <= tk.as_slice()
+                    }
+                }
             };
             let (k, v) = if take_own {
                 let Some((k, v)) = own.next() else { break };
@@ -1010,16 +1138,22 @@ impl<E: Env> Txn<E> {
             }
         }
         // Recorded as read: [lo, hi) when exhausted, else [lo, last] (as
-        // [lo, last + 0x00), which holds no key but `last` past it).
-        let end = match (more, out.last()) {
+        // [lo, last + 0x00), which holds no key but `last` past it); from
+        // the top down, [last, hi).
+        let (start, end) = match (more, out.last()) {
+            (true, Some((last, _))) if rev => (last.clone(), hi.to_vec()),
             (true, Some((last, _))) => {
                 let mut e = last.clone();
                 e.push(0);
-                e
+                (lo.to_vec(), e)
             }
-            _ => hi.to_vec(),
+            _ => (lo.to_vec(), hi.to_vec()),
         };
-        self.reads.ranges.push((lo.to_vec(), end));
+        if range {
+            self.reads.ranges.push((start, end));
+        } else {
+            self.reads.keys.extend(out.iter().map(|(k, _)| k.clone()));
+        }
         let bytes = out.iter().map(|(_, v)| v.len() as u64).sum();
         self.read(out.len() as u64, bytes)?;
         Ok((out, more))
@@ -1046,13 +1180,30 @@ impl<E: Env> Txn<E> {
 
     /// Commit: the log number of the record that holds it. A read-only
     /// transaction is answered at once (its snapshot was consistent).
-    pub async fn commit(self) -> Result<u64, Error> {
+    pub async fn commit(mut self) -> Result<u64, Error> {
+        self.gate()?;
+        let after = core::mem::take(&mut self.after);
+        let db = self.db.clone();
+        let r = self.commit_stored().await;
+        // Told only now: a background task reads what the transaction
+        // wrote, and before the commit is stored would find nothing
+        // changed, and nothing to do.
+        if r.is_ok() {
+            for f in after {
+                f(&db);
+            }
+        }
+        r
+    }
+
+    async fn commit_stored(mut self) -> Result<u64, Error> {
         if self.writes.is_empty() {
             if self.latest {
                 return self.commit_read_only_checked().await;
             }
             return Ok(self.start);
         }
+        self.held_for_a_restore().await?;
         let tenant = self.tenant().to_vec();
         // Over its storage, a tenant may still delete.
         if let Some(q) = self.db.opts.tenant_bytes {
@@ -1067,13 +1218,158 @@ impl<E: Env> Txn<E> {
                 }
             }
         }
-        self.db.submit(self.start, self.reads, self.writes, tenant).await
+        let born = core::mem::take(&mut self.born);
+        let r = self.db.submit(self.start, self.reads, self.writes, tenant).await;
+        // Its events, for this node to send now (a commit not known to
+        // be stored leaves them to the sweep).
+        if r.is_ok() && !born.is_empty() {
+            self.db.born.add(born);
+        }
+        r
+    }
+
+    /// Something for the node's background tasks (`indexes`,
+    /// `rollups`: a table whose indexes are not what its rules declare,
+    /// a rollup to build, additions to fold), as this transaction read
+    /// or leaves it: `tell` is called once it has committed, and not if
+    /// it does not. (A task told before then reads the store as it was,
+    /// finds nothing to do, and forgets what it was told.)
+    pub fn after_commit(&mut self, tell: impl FnOnce(&Inner<E>) + 'static) {
+        self.after.push(Box::new(tell));
+    }
+
+    /// An event this transaction queued, for this node to send once the
+    /// commit is stored (`automations`).
+    pub fn note_born(&mut self, key: Vec<u8>) {
+        self.born.push(key);
+    }
+
+    /// What a restore's hold on this transaction's database is at its
+    /// view (none: not held), read once and then kept. The key is among
+    /// what the transaction read, so a restore that begins before its
+    /// commit conflicts with it. Where a run of the view is gone (the
+    /// node's manifest is behind), the newer manifest is taken.
+    async fn hold(&mut self) -> Result<Val, Error> {
+        if let Some(h) = &self.hold {
+            return Ok(h.clone());
+        }
+        let Some(key) = self.space.as_ref().map(Space::restore_key) else { return Ok(None) };
+        self.check(&key)?;
+        for _ in 0..8 {
+            match self.db.tree.get_many(&self.view, core::slice::from_ref(&key)).await {
+                Ok(mut v) => {
+                    let h = v.pop().flatten().and_then(|(_, v)| v);
+                    self.reads.keys.push(key);
+                    self.hold = Some(h.clone());
+                    return Ok(h);
+                }
+                Err(Error::Conflict) => {
+                    self.db.adopt_newer().await?;
+                    if !self.moved_to_now() {
+                        return Err(Error::Conflict);
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(Error::Conflict)
+    }
+
+    /// A transaction that has read nothing yet (but the hold), begun again
+    /// at the node's view of now: whether it was (one that has read is not
+    /// moved; what it has written, it wrote without reading, and keeps).
+    fn moved_to_now(&mut self) -> bool {
+        let hold = self.space.as_ref().map(Space::restore_key);
+        if !self.reads.ranges.is_empty() || self.reads.keys.iter().any(|k| Some(k) != hold.as_ref()) {
+            return false;
+        }
+        self.reads.keys.clear();
+        let v = self.db.view();
+        self.start = v.tail;
+        self.view = v;
+        self.hold = None;
+        true
+    }
+
+    /// The refusal of a transaction that met a hold not its own, decided
+    /// on what the hold is now: where it has changed since this
+    /// transaction's view (a restore done since, say), `Conflict`, and the
+    /// transaction is run again and looks again.
+    async fn refused(&mut self, held: &Val) -> Error {
+        let Some(key) = self.space.as_ref().map(Space::restore_key) else { return Error::Conflict };
+        let tail = match self.db.refresh().await {
+            Ok(t) => t,
+            Err(e) => return e,
+        };
+        if self.db.stale(self.start, &ReadSet { keys: vec![key], ranges: Vec::new() }, tail) {
+            return Error::Conflict;
+        }
+        Error::Busy(match (held, &self.restoring) {
+            (Some(h), None) => {
+                let since = serde_json::from_slice::<serde_json::Value>(h).ok().and_then(|j| j["ms"].as_u64()).map(crate::tables::iso_time).unwrap_or_default();
+                format!("the database is being restored (since {since}): it takes no other reads or writes until that is done; if the restore stopped, run it again, or take its hold off (lemmas db unlock)")
+            }
+            (_, Some(_)) => "another restore of the database began, or this one's hold was taken off: nothing more of this one is written".into(),
+            _ => "a write to the key a restore holds a database by".into(),
+        })
+    }
+
+    /// A database being restored is not read (it is part one state, part
+    /// another) but by the restore: before a transaction's first read of
+    /// a database, the hold is looked at, and the read refused, `Busy`,
+    /// if a restore holds it. A view from before the restore reads what
+    /// was there before it; one that has any of the restore's writes has
+    /// its hold too; so no read sees part of a restore.
+    async fn not_being_restored(&mut self) -> Result<(), Error> {
+        if self.restoring.is_some() || self.space.is_none() {
+            return Ok(());
+        }
+        for _ in 0..8 {
+            let held = self.hold().await?;
+            if held.is_none() {
+                return Ok(());
+            }
+            // (Held at an old view, let go of since, and nothing read yet:
+            // looked at again at the view of now.)
+            match self.refused(&held).await {
+                Error::Conflict if self.moved_to_now() => {}
+                e => return Err(e),
+            }
+        }
+        Err(Error::Conflict)
+    }
+
+    /// A database being restored takes writes from that restore alone
+    /// (`snapshots::restore`): a write to a database reads the key where a
+    /// restore says it holds it (so a restore that begins meanwhile
+    /// conflicts with this commit, which then runs again and finds it),
+    /// and is refused, `Busy`, while another holds it.
+    async fn held_for_a_restore(&mut self) -> Result<(), Error> {
+        let Some(key) = self.space.as_ref().map(Space::restore_key) else { return Ok(()) };
+        // What is stored there, whatever this transaction writes to it.
+        let mine = self.writes.get(&key).cloned();
+        let held = self.hold().await?;
+        let token = |v: &[u8]| serde_json::from_slice::<serde_json::Value>(v).ok().and_then(|j| j["token"].as_str().map(String::from));
+        let ok = match (&held, &self.restoring, &mine) {
+            // Taking the hold (a restore begins, or takes over one that
+            // stopped), or letting go of it and writing nothing else.
+            (_, Some(_), Some(Some(_))) => true,
+            (Some(h), Some(t), Some(None)) => self.writes.len() == 1 && (t.is_empty() || token(h).as_deref() == Some(t.as_str())),
+            (None, None, None) => true,
+            (Some(h), Some(t), None) => token(h).as_deref() == Some(t.as_str()),
+            // A restore whose hold is gone, or anyone writing the key.
+            _ => false,
+        };
+        if ok {
+            return Ok(());
+        }
+        Err(self.refused(&held).await)
     }
 
     /// Commit a read-only transaction as serializable at the log's current
     /// tail: read the records since its snapshot (one GET that finds
     /// nothing when there are none) and check it against them.
-    pub async fn commit_read_only_checked(self) -> Result<u64, Error> {
+    async fn commit_read_only_checked(self) -> Result<u64, Error> {
         let tail = self.db.refresh().await?;
         if self.db.stale(self.start, &self.reads, tail) {
             return Err(Error::Conflict);

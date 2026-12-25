@@ -1,5 +1,5 @@
 # The tenant's line for the badge, in the node's registry file (one of
 # these, for the language you deploy). `db` gives the function its own
-# database, which holds its singletons. key= is the hex `lab keygen` prints.
+# database, which holds its singletons. key= is the hex `lemmas keygen` prints.
 badge tenant=20 key=KEY code=/app db jsrt badge
 badge tenant=20 key=KEY code=/app db python /app/app.py

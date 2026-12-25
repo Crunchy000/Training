@@ -16,7 +16,12 @@
 //! any other database of its own tenant's. And `tenant_end` finds where a
 //! key's tenant name ends (`lemma_tenant_end`: exactly at the end of `T`
 //! for every key of `T`'s), so the bytes a tenant stores are counted as
-//! that tenant's and no other's. Also: no index is out of bounds,
+//! that tenant's and no other's. `range_within(lo, hi, p)` passes a
+//! range only when every key at or past `lo` and before `hi`, in the
+//! store's byte order (`lex_lt`, Rust's order on `[u8]`), begins with
+//! `p` (`range_in`), and every key of `p`'s lies in `[p, bump(p))`
+//! (`lemma_prefix_is_range`), so the order is not an empty one that
+//! would pass any range. Also: no index is out of bounds,
 //! no arithmetic overflows, nothing panics, every loop ends.
 
 #![allow(unused_imports)]
@@ -345,6 +350,226 @@ pub proof fn lemma_tenant_end(k: Seq<u8>, t: Seq<u8>, r: int)
     assert forall|i: int| #![auto] 0 <= i < r implies k.subrange(0, r)[i] == t[i] by {
         assert(k[i] == tenant(t)[i]);
     }
+}
+
+/// `a` sorts before `b`, byte by byte, a shorter key before every longer
+/// one it starts (the order of Rust's `[u8]`, which the store's runs and
+/// scans keep).
+pub open spec fn lex_lt(a: Seq<u8>, b: Seq<u8>) -> bool
+    decreases a.len(),
+{
+    if b.len() == 0 {
+        false
+    } else if a.len() == 0 {
+        true
+    } else if a[0] != b[0] {
+        a[0] < b[0]
+    } else {
+        lex_lt(a.drop_first(), b.drop_first())
+    }
+}
+
+/// The first key past every key that starts with `p` (for a `p` whose
+/// last byte is under 255): `p` with its last byte one more.
+pub open spec fn bump(p: Seq<u8>) -> Seq<u8> {
+    p.update(p.len() - 1, (p[p.len() - 1] + 1) as u8)
+}
+
+/// Every key of the range `[lo, hi)` starts with `p`.
+pub open spec fn range_in(lo: Seq<u8>, hi: Seq<u8>, p: Seq<u8>) -> bool {
+    forall|k: Seq<u8>| !lex_lt(k, lo) && lex_lt(k, hi) ==> #[trigger] starts(k, p)
+}
+
+/// Starting with a non-empty `p` is starting with its first byte and then
+/// the rest of it.
+proof fn lemma_starts_first(k: Seq<u8>, p: Seq<u8>)
+    requires
+        p.len() > 0,
+    ensures
+        starts(k, p) <==> (k.len() > 0 && k[0] == p[0] && starts(k.drop_first(), p.drop_first())),
+{
+    if starts(k, p) {
+        assert(k[0] == k.subrange(0, p.len() as int)[0]);
+        assert(k.drop_first().subrange(0, p.len() - 1) =~= k.subrange(0, p.len() as int).drop_first());
+    }
+    if k.len() > 0 && k[0] == p[0] && starts(k.drop_first(), p.drop_first()) {
+        assert forall|i: int| 0 <= i < p.len() implies #[trigger] k.subrange(0, p.len() as int)[i] == p[i] by {
+            if i > 0 {
+                assert(k.drop_first().subrange(0, p.len() - 1)[i - 1] == p.drop_first()[i - 1]);
+            }
+        }
+        assert(k.subrange(0, p.len() as int) =~= p);
+    }
+}
+
+/// A key at or past `lo` and before `hi`, both of which start with `p`,
+/// starts with `p`.
+proof fn lemma_between_starts(lo: Seq<u8>, hi: Seq<u8>, p: Seq<u8>, k: Seq<u8>)
+    requires
+        starts(lo, p),
+        starts(hi, p),
+        !lex_lt(k, lo),
+        lex_lt(k, hi),
+    ensures
+        starts(k, p),
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        assert(k.subrange(0, 0) =~= p);
+    } else {
+        lemma_starts_first(lo, p);
+        lemma_starts_first(hi, p);
+        lemma_starts_first(k, p);
+        // k is not empty (lo is not, and k is not before it), and its first
+        // byte is neither under lo's nor over hi's, which are both p's.
+        assert(k.len() > 0);
+        assert(k[0] == p[0]);
+        lemma_between_starts(lo.drop_first(), hi.drop_first(), p.drop_first(), k.drop_first());
+    }
+}
+
+/// A key at or past `lo`, which starts with `p`, and before `bump(p)`
+/// starts with `p`.
+proof fn lemma_below_bump(lo: Seq<u8>, p: Seq<u8>, k: Seq<u8>)
+    requires
+        p.len() > 0,
+        p[p.len() - 1] < 255u8,
+        starts(lo, p),
+        !lex_lt(k, lo),
+        lex_lt(k, bump(p)),
+    ensures
+        starts(k, p),
+    decreases p.len(),
+{
+    lemma_starts_first(lo, p);
+    lemma_starts_first(k, p);
+    assert(k.len() > 0);
+    if p.len() == 1 {
+        // k's first byte is at least p's, under p's + 1, so p's.
+        assert(bump(p)[0] == (p[0] + 1) as u8);
+        assert(bump(p).drop_first().len() == 0);
+        assert(k[0] >= lo[0]);
+        assert(k[0] <= bump(p)[0]);
+        if k[0] == bump(p)[0] {
+            assert(!lex_lt(k.drop_first(), bump(p).drop_first()));
+        }
+        assert(k[0] == p[0]);
+        assert(k.drop_first().subrange(0, 0) =~= p.drop_first());
+    } else {
+        assert(bump(p)[0] == p[0]);
+        assert(k[0] == p[0]);
+        assert(bump(p).drop_first() =~= bump(p.drop_first()));
+        lemma_below_bump(lo.drop_first(), p.drop_first(), k.drop_first());
+    }
+}
+
+/// A key that starts with `p` is not before `p`.
+pub proof fn lemma_starts_not_before(k: Seq<u8>, p: Seq<u8>)
+    requires
+        starts(k, p),
+    ensures
+        !lex_lt(k, p),
+    decreases p.len(),
+{
+    if p.len() > 0 {
+        lemma_starts_first(k, p);
+        lemma_starts_not_before(k.drop_first(), p.drop_first());
+    }
+}
+
+/// The order is not empty: every key that starts with `p` lies in
+/// `[p, bump(p))`, so a range check that holds for that range is a check
+/// on all of `p`'s keys, not one that holds of no key.
+pub proof fn lemma_prefix_is_range(k: Seq<u8>, p: Seq<u8>)
+    requires
+        p.len() > 0,
+        p[p.len() - 1] < 255u8,
+        starts(k, p),
+    ensures
+        !lex_lt(k, p),
+        lex_lt(k, bump(p)),
+    decreases p.len(),
+{
+    lemma_starts_not_before(k, p);
+    lemma_starts_first(k, p);
+    if p.len() == 1 {
+        assert(bump(p)[0] == (p[0] + 1) as u8);
+    } else {
+        assert(bump(p)[0] == p[0]);
+        assert(bump(p).drop_first() =~= bump(p.drop_first()));
+        lemma_prefix_is_range(k.drop_first(), p.drop_first());
+    }
+}
+
+/// Whether `hi` is `bump(prefix)`.
+pub fn is_bump(hi: &[u8], prefix: &[u8]) -> (r: bool)
+    ensures
+        r == (prefix@.len() > 0 && prefix@[prefix@.len() - 1] < 255u8 && hi@ =~= bump(prefix@)),
+{
+    let n = prefix.len();
+    if n == 0 || hi.len() != n || prefix[n - 1] == 255 || hi[n - 1] != prefix[n - 1] + 1 {
+        proof {
+            if n > 0 && hi@.len() == n && prefix@[n - 1] < 255u8 {
+                assert(bump(prefix@)[n - 1] == (prefix@[n - 1] + 1) as u8);
+            }
+        }
+        return false;
+    }
+    let mut i: usize = 0;
+    while i + 1 < n
+        invariant
+            n == prefix@.len(),
+            n == hi@.len(),
+            n > 0,
+            i < n,
+            forall|j: int| 0 <= j < i ==> hi@[j] == prefix@[j],
+        decreases n - i,
+    {
+        if hi[i] != prefix[i] {
+            proof {
+                assert(bump(prefix@)[i as int] == prefix@[i as int]);
+            }
+            return false;
+        }
+        i = i + 1;
+    }
+    proof {
+        assert forall|j: int| 0 <= j < n implies #[trigger] hi@[j] == bump(prefix@)[j] by {}
+        assert(hi@ =~= bump(prefix@));
+    }
+    true
+}
+
+/// Whether every key from `lo` (included) to `hi` (excluded) starts with
+/// `prefix`: true when `lo` does, and `hi` does too or is the first key
+/// past them all (`bump`). Every non-empty range a transaction scans
+/// within a database or a tenant is one of these (their prefixes end in
+/// a zero byte, so `bump` is their end).
+pub fn range_within(lo: &[u8], hi: &[u8], prefix: &[u8]) -> (r: bool)
+    ensures
+        r ==> range_in(lo@, hi@, prefix@),
+        r ==> starts(lo@, prefix@),
+{
+    if !within(lo, prefix) {
+        return false;
+    }
+    if within(hi, prefix) {
+        proof {
+            assert forall|k: Seq<u8>| !lex_lt(k, lo@) && lex_lt(k, hi@) implies #[trigger] starts(k, prefix@) by {
+                lemma_between_starts(lo@, hi@, prefix@, k);
+            }
+        }
+        return true;
+    }
+    if is_bump(hi, prefix) {
+        proof {
+            assert forall|k: Seq<u8>| !lex_lt(k, lo@) && lex_lt(k, hi@) implies #[trigger] starts(k, prefix@) by {
+                lemma_below_bump(lo@, prefix@, k);
+            }
+        }
+        return true;
+    }
+    false
 }
 
 } // verus!

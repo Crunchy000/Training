@@ -5,18 +5,51 @@
 //! tenant's database.
 //!
 //! ```text
-//! GET    /v0/BASE/TABLE?pageSize=&offset=&maxRecords=&fields[]=&sort[0][field]=&sort[0][direction]=&filter=JSON
-//! POST   /v0/BASE/TABLE/listRecords          {"pageSize", "offset", "maxRecords", "fields", "sort", "filter"}
-//! GET    /v0/BASE/TABLE/RECORD
+//! GET    /v0/BASE/TABLE?pageSize=&offset=&maxRecords=&fields[]=&sort[0][field]=&sort[0][direction]=&filter=JSON&expand[]=
+//!                                            {"records": [...], "offset", "cost": {"records", "indexEntries",
+//!                                            "index", "keys", "bytes"}}: what the page read, and by which
+//!                                            field's index. expand[]: link fields, whose linked records come
+//!                                            with each record ("linked": {FIELD: the record, or a list})
+//! GET    /v0/BASE/TABLE/_fields              the table's fields: {"fields": [{"name", "schema", "required", "unique",
+//!                                            "index": false, "building", "indexRefused", "uniqueRefused"}]}
+//! PUT    /v0/BASE/TABLE/_fields/NAME         {"schema", "required", "unique", "index", "primary", "link"}: the field's rule
+//!                                            (DELETE: none). Every field has an index unless "index" is false; a
+//!                                            text of a field with one is 1024 bytes at most (422 LEMMAS_RULE).
+//!                                            "primary": true, before the table's first record: a record's id
+//!                                            (RECORD below) is its value of the field, not one the store makes.
+//!                                            "link": {"table", "onDelete": "refuse" | "clear" | "cascade"}: the
+//!                                            field holds ids of that table's records (`docstore::links`); a
+//!                                            write of an id with no record is 422 LEMMAS_RULE, and so is a
+//!                                            delete of a record linked to where onDelete is refuse
+//! POST   /v0/BASE/TABLE/listRecords          {"pageSize", "offset", "maxRecords", "fields", "sort", "filter", "expand"}
+//! GET    /v0/BASE/TABLE/RECORD?expand[]=
 //! POST   /v0/BASE/TABLE                      {"records": [{"fields"}]} or {"fields"} (one: the record)
 //! PATCH  /v0/BASE/TABLE                      {"records": [{"id", "fields"}]}, or with
 //!                                            "performUpsert": {"fieldsToMergeOn": [...]} and no ids
 //! PUT    /v0/BASE/TABLE                      as PATCH, the fields given all a record keeps
 //! PATCH  /v0/BASE/TABLE/RECORD               {"fields"}; PUT as well
-//! DELETE /v0/BASE/TABLE?records[]=ID&...     {"records": [{"id", "deleted": true}]}
+//! DELETE /v0/BASE/TABLE?records[]=ID&...     {"records": [{"id", "deleted": true}]}; with "unlinked": [{"table", "id",
+//!                                            "field"}] and "alsoDeleted": [{"table", "id"}], what the delete
+//!                                            did of the records that linked to it
 //! DELETE /v0/BASE/TABLE/RECORD               {"id", "deleted": true}
 //! POST   /v0/BASE/batch                      {"calls": [docstore::tables::call, ...]}: one transaction,
 //!                                            {"results": [...]}
+//! POST   /v0/BASE/TABLE/RECORD/FIELD/uploadAttachment
+//!                                            {"contentType", "file" (base64), "filename"}, as Airtable's;
+//!                                            or ?filename=F&contentType=T and the bytes as the body:
+//!                                            the record
+//! GET    /attachments/BASE/ID                the file, of its type (`docstore::attachments`)
+//! GET    /v0/BASE/TABLE/_parquet?filter=JSON&fields[]=&offset=
+//!                                            a part of the table's records as Parquet (`docstore::tables_parquet`):
+//!                                            the file, with lemmas-offset: the next part's, and lemmas-rows
+//! POST   /v0/BASE/TABLE/_parquet             {"filter", "fields", "offset"}: the same
+//! GET    /v0/BASE/_rollups                   the database's rollups: {"rollups": [{"name", "from", "by", ...}]}
+//! PUT    /v0/BASE/_rollups/NAME              {"from", "by", "sum", "average", "filled", "min", "max", "distinct", "filter"}: defined
+//! DELETE /v0/BASE/_rollups/NAME              {"name", "deleted": true}
+//! GET    /v0/BASE/_rollups/NAME?filter=JSON&sort[0][field]=&sort[0][direction]=&maxRecords=&offset=
+//!                                            its totals: {"totals": [{"by", "count", "sum", ...}], "offset",
+//!                                            "cost": {"keys", "bytes"}}
+//! POST   /v0/BASE/_rollups/NAME/totals       the same, as a body
 //! ```
 //!
 //! Singletons (`docstore::objects`; like Cloudflare's Durable Objects): one
@@ -98,7 +131,7 @@ fn unescape(s: &str) -> Result<String, Fail> {
 }
 
 fn bad(m: impl Into<String>) -> Fail {
-    Fail::new("LAB_BAD_REQUEST", m.into())
+    Fail::new("LEMMAS_BAD_REQUEST", m.into())
 }
 
 /// What answers a call: as the store does, or its one record.
@@ -110,6 +143,8 @@ pub enum Shape {
     One,
     /// The answers of a batch, as `{"results": [...]}`.
     Batch,
+    /// An attachment: its bytes, of its type (`Answer::File`).
+    File,
 }
 
 /// A REST request as the database it names (`None`: the function's own)
@@ -123,14 +158,22 @@ pub struct Call {
 
 /// Whether a target is this API's.
 pub fn is_rest(target: &str) -> bool {
-    target.starts_with("/v0/") || is_singleton(target)
+    target.starts_with("/v0/") || is_singleton(target) || is_attachment(target) || crate::autos::is_auto(target)
+}
+
+/// Whether a target is an attachment's (`GET /attachments/BASE/ID`).
+pub fn is_attachment(target: &str) -> bool {
+    target.starts_with("/attachments/")
 }
 
 /// The database a target names: its base (`None`: `_`, the function's
 /// own).
 pub fn base(target: &str) -> Result<Option<String>, Fail> {
+    if crate::autos::is_auto(target) {
+        return crate::autos::base(target);
+    }
     let path = target.split_once('?').map_or(target, |(p, _)| p);
-    let rest = path.strip_prefix("/v0/").or_else(|| path.strip_prefix("/singleton/")).ok_or_else(|| bad("a target is /v0/BASE/... or /singleton/BASE/..."))?;
+    let rest = path.strip_prefix("/v0/").or_else(|| path.strip_prefix("/singleton/")).or_else(|| path.strip_prefix("/attachments/")).ok_or_else(|| bad("a target is /v0/BASE/... or /singleton/BASE/..."))?;
     match unescape(rest.split('/').next().unwrap_or(""))?.as_str() {
         "" => Err(bad("a target names its database: /v0/BASE/... (BASE _ for the function's own)")),
         "_" => Ok(None),
@@ -180,6 +223,9 @@ pub fn parse_singleton(method: &str, target: &str, body: &[u8]) -> Result<Single
 }
 
 pub fn parse(method: &str, target: &str, body: &[u8]) -> Result<Call, Fail> {
+    if is_attachment(target) {
+        return parse_attachment(method, target);
+    }
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let segs: Vec<String> = path.trim_start_matches("/v0/").split('/').map(unescape).collect::<Result<_, _>>()?;
     let q = query_pairs(query)?;
@@ -202,19 +248,69 @@ pub fn parse(method: &str, target: &str, body: &[u8]) -> Result<Call, Fail> {
     };
     let one = |calls: Vec<J>, shape| Ok(Call { base: base.clone(), calls, shape });
     match (method, segs.len(), segs.get(2).map(|s| s.as_str())) {
+        // A database's rollups (`docstore::rollups`). `_rollups` is no
+        // table's name.
+        (_, n, name) if segs.get(1).is_some_and(|s| s == "_rollups") => {
+            let call = match (method, n, name) {
+                ("GET", 2, _) => json!({"rollups": true}),
+                ("PUT", 3, Some(name)) => json!({"rollup": name, "define": body_json()?}),
+                ("DELETE", 3, Some(name)) => json!({"rollup": name, "remove": true}),
+                ("GET", 3, Some(name)) => {
+                    let mut sel = select_from_query(&q)?;
+                    // (A list's offset is text; a rollup's is how many to pass.)
+                    if let Some(o) = sel.get("offset").and_then(|o| o.as_str()).map(|o| o.parse::<u64>()) {
+                        sel["offset"] = json!(o.map_err(|_| bad("offset is a number"))?);
+                    }
+                    json!({"rollup": name, "select": sel})
+                }
+                ("POST", 4, Some(name)) if segs[3] == "totals" => json!({"rollup": name, "select": body_json()?}),
+                _ => return Err(bad("a rollup's target is /v0/BASE/_rollups (GET), /v0/BASE/_rollups/NAME (GET, PUT, DELETE) or /v0/BASE/_rollups/NAME/totals (POST)")),
+            };
+            one(vec![call], Shape::Whole)
+        }
         ("POST", 2, _) if segs[1] == "batch" => {
             let b = body_json()?;
             let calls = b.get("calls").and_then(|c| c.as_array()).ok_or_else(|| bad("a batch is {\"calls\": [...]}"))?;
             if calls.is_empty() || calls.len() > crate::wire::MAX_CALLS {
-                return Err(Fail::new("LAB_TOO_BIG", format!("a batch holds 1 to {} calls", crate::wire::MAX_CALLS)));
+                return Err(Fail::new("LEMMAS_TOO_BIG", format!("a batch holds 1 to {} calls", crate::wire::MAX_CALLS)));
             }
             one(calls.clone(), Shape::Batch)
         }
         ("GET", 2, _) => one(vec![json!({"table": table()?, "select": select_from_query(&q)?})], Shape::Whole),
         ("POST", 3, Some("listRecords")) => one(vec![json!({"table": table()?, "select": body_json()?})], Shape::Whole),
-        ("GET", 3, Some(id)) => one(vec![json!({"table": table()?, "find": id})], Shape::Whole),
+        // A table's fields and their rules (`docstore::fields`). `_fields`
+        // is no record's id.
+        ("GET", 3, Some("_fields")) => one(vec![json!({"table": table()?, "describe": true})], Shape::Whole),
+        ("PUT" | "DELETE", 4, Some("_fields")) => {
+            let mut rule = if method == "PUT" { body_json()? } else { json!({}) };
+            keys(&rule, "a field's rule", &["schema", "required", "unique", "index", "primary", "link", "lookup", "formula", "auto"])?;
+            rule["name"] = J::String(segs[3].clone());
+            one(vec![json!({"table": table()?, "setField": rule})], Shape::Whole)
+        }
+        // A table's records as Parquet (`docstore::tables_parquet`), a part
+        // a call: to a run, the file's bytes (the next part's offset in
+        // `lemmas-offset`); in a signed call's answer, the JSON.
+        // `_parquet` is no record's id.
+        ("GET", 3, Some("_parquet")) => one(vec![json!({"table": table()?, "parquet": select_from_query(&q)?})], Shape::File),
+        ("POST", 3, Some("_parquet")) => one(vec![json!({"table": table()?, "parquet": body_json()?})], Shape::File),
+        ("GET", 3, Some(id)) => {
+            // (`expand[]`: the records it links to, alongside.)
+            let mut c = json!({"table": table()?, "find": id});
+            let mut expand = Vec::new();
+            for (k, v) in &q {
+                match k.as_str() {
+                    "expand[]" | "expand" => expand.push(J::String(v.clone())),
+                    _ => return Err(bad(format!("{k} is not a parameter of a record (expand[])"))),
+                }
+            }
+            if !expand.is_empty() {
+                c["expand"] = J::Array(expand);
+            }
+            one(vec![c], Shape::Whole)
+        }
         ("POST", 2, _) => {
             let b = body_json()?;
+            keys(&b, "a create", &["records", "fields"])?;
             match (b.get("records"), b.get("fields")) {
                 (Some(r), None) => one(vec![json!({"table": table()?, "create": r})], Shape::Whole),
                 (None, Some(f)) => one(vec![json!({"table": table()?, "create": [{"fields": f}]})], Shape::One),
@@ -223,10 +319,12 @@ pub fn parse(method: &str, target: &str, body: &[u8]) -> Result<Call, Fail> {
         }
         ("PATCH" | "PUT", 2, _) => {
             let b = body_json()?;
+            keys(&b, "an update", &["records", "performUpsert"])?;
             let recs = b.get("records").ok_or_else(|| bad("an update is {\"records\": [{\"id\", \"fields\"}]}"))?;
             let replace = method == "PUT";
             match b.get("performUpsert") {
                 Some(u) => {
+                    keys(u, "performUpsert", &["fieldsToMergeOn"])?;
                     let on = u.get("fieldsToMergeOn").ok_or_else(|| bad("performUpsert gives fieldsToMergeOn"))?;
                     one(vec![json!({"table": table()?, "upsert": recs, "mergeOn": on, "replace": replace})], Shape::Whole)
                 }
@@ -235,6 +333,7 @@ pub fn parse(method: &str, target: &str, body: &[u8]) -> Result<Call, Fail> {
         }
         ("PATCH" | "PUT", 3, Some(id)) => {
             let b = body_json()?;
+            keys(&b, "an update of one record", &["fields", "increment", "when"])?;
             if b.get("fields").is_none() && b.get("increment").is_none() {
                 return Err(bad("an update is {\"fields\": {...}}, {\"increment\": {...}} or both"));
             }
@@ -251,8 +350,52 @@ pub fn parse(method: &str, target: &str, body: &[u8]) -> Result<Call, Fail> {
             one(vec![json!({"table": table()?, "delete": ids})], Shape::Whole)
         }
         ("DELETE", 3, Some(id)) => one(vec![json!({"table": table()?, "delete": [id]})], Shape::One),
-        _ => Err(Fail::new("LAB_BAD_REQUEST", format!("{method} {path} is not a call this API takes (/v0/BASE/TABLE[/RECORD])"))),
+        ("POST", 5, _) if segs[4] == "uploadAttachment" => {
+            let mut u = if q.iter().any(|(k, _)| k == "filename") {
+                // The bytes as they are.
+                let mut u = Map::new();
+                for (k, v) in &q {
+                    match k.as_str() {
+                        "filename" | "contentType" => {
+                            u.insert(k.clone(), J::String(v.clone()));
+                        }
+                        _ => return Err(bad(format!("{k} is not a parameter of an upload (filename, contentType)"))),
+                    }
+                }
+                u.insert("file".into(), J::String(docstore::attachments::base64_encode(body)));
+                J::Object(u)
+            } else {
+                let b = body_json()?;
+                keys(&b, "an upload", &["contentType", "file", "filename"])?;
+                b
+            };
+            u["record"] = J::String(segs[2].clone());
+            u["field"] = J::String(segs[3].clone());
+            one(vec![json!({"table": table()?, "upload": u})], Shape::Whole)
+        }
+        _ => Err(Fail::new("LEMMAS_BAD_REQUEST", format!("{method} {path} is not a call this API takes (/v0/BASE/TABLE[/RECORD])"))),
     }
+}
+
+/// `GET /attachments/BASE/ID`.
+fn parse_attachment(method: &str, target: &str) -> Result<Call, Fail> {
+    let path = target.split_once('?').map_or(target, |(p, _)| p);
+    let segs: Vec<String> = path.trim_start_matches("/attachments/").split('/').map(unescape).collect::<Result<_, _>>()?;
+    let [b, id] = segs.as_slice() else {
+        return Err(bad("an attachment's target is /attachments/BASE/ID (BASE _ for the function's own database)"));
+    };
+    if method != "GET" || b.is_empty() {
+        return Err(bad("an attachment is read with GET /attachments/BASE/ID"));
+    }
+    Ok(Call { base: if b == "_" { None } else { Some(b.clone()) }, calls: vec![json!({"attachment": id})], shape: Shape::File })
+}
+
+/// A body's keys are those the call takes (`tables::only_keys`).
+fn keys(v: &J, what: &str, takes: &[&str]) -> Result<(), Fail> {
+    docstore::tables::only_keys(v, what, takes).map_err(|e| match e {
+        docstore::Error::Invalid(m) => bad(m),
+        e => bad(format!("{e:?}")),
+    })
 }
 
 fn query_pairs(q: &str) -> Result<Vec<(String, String)>, Fail> {
@@ -268,6 +411,7 @@ fn query_pairs(q: &str) -> Result<Vec<(String, String)>, Fail> {
 fn select_from_query(q: &[(String, String)]) -> Result<J, Fail> {
     let mut s = Map::new();
     let mut fields = Vec::new();
+    let mut expand = Vec::new();
     let mut sorts: alloc::collections::BTreeMap<usize, Map<String, J>> = alloc::collections::BTreeMap::new();
     for (k, v) in q {
         let num = || v.parse::<u64>().map(|n| json!(n)).map_err(|_| bad(format!("{k} is a number")));
@@ -279,6 +423,7 @@ fn select_from_query(q: &[(String, String)]) -> Result<J, Fail> {
                 s.insert("offset".into(), J::String(v.clone()));
             }
             "fields[]" | "fields" => fields.push(J::String(v.clone())),
+            "expand[]" | "expand" => expand.push(J::String(v.clone())),
             "filter" => {
                 s.insert("filter".into(), serde_json::from_str(v).map_err(|e| bad(format!("filter is a filter's JSON: {e}")))?);
             }
@@ -292,11 +437,16 @@ fn select_from_query(q: &[(String, String)]) -> Result<J, Fail> {
                 }
                 sorts.entry(n).or_default().insert(what.into(), J::String(v.clone()));
             }
-            _ => return Err(bad(format!("{k} is not a parameter of a list (pageSize, offset, maxRecords, fields[], sort[N][field], sort[N][direction], filter)"))),
+            "filterByFormula" => return Err(bad("filterByFormula is not taken: give filter, the conditions as JSON, as in filter={\"Status\":\"Done\"}")),
+            "view" => return Err(bad("tables have no views: give filter and sort")),
+            _ => return Err(bad(format!("{k} is not a parameter of a list (pageSize, offset, maxRecords, fields[], sort[N][field], sort[N][direction], filter, expand[])"))),
         }
     }
     if !fields.is_empty() {
         s.insert("fields".into(), J::Array(fields));
+    }
+    if !expand.is_empty() {
+        s.insert("expand".into(), J::Array(expand));
     }
     if !sorts.is_empty() {
         s.insert("sort".into(), J::Array(sorts.into_values().map(J::Object).collect()));
@@ -308,7 +458,7 @@ fn select_from_query(q: &[(String, String)]) -> Result<J, Fail> {
 pub fn shape(shape: Shape, mut outs: Vec<J>) -> J {
     match shape {
         Shape::Batch => json!({"results": outs}),
-        Shape::Whole => outs.pop().unwrap_or(J::Null),
+        Shape::Whole | Shape::File => outs.pop().unwrap_or(J::Null),
         Shape::One => outs.pop().and_then(|mut o| o.get_mut("records").and_then(|r| r.as_array_mut()).and_then(|r| if r.is_empty() { None } else { Some(r.remove(0)) })).unwrap_or(J::Null),
     }
 }
@@ -357,6 +507,12 @@ mod tests {
         assert_eq!(p("POST", "/v0/shop/T/listRecords", r#"{"pageSize": 3}"#).calls[0], json!({"table": "T", "select": {"pageSize": 3}}));
         assert_eq!(p("POST", "/v0/shop/T/listRecords", "").base.as_deref(), Some("shop"));
         assert_eq!(p("GET", "/v0/_/T/recABC", "").calls[0], json!({"table": "T", "find": "recABC"}));
+        assert_eq!(p("GET", "/v0/_/T/recABC?expand[]=Customer&expand%5B%5D=Tags", "").calls[0], json!({"table": "T", "find": "recABC", "expand": ["Customer", "Tags"]}));
+        assert_eq!(p("GET", "/v0/_/T?expand[]=Customer", "").calls[0], json!({"table": "T", "select": {"expand": ["Customer"]}}));
+        assert_eq!(
+            p("PUT", "/v0/_/T/_fields/Customer", r#"{"link": {"table": "Customers", "onDelete": "clear"}}"#).calls[0],
+            json!({"table": "T", "setField": {"name": "Customer", "link": {"table": "Customers", "onDelete": "clear"}}})
+        );
         let one = p("POST", "/v0/_/T", r#"{"fields": {"A": 1}}"#);
         assert_eq!((one.calls[0].clone(), one.shape), (json!({"table": "T", "create": [{"fields": {"A": 1}}]}), Shape::One));
         assert_eq!(p("POST", "/v0/_/T", r#"{"records": [{"fields": {"A": 1}}]}"#).shape, Shape::Whole);
@@ -367,11 +523,42 @@ mod tests {
         assert_eq!(p("PATCH", "/v0/_/T/recX", r#"{"fields": {"A": null}}"#).calls[0], json!({"table": "T", "update": [{"id": "recX", "fields": {"A": null}}], "replace": false}));
         assert_eq!(p("DELETE", "/v0/_/T?records[]=a&records%5B%5D=b", "").calls[0], json!({"table": "T", "delete": ["a", "b"]}));
         assert_eq!(p("DELETE", "/v0/_/T/a", "").shape, Shape::One);
+        assert_eq!(p("GET", "/v0/_/T/_fields", "").calls[0], json!({"table": "T", "describe": true}));
+        assert_eq!(
+            p("PUT", "/v0/_/T/_fields/Due%20date", r#"{"schema": {"type": "string", "format": "date"}, "required": true}"#).calls[0],
+            json!({"table": "T", "setField": {"name": "Due date", "schema": {"type": "string", "format": "date"}, "required": true}})
+        );
+        assert_eq!(p("DELETE", "/v0/_/T/_fields/Due", "").calls[0], json!({"table": "T", "setField": {"name": "Due"}}));
+        assert_eq!(p("GET", "/v0/shop/_rollups", "").calls[0], json!({"rollups": true}));
+        assert_eq!(p("PUT", "/v0/_/_rollups/By%20month", r#"{"from": "Orders", "sum": ["Amount"]}"#).calls[0], json!({"rollup": "By month", "define": {"from": "Orders", "sum": ["Amount"]}}));
+        assert_eq!(p("DELETE", "/v0/_/_rollups/Sales", "").calls[0], json!({"rollup": "Sales", "remove": true}));
+        assert_eq!(
+            p("GET", "/v0/_/_rollups/Sales?filter=%7B%22Customer%22%3A%22ada%22%7D&sort[0][field]=sum.Amount&sort[0][direction]=desc&maxRecords=10&offset=20", "").calls[0],
+            json!({"rollup": "Sales", "select": {"filter": {"Customer": "ada"}, "sort": [{"field": "sum.Amount", "direction": "desc"}], "maxRecords": 10, "offset": 20}})
+        );
+        assert_eq!(p("POST", "/v0/_/_rollups/Sales/totals", r#"{"maxRecords": 3}"#).calls[0], json!({"rollup": "Sales", "select": {"maxRecords": 3}}));
+        for (m, t) in [("POST", "/v0/_/_rollups"), ("PATCH", "/v0/_/_rollups/Sales"), ("GET", "/v0/_/_rollups/Sales/totals"), ("POST", "/v0/_/_rollups/Sales/other"), ("GET", "/v0/_/_rollups/Sales?offset=x")] {
+            assert!(parse(m, t, b"{}").is_err(), "{m} {t}");
+        }
         let b = p("POST", "/v0/_/batch", r#"{"calls": [{"table": "T", "find": "x"}, {"table": "U", "select": {}}]}"#);
         assert_eq!((b.calls.len(), b.shape), (2, Shape::Batch));
-        for (m, t, body) in [("GET", "/v0/", ""), ("GET", "/v0/_", ""), ("POST", "/v0/_/T", "{}"), ("GET", "/v0/_/T?bogus=1", ""), ("GET", "/v0/_/T?filter=nope", ""), ("PATCH", "/v0/_/T", "{}"), ("POST", "/v0/_/batch", r#"{"calls": []}"#), ("HEAD", "/v0/_/T", ""), ("GET", "/v0/_/T/a/b", ""), ("GET", "/v0/_/T?x=%zz", "")] {
+        for (m, t, body) in [("GET", "/v0/", ""), ("GET", "/v0/_", ""), ("POST", "/v0/_/T", "{}"), ("GET", "/v0/_/T?bogus=1", ""), ("GET", "/v0/_/T?filter=nope", ""), ("PATCH", "/v0/_/T", "{}"), ("POST", "/v0/_/batch", r#"{"calls": []}"#), ("HEAD", "/v0/_/T", ""), ("GET", "/v0/_/T/a/b", ""), ("GET", "/v0/_/T?x=%zz", ""),
+            ("GET", "/v0/_/T?filterByFormula=%7BA%7D%3D1", ""), ("GET", "/v0/_/T?view=Grid", ""), ("POST", "/v0/_/T", r#"{"fields": {}, "typecast": true}"#),
+            ("PATCH", "/v0/_/T", r#"{"records": [], "typecast": true}"#), ("PATCH", "/v0/_/T", r#"{"records": [], "performUpsert": {"fieldsToMergeOn": ["A"], "x": 1}}"#),
+            ("PATCH", "/v0/_/T/recX", r#"{"fields": {}, "Increment": {"A": 1}}"#),
+            ("PUT", "/v0/_/T/_fields/Due", r#"{"name": "Other"}"#), ("PUT", "/v0/_/T/_fields/Due", r#"{"type": "string"}"#), ("POST", "/v0/_/T/_fields/Due", "{}"), ("PUT", "/v0/_/T/_fields", "{}")] {
             assert!(parse(m, t, body.as_bytes()).is_err(), "{m} {t} {body}");
         }
+    }
+
+    #[test]
+    fn a_formula_is_refused_by_name() {
+        let says = |m: &str, t: &str| match parse(m, t, b"") {
+            Err(f) => f.msg.clone(),
+            Ok(_) => String::new(),
+        };
+        assert!(says("GET", "/v0/_/T?filterByFormula=1").contains("filterByFormula is not taken: give filter"));
+        assert!(says("GET", "/v0/_/T?view=Grid").contains("no views"));
     }
 
     #[test]

@@ -109,12 +109,12 @@ return badge("views", str(views)), 200, {"content-type": "image/svg+xml"}
    badge tenant=20 key=KEY code=/app db jsrt badge
    ```
 
-2. **Deploy.** Make a key once (`lab keygen badge.key`, and put the hex it
+2. **Deploy.** Make a key once (`lemmas keygen badge.key`, and put the hex it
    prints on the line as `key=`), then deploy this folder. Lab takes a zip
    with `app.js` or `app.py` at its top:
 
    ```sh
-   lab --deploy http://DEPLOY-SERVICE:8090 --key badge.key --as badge deploy .
+   lemmas --deploy http://DEPLOY-SERVICE:8090 --key badge.key --as badge deploy .
    ```
 
 3. **Try it.** The gateway finds a function by the first label of the
@@ -127,12 +127,12 @@ return badge("views", str(views)), 200, {"content-type": "image/svg+xml"}
    curl -s  https://badge.lab.example.com/home.json                 # {"page":"home","views":2}
    ```
 
-4. **Look at the state.** Outside the function, the `lab` tool reads and
+4. **Look at the state.** Outside the function, the `lemmas` tool reads and
    changes the same singletons. The function's own database is `fn:badge`:
 
    ```sh
-   lab db singleton fn:badge counter home get           # {"state": {...}, "alarm": null}
-   lab db singleton fn:badge counter home add '{"n": 100}'   # add 100 views by hand
+   lemmas db singleton fn:badge counter home get           # {"state": {...}, "alarm": null}
+   lemmas db singleton fn:badge counter home add '{"n": 100}'   # add 100 views by hand
    ```
 
 ## Exercises

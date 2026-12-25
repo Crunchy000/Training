@@ -440,13 +440,17 @@ pub fn parse_sort(v: &Value) -> Result<SortSpec, Error> {
         .collect()
 }
 
-/// A document's key for one sort field: missing sorts as null, an array by
-/// its least element ascending, its greatest descending (as MongoDB).
+/// A document's key for one sort field: missing sorts as null, a list
+/// as a list (after every text, item by item), not by its items, and
+/// an object as an object, whatever is in it.
 fn sort_key(doc: &Value, path: &str, dir: i32) -> Value {
     let vals = resolve(doc, path);
-    let cands: Vec<&Value> = vals.iter().flat_map(|v| if let Value::Array(a) = v { if a.is_empty() { vec![*v] } else { a.iter().collect() } } else { vec![*v] }).collect();
-    let best = if dir > 0 { cands.into_iter().min_by(|a, b| cmp_values(a, b)) } else { cands.into_iter().max_by(|a, b| cmp_values(a, b)) };
-    best.cloned().unwrap_or(Value::Null)
+    let best = if dir > 0 { vals.into_iter().min_by(|a, b| cmp_values(a, b)) } else { vals.into_iter().max_by(|a, b| cmp_values(a, b)) };
+    match best {
+        // (Objects are not ordered among themselves: `docs::index_keys`.)
+        Some(Value::Object(_)) => Value::Object(Default::default()),
+        v => v.cloned().unwrap_or(Value::Null),
+    }
 }
 
 pub fn cmp_docs(a: &Value, b: &Value, s: &SortSpec) -> Ordering {
@@ -553,10 +557,11 @@ mod tests {
         let mut docs = vec![json!({"_id": 1, "a": 3}), json!({"_id": 2}), json!({"_id": 3, "a": [1, 9]}), json!({"_id": 4, "a": "s"})];
         docs.sort_by(|a, b| cmp_docs(a, b, &vec![("a".into(), 1)]));
         let ids: Vec<i64> = docs.iter().map(|d| d["_id"].as_i64().unwrap()).collect();
-        assert_eq!(ids, vec![2, 3, 1, 4]);
+        // (None, a number, text, a list: the types' order.)
+        assert_eq!(ids, vec![2, 1, 4, 3]);
         docs.sort_by(|a, b| cmp_docs(a, b, &vec![("a".into(), -1)]));
         let ids: Vec<i64> = docs.iter().map(|d| d["_id"].as_i64().unwrap()).collect();
-        assert_eq!(ids, vec![4, 3, 1, 2]);
+        assert_eq!(ids, vec![3, 4, 1, 2]);
         let d = json!({"_id": 1, "a": 1, "b": {"c": 2, "d": 3}});
         assert_eq!(project(&d, &json!({"b.c": 1})).unwrap(), json!({"_id": 1, "b": {"c": 2}}));
         assert_eq!(project(&d, &json!({"a": 0, "_id": 0})).unwrap(), json!({"b": {"c": 2, "d": 3}}));

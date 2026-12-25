@@ -4,8 +4,9 @@
 // Headers, Request, Response, URL, URLSearchParams, TextEncoder,
 // TextDecoder, setTimeout, crypto.randomUUID and crypto.subtle.digest;
 // `call` for the tenant's other functions, `fetch` for outgoing requests;
-// env.TABLES, env.SINGLETONS, env.DB and env.DATABASES for its databases'
-// tables of records and singletons, env.OBJECTS for its object storage.
+// env.TABLES, env.SINGLETONS, env.AUTOMATIONS, env.DB and env.DATABASES
+// for its databases' tables of records, rollups, attachments, singletons
+// and automations, env.OBJECTS for its object storage.
 //
 // What a binding asks of the platform is written to a device file
 // (/dev/lab/db, /dev/lab/call, /dev/lab/fetch, /dev/lab/obj) and the
@@ -427,11 +428,18 @@ const OBJECTS = Object.freeze({
   },
 });
 
-// ---- DB: the function's databases (Lab's jsrt prelude, main 116e78e, its
-// transport the page's): tables of records and singletons.
+// ---- DB: the function's databases (Lab's jsrt prelude, main e1a7af0,
+// its transport the page's: /dev/lab/db): tables of records in the shape
+// of Airtable's API, rollups, attachments, singletons and automations,
+// each call one REST request on the db link, which the page's db task
+// runs on Lab's native store. env.DB is the function's first database; a
+// line with db=NAME,... has its tenant's databases by name too, as
+// env.DATABASES.NAME (or DB.database("NAME")). Each has table(name),
+// transaction(calls), rollup(name), attachment(a), singletons and
+// automations.
 // A call that failed: kind ("refused": its own error, nothing kept;
 // "retry": certainly not applied; "unknown": maybe applied), and from
-// the db task its code (LAB_NOT_FOUND, LAB_INVALID, ...: stable, to
+// the db task its code (LEMMAS_NOT_FOUND, LEMMAS_INVALID, ...: stable, to
 // match on), the batch's call it failed on (from 1) and a hint, which
 // the message ends with too.
 class DbError extends Error {
@@ -455,8 +463,15 @@ function database(name) {
     // A table of records in this database, and calls on several at once.
     table(t) { return table(name, t); },
     transaction(calls) { return transaction(name, calls); },
+    // A rollup of one of its tables (below), and the rollups it has.
+    rollup(r) { return new Rollup(name, r); },
+    async rollups() { return (await rest("GET", `${basePath(name)}/_rollups`)).rollups; },
+    // An attachment's file, as a Response (above).
+    attachment(a) { return attachment(name, a); },
     // Its singletons (below).
     get singletons() { return singletons(name); },
+    // Its automations (below).
+    get automations() { return automations(name); },
   });
   dbs.set(name, d);
   return d;
@@ -477,11 +492,14 @@ const DATABASES = new Proxy(Object.freeze(Object.create(null)), {
 //   const r = await tasks.create({ Name: "ship", Points: 3 });
 //   await tasks.update(r.id, { Points: 5 });
 //   await tasks.increment(r.id, { Views: 1 });                               // atomic: none lost
-//   await tasks.update(r.id, { Status: "taken" }, { when: { Status: "open" } }); // else DbError LAB_CONDITION
+//   await tasks.update(r.id, { Status: "taken" }, { when: { Status: "open" } }); // else DbError LEMMAS_CONDITION
 //   await tasks.find(r.id);
+//   await tasks.where("Status", "=", "open").filter("Points", ">", 2).order("desc").limit(20).all();  // below
 //   await tasks.select({ filter: { Points: { ">": 2 } }, sort: [{ field: "Points", direction: "desc" }] }).all();
 //   await tasks.upsert([{ fields: { Name: "ship", Points: 8 } }], { fieldsToMergeOn: ["Name"] });
 //   await tasks.destroy(r.id);
+//   const doc = await tasks.upload(r.id, "Files", bytes, { filename: "plan.pdf", contentType: "application/pdf" });
+//   return env.DB.attachment(doc.fields.Files[0]);                           // a Response of the file
 //   await env.DB.transaction([{ table: "Tasks", create: [...] }, { table: "Log", create: [...] }]);  // all or nothing
 async function rest(method, path, body) {
   const b = body === undefined ? new Uint8Array(0) : enc.encode(JSON.stringify(body));
@@ -495,10 +513,24 @@ async function rest(method, path, body) {
     throw new DbError(`db: ${j.error}`, j.kind, j);
   }
 }
+// A request whose body is bytes, answered as it is (attachments).
+async function restRaw(method, path, bytes) {
+  const w = wire(method, path, [], bytes);
+  for (let tries = 0; ; tries++) {
+    const r = down(exchange("/dev/lab/db", w));
+    if (r.status === 200) return r;
+    let j = {};
+    try { j = JSON.parse(dec.decode(r.body)); } catch (_) { /* not JSON */ }
+    if (j.kind === "retry" && tries < 2) continue;
+    throw new DbError(`db: ${j.error || `an answer of ${r.status}`}`, j.kind || "unknown", j);
+  }
+}
 const basePath = (db) => `/v0/${db === undefined ? "_" : encodeURIComponent(db)}`;
 const isFields = (f) => f !== null && typeof f === "object" && !Array.isArray(f);
 // A select's pages: firstPage(), eachPage(fn) (fn(records) may return
-// false to stop), all(); or for await (const r of query).
+// false to stop), all(); or for await (const r of query). page(offset)
+// -> {records, offset, cost}: cost is what the page read ({records,
+// indexEntries, index: the field whose index it read by, keys, bytes}).
 class Query {
   constructor(t, opts) { this.t = t; this.opts = { ...opts }; }
   async page(offset) {
@@ -593,8 +625,10 @@ class TableQuery {
     if (!Number.isInteger(n) || n < 1) throw new TypeError("db: limit is a whole number, 1 or more");
     return this.with({ limit: n });
   }
-  // Only these fields of each record.
+  // Only these fields of each record; and link fields whose linked
+  // records come with each (record.linked.Customer).
   fields(...names) { return this.with({ fields: names.flat() }); }
+  expand(...names) { return this.with({ expand: names.flat() }); }
   // The select it is, as the db task takes it (a transaction's
   // {table, select}).
   toSelect() {
@@ -607,6 +641,7 @@ class TableQuery {
       s.pageSize = Math.min(q.limit, 100);
     }
     if (q.fields) s.fields = q.fields;
+    if (q.expand) s.expand = q.expand;
     return s;
   }
   toJSON() { return this.toSelect(); }
@@ -632,7 +667,12 @@ class Table {
     if (!isFields(x)) throw new TypeError("db: create takes a record's fields, or a list of them");
     return rest("POST", this.path, { fields: x });
   }
-  async find(id) { return rest("GET", `${this.path}/${encodeURIComponent(id)}`); }
+  // find(id, {expand: ["Customer"]}) -> the record; with expand, the
+  // records its link fields name alongside (record.linked.Customer)
+  async find(id, { expand } = {}) {
+    const q = Array.isArray(expand) && expand.length ? `?${expand.map((f) => `expand[]=${encodeURIComponent(f)}`).join("&")}` : "";
+    return rest("GET", `${this.path}/${encodeURIComponent(id)}${q}`);
+  }
   // update(id, fields, {when}) -> the record; update([{id, fields, increment, when}, ...]) -> records
   async update(a, b, o) { return this.change("PATCH", a, b, o); }
   async replace(a, b, o) { return this.change("PUT", a, b, o); }
@@ -653,6 +693,10 @@ class Table {
     return rest(replace ? "PUT" : "PATCH", this.path, { records, performUpsert: { fieldsToMergeOn } });
   }
   // destroy(id) -> {id, deleted}; destroy([ids]) -> [{id, deleted}, ...]
+  // A record that others link to (setField's link): refused
+  // (LEMMAS_RULE), or with unlinked: [{table, id, field}] (links
+  // cleared) and alsoDeleted: [{table, id}] (records deleted with it),
+  // as each link's onDelete says.
   async destroy(x) {
     if (Array.isArray(x)) return (await rest("DELETE", `${this.path}?${x.map((i) => `records[]=${encodeURIComponent(i)}`).join("&")}`)).records;
     return rest("DELETE", `${this.path}/${encodeURIComponent(x)}`);
@@ -663,6 +707,98 @@ class Table {
   filter(...a) { return new TableQuery(this).filter(...a); }
   order(d) { return new TableQuery(this).order(d); }
   limit(n) { return new TableQuery(this).limit(n); }
+  // fields() -> [{name, schema, required, unique, index}, ...]: the
+  // fields the table's records have had, and the rule of each that has
+  // one (index: false on one whose index is off; building: true while
+  // a field's index is built; indexRefused, uniqueRefused: why one was
+  // taken off)
+  async fields() { return (await rest("GET", `${this.path}/_fields`)).fields; }
+  // setField(name, {schema, required, unique, index, primary, link, lookup, formula, auto}) -> the field.
+  // schema is a small part of JSON Schema ({type: "string", format:
+  // "date-time"}: kept in UTC); a write that does not meet a rule is
+  // refused (LEMMAS_RULE), and a second record with a unique field's
+  // value (LEMMAS_DUPLICATE). Every field has an index, for a big
+  // table's filters on the field and its pages sorted by it, and a text
+  // of an indexed field is 1024 bytes at most (LEMMAS_RULE): index:
+  // false takes a field's index off, for longer text. It can be put
+  // back at any time (leave index out), is built beside the calls (a
+  // table's answers are the same before, during and after), and a table
+  // has at most 32 (fields after its first 32 start with index: false).
+  // primary: true, set before the table's first record, makes the
+  // field the table's primary field: each record is made with a text
+  // of 1 to 255 bytes for it that no other has (LEMMAS_DUPLICATE), that
+  // value is the record's id (find, update and destroy take it), and
+  // the table is in its order. It stays, and a record keeps its value.
+  // link: {table: "Customers", onDelete: "refuse" | "clear" | "cascade"}
+  // makes the field a link: it holds the id of a record of that table,
+  // or a list of ids, and a write of an id with no record is refused
+  // (LEMMAS_RULE). A delete of a linked record is refused (the
+  // default), clears the links to it, or deletes the linking records
+  // too. select({filter: {Customer: id}}) finds the records that link
+  // to one, and select({expand: ["Customer"]}) gives each record's
+  // linked records with it (record.linked.Customer).
+  // lookup: {link: "Customer", field: "Name"} makes the field a lookup:
+  // each record keeps the Name of the record its Customer link names
+  // (a list of them where the link holds a list), a stored field to
+  // filter, sort and total by like any other. The store writes it: as
+  // the record's link is written, and, beside the calls, when the
+  // linked record's Name changes (until then the records hold the
+  // name as it was; fields() says refreshing: true of the field
+  // meanwhile). A write that gives it another value is refused
+  // (LEMMAS_RULE).
+  // formula: "Price * Qty" makes the field a formula, in CEL
+  // (core/DOCSTORE.md, "Formula fields": operators, ? :, text and
+  // list functions, timestamp() and duration(), math.round; numbers
+  // are JSON's, so 7 / 2 is 3.5). The store works it out of the
+  // record's other fields each time the record is written and stores
+  // it, a field to filter, sort and total by like any other. Fields
+  // are named bare (Qty) or fields["Unit price"]; one with no value is
+  // null (has(Qty)). A text that is no formula, or names a field the
+  // table has not, is refused here (LEMMAS_INVALID); a record it
+  // cannot be worked out of has no value for it. The answer's sample
+  // says how the table's first records fared ({records, errors,
+  // error}), and refreshing: true while the records there are filled.
+  // auto: "createdTime", "modifiedTime", "createdBy", "modifiedBy" or
+  // "number" makes the field one of the record's details, which the
+  // store keeps of every record and writes (core/DOCSTORE.md, "Record
+  // details"): when it was made and last changed (a call that leaves
+  // it as it was changes nothing), by whom ("fn:NAME" for a function,
+  // "key:NAME" for a signed request, "account:..." for a person in
+  // the console), or its number in the table (1, 2, 3...: never given
+  // twice; name a new field for it). A write that gives it another
+  // value is refused (LEMMAS_RULE).
+  // What is left out is taken off; unsetField(name) takes all of it off.
+  async setField(name, rule = {}) {
+    if (typeof name !== "string" || !isFields(rule)) throw new TypeError("db: setField takes (name, {schema, required, unique, index, primary, link, lookup, formula, auto})");
+    return rest("PUT", `${this.path}/_fields/${encodeURIComponent(name)}`, rule);
+  }
+  async unsetField(name) { return rest("DELETE", `${this.path}/_fields/${encodeURIComponent(name)}`); }
+  // upload(recordId, field, data, {filename, contentType}) -> the record,
+  // the file added to the field's attachments (3 MB at most; data a
+  // Uint8Array, ArrayBuffer, Blob or string). Read it back with
+  // env.DB.attachment(record.fields.Field[0]).
+  async upload(id, field, data, { filename, contentType } = {}) {
+    if (typeof id !== "string" || typeof field !== "string" || typeof filename !== "string") throw new TypeError("db: upload takes (recordId, field, data, {filename, contentType})");
+    const b = typeof data === "string" ? enc.encode(data)
+      : data instanceof Uint8Array ? data
+      : data instanceof ArrayBuffer ? new Uint8Array(data)
+      : data && typeof data.arrayBuffer === "function" ? new Uint8Array(await data.arrayBuffer())
+      : null;
+    if (b === null) throw new TypeError("db: upload's data is a Uint8Array, an ArrayBuffer, a Blob or a string");
+    const type = contentType || (data && typeof data.type === "string" && data.type) || "";
+    const q = `filename=${encodeURIComponent(filename)}${type ? `&contentType=${encodeURIComponent(type)}` : ""}`;
+    const r = await restRaw("POST", `${this.path}/${encodeURIComponent(id)}/${encodeURIComponent(field)}/uploadAttachment?${q}`, b);
+    return JSON.parse(new TextDecoder().decode(r.body));
+  }
+}
+// An attachment's file (an attachment of a record's field, or its id),
+// as a Response of its type: return it from fetch() to serve it.
+async function attachment(db, a) {
+  const id = typeof a === "string" ? a : a && a.id;
+  if (typeof id !== "string" || !/^att[A-Za-z0-9]{14}$/.test(id)) throw new TypeError("db: attachment takes an attachment ({id: \"att...\"}) or its id");
+  const r = await restRaw("GET", `/attachments/${db === undefined ? "_" : encodeURIComponent(db)}/${id}`, new Uint8Array(0));
+  const type = (r.headers.find((p) => p[0].toLowerCase() === "content-type") || [])[1] || "application/octet-stream";
+  return new Response(r.body, { status: 200, headers: { "content-type": type } });
 }
 const tbls = new Map();
 function table(db, name) {
@@ -676,6 +812,39 @@ function table(db, name) {
 async function transaction(db, calls) {
   if (!Array.isArray(calls) || calls.length === 0) throw new TypeError("db: transaction takes a non-empty list of calls");
   return (await rest("POST", `${basePath(db)}/batch`, { calls })).results;
+}
+// ---- Rollups (DOCSTORE.md, "Rollups"): a table's totals, kept as its
+// records are written, so that reading them reads no record. For each
+// group (the records with the same values of `by`; a date by day, week,
+// month or year) a count, sums, averages, how many have a field filled
+// in, a field's lowest and highest value and how many different values
+// it has. env.DB.rollup(name), or env.DATABASES.shop.rollup(name).
+//
+//   const sales = env.DB.rollup("Sales");
+//   await sales.define({ from: "Orders", by: ["Customer", { month: "Date" }], sum: ["Amount"] });  // once; the same again changes nothing
+//   await sales.totals({ filter: { Customer: "ada" } });
+//     // -> [{ by: { Customer: "ada", Date: "2026-12" }, count: 3, sum: { Amount: 120 } }, ...]
+//   await sales.totals({ sort: [{ field: "sum.Amount", direction: "desc" }], maxRecords: 10 });    // the top ten
+//   await env.DB.rollup("Seen").define({ from: "Orders", by: ["Customer"], min: ["Date"], max: ["Date"], distinct: ["Product"] });
+//     // totals: [{ by: { Customer: "ada" }, count: 3, min: { Date: "2026-11-03" }, max: { Date: "2026-12-24" }, distinct: { Product: 2 } }, ...]
+class Rollup {
+  constructor(db, name) {
+    if (typeof name !== "string" || name.length === 0 || name.length > 64 || name.includes("\0")) throw new TypeError("db: a rollup's name is 1 to 64 bytes");
+    this.db = db;
+    this.name = name;
+    this.path = `${basePath(db)}/_rollups/${encodeURIComponent(name)}`;
+  }
+  // define({from, by, sum, average, filled, min, max, distinct, filter}) -> the rollup; a
+  // long table is counted in the background ({building: true} until done)
+  async define(def) {
+    if (!isFields(def)) throw new TypeError("db: define takes {from, by, sum, average, filled, min, max, distinct, filter}");
+    return rest("PUT", this.path, def);
+  }
+  // totals({filter, sort, maxRecords, offset}) -> the totals (100 at
+  // most, or maxRecords, up to 1000); page() -> {totals, offset, building}
+  async totals(opts = {}) { return (await this.page(opts)).totals; }
+  async page(opts = {}) { return rest("POST", `${this.path}/totals`, opts); }
+  async remove() { return rest("DELETE", this.path); }
 }
 const TABLES = new Proxy(Object.freeze(Object.create(null)), {
   get(_, k) { return typeof k === "string" ? table(undefined, k) : undefined; },
@@ -731,6 +900,51 @@ function singletons(db) {
 }
 const SINGLETONS = singletons(undefined);
 
+// ---- Automations (DOCSTORE.md, "Automations"): a function run when a
+// table's records are created, updated, deleted or come to match a
+// filter, at a schedule, or at a singleton's alarm. The function gets
+// each event in its automation(event, env, ctx) handler (below), and
+// must have the database on its line. env.AUTOMATIONS, or
+// env.DATABASES.shop.automations.
+//
+//   await env.AUTOMATIONS.set("welcome", { table: "Users", on: "created", function: "mailer" });
+//   await env.AUTOMATIONS.set("done", { table: "Tasks", on: "matches", filter: { Status: "Done" }, function: "notify" });
+//   await env.AUTOMATIONS.set("nightly", { cron: "0 2 * * *", function: "report" });   // UTC
+//   await env.AUTOMATIONS.set("tick", { every: "15m", function: "poll" });
+//   await env.AUTOMATIONS.update("done", { enabled: false });
+//   await env.AUTOMATIONS.get("done");     // with its latest runs
+//   await env.AUTOMATIONS.test("done");    // { event }: sent now
+function automations(db) {
+  const base = `/automations/${db === undefined ? "_" : encodeURIComponent(db)}`;
+  const at = (n) => {
+    if (typeof n !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(n)) throw new TypeError("db: an automation's name is 1 to 64 of letters, digits, - and _");
+    return `${base}/${n}`;
+  };
+  return Object.freeze({
+    async list() { return (await rest("GET", base)).automations; },
+    get(n) { return rest("GET", at(n)); },
+    set(n, def) { return rest("PUT", at(n), def); },
+    update(n, patch) { return rest("PATCH", at(n), patch); },
+    delete(n) { return rest("DELETE", at(n)); },
+    test(n, recordId) { return rest("POST", `${at(n)}/test`, recordId === undefined ? {} : { recordId }); },
+  });
+}
+const AUTOMATIONS = automations(undefined);
+// An event sent to this function, checked: read back from the database
+// it came from (only that database's functions reach it), so a visitor
+// cannot pass one off. null: not an event, or not a real one.
+async function eventOf(req) {
+  const id = req.headers.get("lemmas-event");
+  const db = req.headers.get("lemmas-database");
+  if (!id || !db || !/^evt[A-Za-z0-9]{14}$/.test(id)) return null;
+  try {
+    return await rest("GET", `/events/${encodeURIComponent(db)}/${id}`);
+  } catch (e) {
+    if (e instanceof DbError && e.code === "LEMMAS_NOT_FOUND") return null;
+    throw e;
+  }
+}
+
 // console.log of objects as a Worker's console shows them.
 const show = (v) => (typeof v === "string" ? v : v instanceof Error ? `${v.name}: ${v.message}` : (() => { try { return JSON.stringify(v, (k, x) => (typeof x === "bigint" ? `${x}n` : x instanceof Uint8Array ? `Uint8Array(${x.length})` : x)) ?? String(v); } catch { return String(v); } })());
 const line = (args) => args.map(show).join(" ") + "\n";
@@ -740,13 +954,13 @@ const console = {
 };
 
 // The function's environment (its line's env= file): the names in
-// LAB_VARS, then its bindings, which win over a variable of the same name.
+// LEMMAS_VARS, then its bindings, which win over a variable of the same name.
 export function makeEnv() {
   const vars = {};
-  for (const k of (std.getenv("LAB_VARS") ?? "").split(",")) if (k) vars[k] = std.getenv(k) ?? "";
-  return Object.freeze(Object.assign(Object.create(null), vars, { OBJECTS, DB, DATABASES, TABLES, SINGLETONS }));
+  for (const k of (std.getenv("LEMMAS_VARS") ?? "").split(",")) if (k) vars[k] = std.getenv(k) ?? "";
+  return Object.freeze(Object.assign(Object.create(null), vars, { OBJECTS, DB, DATABASES, TABLES, SINGLETONS, AUTOMATIONS }));
 }
 
-Object.assign(globalThis, { TextEncoder, TextDecoder, URL, URLSearchParams, Headers, Request, Response, setTimeout, clearTimeout, crypto, console, call, fetch, OBJECTS, DB, DATABASES, DbError });
+Object.assign(globalThis, { TextEncoder, TextDecoder, URL, URLSearchParams, Headers, Request, Response, setTimeout, clearTimeout, crypto, console, call, fetch, OBJECTS, DB, DATABASES, TABLES, SINGLETONS, AUTOMATIONS, DbError });
 export const env = makeEnv();
-export { b64, unb64, dec };
+export { b64, unb64, dec, eventOf };

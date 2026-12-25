@@ -77,7 +77,7 @@ handle = wsgi(app)
 ```
 
 `wsgi(app)` builds the WSGI `environ` from Lab's request (the method,
-path, query, headers and body, with `environ["lab.env"]` for the env),
+path, query, headers and body, with `environ["lemmas.env"]` for the env),
 calls the app once, and joins what it answers into one response. There is
 no server and no thread: each request is one call, in a fresh copy of the
 function, so nothing is kept in memory between requests. Flask's `g` and
@@ -213,7 +213,7 @@ comments in one all-or-nothing step.
 
 Flask is about 2 MB of Python. A function with it uses more memory than a
 plain handler, and importing it is most of a request's time until there
-are compiled files to load. Lab PR 407 makes `lab deploy` compile the
+are compiled files to load. Lab PR 407 makes `lemmas deploy` compile the
 `.py` files to `.pyc` (with Python 3.14, as Lab runs) before it signs the
 zip. In its checks, building a Flask function's layer (its first start)
 took about 2 seconds from the compiled files and 7 to 8 from source, under
@@ -243,7 +243,7 @@ ecosystem.
 
    ```sh
    ./vendor.sh
-   lab --deploy http://DEPLOY-SERVICE:8090 --key blog.key --as blog deploy .
+   lemmas --deploy http://DEPLOY-SERVICE:8090 --key blog.key --as blog deploy .
    ```
 
 3. **Try it:**
@@ -260,8 +260,8 @@ ecosystem.
 4. **Snapshots before risky changes**, as for the Hono blog:
 
    ```sh
-   lab db snapshot fn:blog before-import
-   lab db restore fn:blog --from before-import --to blog-before --yes   # a copy as it was
+   lemmas db snapshot fn:blog before-import
+   lemmas db restore fn:blog --from before-import --to blog-before --yes   # a copy as it was
    ```
 
 ## Exercises

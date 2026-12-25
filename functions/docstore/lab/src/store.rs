@@ -58,6 +58,31 @@ pub async fn retry<E: Env, T, F: Future<Output = Result<T, String>>>(env: &E, mu
     Err(Error::Store(last))
 }
 
+/// How many times a read whose bytes do not check out is made again
+/// before they are taken to be damaged where they are stored.
+pub const CHECKED_TRIES: usize = 4;
+
+/// An object read until its bytes check out: `fetch` (each try with
+/// `retry`'s backoff for a call that fails), then `check`, which says what
+/// the bytes are, or None if they are not what was written. Bytes damaged
+/// on the way are read again; bytes that never check out are `Corrupt`
+/// (`what`), never taken for the object. `None`: there is no object.
+pub async fn checked<E: Env, T, F: Future<Output = Result<Option<Vec<u8>>, String>>>(
+    env: &E,
+    what: impl Fn() -> String,
+    mut fetch: impl FnMut() -> F,
+    check: impl Fn(&[u8]) -> Option<T>,
+) -> Result<Option<T>, Error> {
+    for _ in 0..CHECKED_TRIES {
+        let Some(b) = retry(env, &mut fetch).await? else { return Ok(None) };
+        if let Some(t) = check(&b) {
+            return Ok(Some(t));
+        }
+        env.sleep_ms(5).await;
+    }
+    Err(Error::Corrupt(what()))
+}
+
 /// Run every future at once (one task polls them all) and give each one's
 /// output in order.
 pub async fn join_all<F: Future>(fs: Vec<F>) -> Vec<F::Output> {

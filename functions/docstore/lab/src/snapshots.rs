@@ -16,6 +16,17 @@
 //! nothing in the tree: compaction goes on as before, and deleting one is
 //! deleting its objects.
 //!
+//! A snapshot's tables can be written as Parquet files (`parquet`), for
+//! DuckDB and the like to read from the bucket:
+//!
+//! ```text
+//! PREFIX/parquet/TENANT/DATABASE/NAME/TABLE/part-00000.parquet   up to about 4 MiB of records each
+//! PREFIX/parquet/TENANT/DATABASE/NAME/manifest.json              the tables, their files, rows and columns; put last
+//! ```
+//!
+//! (each of TENANT, DATABASE and TABLE with every byte but letters,
+//! digits, `-`, `_` and an inner `.` as `%XX`, so none holds a `/`).
+//!
 //! A restore makes a database hold exactly what a snapshot held, or what
 //! the database held at a time: the newest snapshot at or before that
 //! time, then every log record after it up to the time, for the
@@ -23,26 +34,39 @@
 //! is kept.) So any moment since a database's oldest snapshot can be had
 //! back, and a restore can itself be undone by restoring to the moment
 //! before it. It writes only what differs, in transactions of up to 500
-//! keys: not atomic as a whole (a crash midway leaves part; doing it again
-//! finishes it), and writers should be paused meanwhile.
+//! keys, so it is not one commit; but while it runs the database takes
+//! no other writes. The restore first puts its token at the database's
+//! `restore_key`; every write to a database reads that key at its commit
+//! (`Txn::commit`) and is refused, `Busy`, while another's token is
+//! there, and the restore takes it off with its last transaction. A
+//! restore that stops midway (a crash, the quota) leaves the database
+//! held, part restored: doing it again takes the hold over and finishes
+//! it, and `unlock` lets go of it as it is. Reads are refused as writes
+//! are (`Txn::not_being_restored`, at a transaction's first read): a
+//! view from before the restore reads what was there before it, and one
+//! with any of the restore's writes has its hold too, so no read sees
+//! part of a restore. A snapshot can still be taken of a held database
+//! (it is how to keep what a stopped restore left, before unlocking).
 
 use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
 use alloc::sync::Arc;
 use serde_json::{json, Value};
 
-use crate::docs::run;
+use crate::docs::run_with;
 use crate::keys::{prefix_end, Space};
 use crate::log::{Inner, Record};
 use crate::prelude::*;
 use crate::sst::{get_bytes, put_bytes};
-use crate::store::{retry, Env, PutErr};
+use crate::store::{checked, retry, Env, PutErr};
 use crate::{sha256, Error};
 
 /// The most snapshots one database keeps.
 pub const MAX_SNAPSHOTS: usize = 16;
 /// About how much one part holds.
 const PART_BYTES: usize = 4 << 20;
+/// About how much of records' JSON one Parquet file holds.
+pub const PARQUET_BYTES: usize = 4 << 20;
 /// The most keys, and bytes of writes, one transaction of a restore takes.
 const CHUNK_KEYS: usize = 500;
 const CHUNK_BYTES: usize = 1 << 20;
@@ -154,8 +178,36 @@ fn decode_part(b: &[u8]) -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
     Some(out)
 }
 
+fn hex_sum(b: &[u8]) -> String {
+    sha256(&[b]).iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// A snapshot's meta: its fields as JSON, a newline, and the hex SHA-256
+/// of the JSON, so a meta damaged where it is stored (a number of a
+/// field changed, a field's name) is refused rather than restored from.
+fn encode_meta(info: &Info) -> Vec<u8> {
+    let mut o = serde_json::to_vec(&json!({"name": info.name, "seq": info.seq, "ms": info.ms, "keys": info.keys, "bytes": info.bytes, "parts": info.parts, "take": info.take})).unwrap_or_default();
+    let sum = hex_sum(&o);
+    o.push(b'\n');
+    o.extend_from_slice(sum.as_bytes());
+    o
+}
+
+/// A meta, if it checks out. One written before metas carried a sum is
+/// JSON alone (a damaged one with a sum never is: its last 65 bytes are
+/// not JSON), and is taken as it reads.
 fn decode_meta(b: &[u8]) -> Option<Info> {
-    let v: Value = serde_json::from_slice(b).ok()?;
+    let json = match b.len().checked_sub(65) {
+        Some(n) if b[n] == b'\n' => {
+            let (j, sum) = (&b[..n], &b[n + 1..]);
+            if sum != hex_sum(j).as_bytes() {
+                return None;
+            }
+            j
+        }
+        _ => b,
+    };
+    let v: Value = serde_json::from_slice(json).ok()?;
     Some(Info {
         name: v.get("name")?.as_str()?.to_string(),
         seq: v.get("seq")?.as_u64()?,
@@ -174,8 +226,8 @@ pub async fn list<E: Env>(db: &Rc<Inner<E>>, space: &Space) -> Result<Vec<Info>,
     let names = retry(env, || env.list(&d)).await?;
     let mut out = Vec::new();
     for n in names.iter().filter(|n| n.ends_with("/meta")) {
-        if let Some(b) = retry(env, || env.get(n)).await? {
-            out.push(decode_meta(&b).ok_or_else(|| Error::Corrupt(format!("snapshot {n}")))?);
+        if let Some(i) = checked(env, || format!("snapshot {n}"), || env.get(n), decode_meta).await? {
+            out.push(i);
         }
     }
     out.sort_by(|a, b| (a.seq, a.ms, &a.name).cmp(&(b.seq, b.ms, &b.name)));
@@ -230,14 +282,16 @@ pub async fn take_parts<E: Env>(db: &Rc<Inner<E>>, space: &Space, name: &str, pa
         retry(env, || env.delete(&key)).await?;
     }
     let info = Info { name: name.to_string(), seq, ms, keys, bytes, parts, take: take.clone() };
-    let meta = serde_json::to_vec(&json!({"name": info.name, "seq": info.seq, "ms": info.ms, "keys": keys, "bytes": bytes, "parts": parts, "take": take})).unwrap_or_default();
+    let meta = encode_meta(&info);
     let key = format!("{d}{name}/meta");
     for _ in 0..50 {
         match env.put(&key, &meta, true).await {
             Ok(()) => return Ok(info),
             Err(PutErr::Exists) => {
                 // Ours, from a put whose answer was lost? Then it stored.
-                let got = retry(env, || env.get(&key)).await?;
+                // (Read until it checks out: one damaged on the way and
+                // taken for another's would have our parts deleted.)
+                let got = checked(env, || format!("snapshot {name}"), || env.get(&key), |b| decode_meta(b).map(|_| b.to_vec())).await?;
                 if got.as_deref() == Some(meta.as_slice()) {
                     return Ok(info);
                 }
@@ -263,13 +317,15 @@ async fn copy<E: Env>(db: &Rc<Inner<E>>, space: &Space, d: &str, name: &str, tak
     let view = db.view();
     let ms = env.unix_ms();
     let p = space.prefix().to_vec();
+    let hold = space.restore_key();
     let mut sc = db.tree.scan(&view, &p, &prefix_end(&p), 16).await?;
     let (mut keys, mut bytes, mut parts) = (0u64, 0u64, 0u64);
     let mut part: Vec<(Vec<u8>, Arc<Vec<u8>>)> = Vec::new();
     let mut part_bytes = 0usize;
     loop {
         let e = sc.next_entry().await?;
-        if let Some((k, _, Some(v))) = &e {
+        // (Not a restore's hold on the database, if one is running.)
+        if let Some((k, _, Some(v))) = e.as_ref().filter(|(k, _, _)| *k != hold) {
             if !space.holds(k) {
                 return Err(Error::Corrupt("a key outside the database in its own range".into()));
             }
@@ -303,9 +359,14 @@ pub async fn delete<E: Env>(db: &Rc<Inner<E>>, space: &Space, name: &str) -> Res
     if retry(env, || env.get(&meta)).await?.is_none() {
         return Err(Error::NotFound(format!("no snapshot {name} of the database")));
     }
+    // Not from under a restore of the database that reads it.
+    if held(db, space).await?.is_some_and(|h| h["snapshot"] == name) {
+        return Err(Error::Busy(format!("the database is being restored from snapshot {name}: it can be deleted once that is done; if the restore stopped, run it again, or take its hold off (lemmas db unlock)")));
+    }
     retry(env, || env.delete(&meta)).await?;
     let under = format!("{d}{name}/");
-    for k in retry(env, || env.list(&under)).await? {
+    let tables = format!("{}{name}/", parquet_dir(db, space));
+    for k in retry(env, || env.list(&under)).await?.into_iter().chain(retry(env, || env.list(&tables)).await?) {
         retry(env, || env.delete(&k)).await?;
     }
     Ok(())
@@ -316,18 +377,144 @@ pub async fn delete_all<E: Env>(db: &Rc<Inner<E>>, space: &Space) -> Result<u64,
     let env = &*db.tree.env;
     let d = dir(db, space);
     let names = retry(env, || env.list(&d)).await?;
+    let pq = parquet_dir(db, space);
+    let tables = retry(env, || env.list(&pq)).await?;
     // Metas first.
-    for k in names.iter().filter(|n| n.ends_with("/meta")).chain(names.iter().filter(|n| !n.ends_with("/meta"))) {
+    for k in names.iter().filter(|n| n.ends_with("/meta")).chain(names.iter().filter(|n| !n.ends_with("/meta"))).chain(&tables) {
         retry(env, || env.delete(k)).await?;
     }
     Ok(names.iter().filter(|n| n.ends_with("/meta")).count() as u64)
 }
 
+/// A name as one part of an object's key: letters, digits, `-`, `_` and
+/// an inner `.` as they are, every other byte `%XX`. No two names give
+/// the same, and none gives a `/`, `.` or `..`.
+pub fn path_part(s: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in s.bytes().enumerate() {
+        if c.is_ascii_alphanumeric() || c == b'-' || c == b'_' || (c == b'.' && i > 0 && i + 1 < s.len()) {
+            out.push(c as char);
+        } else {
+            out.push_str(&format!("%{c:02X}"));
+        }
+    }
+    out
+}
+
+/// Where `space`'s tables as Parquet are: `PREFIX/parquet/TENANT/DATABASE/`.
+pub fn parquet_dir<E: Env>(db: &Inner<E>, space: &Space) -> String {
+    db.tree.key(&format!("parquet/{}/{}/", path_part(space.tenant()), path_part(space.db())))
+}
+
+/// Snapshot `name`'s tables written as Parquet files (`crate::parquet`),
+/// each file of about `file_bytes` of records: the manifest, which is
+/// also stored beside them, last. Done before: the manifest there is.
+/// `NotFound`: no such snapshot.
+///
+/// ```text
+/// {"snapshot": NAME, "record": N, "time": "...", "key": "PREFIX/parquet/T/DB/NAME/",
+///  "tables": [{"table": "Tasks", "rows": 120, "bytes": 9120, "files": ["Tasks/part-00000.parquet"],
+///              "columns": {"_id": "string", "_createdTime": "timestamp", "Points": "int64"}}]}
+/// ```
+///
+/// A column's type is of its file (`parquet::infer`); where a table's
+/// files differ, the manifest names each type, `int64|double`. A field
+/// with a rule in the snapshot's catalog of the table is what the rule
+/// says, in every file (`parquet::hinted`).
+pub async fn parquet<E: Env>(db: &Rc<Inner<E>>, space: &Space, name: &str, file_bytes: usize) -> Result<Value, Error> {
+    check_name(name)?;
+    let env = &*db.tree.env;
+    let snap = list(db, space).await?.into_iter().find(|i| i.name == name).ok_or_else(|| Error::NotFound(format!("no snapshot {name} of the database")))?;
+    let d = dir(db, space);
+    let out = format!("{}{name}/", parquet_dir(db, space));
+    let manifest = format!("{out}manifest.json");
+    if let Some(m) = retry(env, || env.get(&manifest)).await? {
+        // Of this taking of the name (not one deleted and taken again).
+        if let Some(v) = serde_json::from_slice::<Value>(&m).ok().filter(|v| v["take"] == snap.take.as_str()) {
+            return Ok(v);
+        }
+        for k in retry(env, || env.list(&out)).await? {
+            retry(env, || env.delete(&k)).await?;
+        }
+    }
+    struct Table {
+        name: String,
+        rows: u64,
+        bytes: u64,
+        files: Vec<String>,
+        columns: BTreeMap<String, Vec<&'static str>>,
+        /// The rules of its fields, from its catalog in the snapshot.
+        rules: Option<serde_json::Map<String, Value>>,
+    }
+    // (A table's catalog is at a key before every record's.)
+    let mut rules: BTreeMap<String, serde_json::Map<String, Value>> = BTreeMap::new();
+    let mut tables: Vec<Table> = Vec::new();
+    // The records of one table waiting to be a file.
+    let mut docs: Vec<Value> = Vec::new();
+    let mut held = 0usize;
+    async fn flush<E: Env>(env: &E, out: &str, t: &mut Table, docs: &mut Vec<Value>) -> Result<(), Error> {
+        let cols = crate::parquet::columns_with(docs, t.rules.as_ref());
+        let body = crate::parquet::file(&cols, docs.len()).ok_or_else(|| Error::Limit(format!("table {}: a column of a Parquet file is over 2 GiB", t.name)))?;
+        let rel = format!("{}/part-{:05}.parquet", path_part(&t.name), t.files.len());
+        let key = format!("{out}{rel}");
+        retry(env, || async { env.put(&key, &body, false).await.map_err(|e| format!("{e:?}")) }).await?;
+        t.rows += docs.len() as u64;
+        t.bytes += body.len() as u64;
+        t.files.push(rel);
+        for (n, c) in &cols {
+            let kinds = t.columns.entry(n.clone()).or_default();
+            if !kinds.contains(&c.kind()) {
+                kinds.push(c.kind());
+            }
+        }
+        docs.clear();
+        Ok(())
+    }
+    for i in 0..snap.parts {
+        for (k, v) in load_part(db, &d, &snap, i).await? {
+            // A catalog's key: c, its table, a zero byte.
+            if let Some(table) = k.strip_prefix(b"c").and_then(|r| r.strip_suffix(&[0])).and_then(|t| core::str::from_utf8(t).ok()) {
+                if let Some(f) = serde_json::from_slice::<Value>(&v).ok().and_then(|c| c.get("fields").and_then(Value::as_object).cloned()) {
+                    rules.insert(table.to_string(), f);
+                }
+                continue;
+            }
+            // A record's key: d, its table, a zero byte, its id.
+            let Some(table) = k.strip_prefix(b"d").and_then(|r| r.split(|c| *c == 0).next()).and_then(|t| core::str::from_utf8(t).ok()) else { continue };
+            if tables.last().is_none_or(|t| t.name != table) || held >= file_bytes {
+                if let Some(t) = tables.last_mut().filter(|_| !docs.is_empty()) {
+                    flush(env, &out, t, &mut docs).await?;
+                }
+                held = 0;
+                if tables.last().is_none_or(|t| t.name != table) {
+                    tables.push(Table { name: table.to_string(), rows: 0, bytes: 0, files: Vec::new(), columns: BTreeMap::new(), rules: rules.remove(table) });
+                }
+            }
+            held += v.len();
+            docs.push(serde_json::from_slice(&v).map_err(|_| Error::Corrupt(format!("snapshot {name}: a record of table {table} is not JSON")))?);
+        }
+    }
+    if let Some(t) = tables.last_mut().filter(|_| !docs.is_empty()) {
+        flush(env, &out, t, &mut docs).await?;
+    }
+    let m = json!({
+        "snapshot": snap.name, "take": snap.take, "record": snap.seq, "time": crate::tables::iso_time(snap.ms), "key": out,
+        "tables": tables.iter().map(|t| json!({
+            "table": t.name, "rows": t.rows, "bytes": t.bytes, "files": t.files,
+            "columns": t.columns.iter().map(|(n, k)| (n.clone(), Value::String(k.join("|")))).collect::<serde_json::Map<String, Value>>(),
+        })).collect::<Vec<_>>(),
+    });
+    let body = serde_json::to_vec(&m).unwrap_or_default();
+    retry(env, || async { env.put(&manifest, &body, false).await.map_err(|e| format!("{e:?}")) }).await?;
+    Ok(m)
+}
+
 async fn record<E: Env>(db: &Inner<E>, seq: u64) -> Result<Record, Error> {
     let env = &*db.tree.env;
     let key = db.log_key(seq);
-    let b = retry(env, || env.get(&key)).await?.ok_or_else(|| Error::Corrupt(format!("log record {seq} is missing")))?;
-    Record::decode(&b).ok_or_else(|| Error::Corrupt(format!("log record {seq} does not check out")))
+    checked(env, || format!("log record {seq} does not check out"), || env.get(&key), Record::decode)
+        .await?
+        .ok_or_else(|| Error::Corrupt(format!("log record {seq} is missing")))
 }
 
 /// The last log record put at or before `ms` (0: none was): the first
@@ -352,8 +539,9 @@ async fn load_part<E: Env>(db: &Inner<E>, d: &str, snap: &Info, i: u64) -> Resul
     let env = &*db.tree.env;
     let name = &snap.name;
     let key = part_key(d, name, &snap.take, i);
-    let b = retry(env, || env.get(&key)).await?.ok_or_else(|| Error::Corrupt(format!("snapshot {name}: part {i} is missing")))?;
-    decode_part(&b).ok_or_else(|| Error::Corrupt(format!("snapshot {name}: part {i} does not check out")))
+    checked(env, || format!("snapshot {name}: part {i} does not check out"), || env.get(&key), decode_part)
+        .await?
+        .ok_or_else(|| Error::Corrupt(format!("snapshot {name}: part {i} is missing")))
 }
 
 /// What a database held as of a record: a snapshot's parts, under the
@@ -436,6 +624,7 @@ pub async fn restore<E: Env>(db: &Rc<Inner<E>>, from: &Space, what: &From, to: &
     };
     // The records after the snapshot, for this database's keys.
     let p = from.prefix().to_vec();
+    let from_hold = from.restore_key();
     let mut over = BTreeMap::new();
     let mut seq = snap.seq;
     while seq < upto {
@@ -443,7 +632,7 @@ pub async fn restore<E: Env>(db: &Rc<Inner<E>>, from: &Space, what: &From, to: &
         let got = crate::store::par_map(&(seq + 1..=seq + n).collect::<Vec<u64>>(), 16, |i| record(db, seq + 1 + i as u64)).await?;
         for r in got {
             for (k, v) in r.writes {
-                if from.holds(&k) {
+                if from.holds(&k) && k != from_hold {
                     over.insert(k[p.len()..].to_vec(), v);
                 }
             }
@@ -465,6 +654,17 @@ pub async fn restore<E: Env>(db: &Rc<Inner<E>>, from: &Space, what: &From, to: &
     let mut chunk_keys = CHUNK_KEYS.min((db.opts.call.read_keys / 2).max(1) as usize);
     let chunk_bytes = CHUNK_BYTES.min((db.opts.call.write_bytes / 2) as usize);
     let mut out = Restored { snapshot: snap.name.clone(), seq: upto, replayed: upto - snap.seq, ..Default::default() };
+    // From here `to` takes no writes but this restore's: its token at the
+    // database's hold, which every other write's commit reads.
+    let token = format!("{:016x}", db.tree.env.random());
+    let hold = to.restore_key();
+    let mine = || {
+        let mut t = db.begin(to.clone());
+        t.restoring = Some(token.clone());
+        Ok(t)
+    };
+    let ours = serde_json::to_vec(&json!({"token": token, "ms": db.tree.env.unix_ms(), "snapshot": snap.name, "record": upto})).unwrap_or_default();
+    run_with(db, mine, async |t| t.put(hold.clone(), ours.clone())).await?;
     let tp = to.prefix().to_vec();
     let full = |k: &[u8]| {
         let mut f = tp.clone();
@@ -489,7 +689,7 @@ pub async fn restore<E: Env>(db: &Rc<Inner<E>>, from: &Space, what: &From, to: &
             }
             let chunk = &entries[i..j];
             let keys: Vec<Vec<u8>> = chunk.iter().map(|(k, _)| full(k)).collect();
-            let done = run(db, to, async |t| {
+            let done = run_with(db, mine, async |t| {
                 let now = t.get_many(&keys).await?;
                 let (mut w, mut same) = (0u64, 0u64);
                 for ((k, have), (_, want)) in keys.iter().zip(now).zip(chunk) {
@@ -525,7 +725,7 @@ pub async fn restore<E: Env>(db: &Rc<Inner<E>>, from: &Space, what: &From, to: &
     let mut lo = tp.clone();
     let hi = prefix_end(&tp);
     loop {
-        let got = run(db, to, async |t| {
+        let got = run_with(db, mine, async |t| {
             let (page, more) = t.scan(&lo, &hi, chunk_keys, 8).await?;
             Ok((page.into_iter().map(|(k, _)| k).collect::<Vec<_>>(), more))
         })
@@ -540,6 +740,9 @@ pub async fn restore<E: Env>(db: &Rc<Inner<E>>, from: &Space, what: &From, to: &
         let mut gone = Vec::new();
         for k in &page {
             let rest = &k[tp.len()..];
+            if *k == hold {
+                continue;
+            }
             // Up to the held key at or past this one.
             loop {
                 while wi < want.len() && want[wi].as_slice() < rest {
@@ -565,7 +768,7 @@ pub async fn restore<E: Env>(db: &Rc<Inner<E>>, from: &Space, what: &From, to: &
                 j += 1;
             }
             let chunk = &gone[i..j];
-            out.deleted += run(db, to, async |t| {
+            out.deleted += run_with(db, mine, async |t| {
                 let mut n = 0u64;
                 // Only what is still there (it was read a transaction ago).
                 for (k, v) in chunk.iter().zip(t.get_many(chunk).await?) {
@@ -587,5 +790,51 @@ pub async fn restore<E: Env>(db: &Rc<Inner<E>>, from: &Space, what: &From, to: &
             _ => break,
         }
     }
+    // Done: the hold off, if it is still this restore's.
+    run_with(db, mine, async |t| {
+        if !t.get(&hold).await?.is_some_and(|v| *v == ours) {
+            return Err(Error::Busy("another restore of the database began, or this one's hold was taken off".into()));
+        }
+        t.del(hold.clone())
+    })
+    .await?;
     Ok(out)
+}
+
+/// The restore that holds `space`, if one does: `{"since", "snapshot", "record"}`.
+pub async fn held<E: Env>(db: &Rc<Inner<E>>, space: &Space) -> Result<Option<Value>, Error> {
+    let key = space.restore_key();
+    db.refresh().await?;
+    // (Read as a restore reads: a held database gives no other read.)
+    let begin = || {
+        let mut t = db.begin(space.clone());
+        t.restoring = Some(String::new());
+        Ok(t)
+    };
+    let v = run_with(db, begin, async |t| t.get(&key).await).await?;
+    Ok(v.map(|v| {
+        let j: Value = serde_json::from_slice(&v).unwrap_or_default();
+        json!({"since": crate::tables::iso_time(j["ms"].as_u64().unwrap_or(0)), "snapshot": j["snapshot"], "record": j["record"]})
+    }))
+}
+
+/// Let go of a restore's hold on `space`, as the database is (after a
+/// restore that stopped and will not be run again): whether one held it.
+/// A restore still running writes nothing more.
+pub async fn unlock<E: Env>(db: &Rc<Inner<E>>, space: &Space) -> Result<bool, Error> {
+    let key = space.restore_key();
+    db.refresh().await?;
+    let begin = || {
+        let mut t = db.begin(space.clone());
+        t.restoring = Some(String::new());
+        Ok(t)
+    };
+    run_with(db, begin, async |t| {
+        let was = t.get(&key).await?.is_some();
+        if was {
+            t.del(key.clone())?;
+        }
+        Ok(was)
+    })
+    .await
 }

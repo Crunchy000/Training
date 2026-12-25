@@ -109,7 +109,7 @@ and if the claim fails the loop takes the next number.
    short tenant=20 key=KEY code=/app db jsrt short
    ```
 
-2. **Deploy** this folder: `lab --deploy http://DEPLOY-SERVICE:8090 --key
+2. **Deploy** this folder: `lemmas --deploy http://DEPLOY-SERVICE:8090 --key
    short.key --as short deploy .`
 
 3. **Try it**, with your nodes behind `*.lab.example.com`:
@@ -122,24 +122,24 @@ and if the claim fails the loop takes the next number.
    curl -s $S/api/links
    ```
 
-4. **Look at the data.** `lab db` reads the function's database,
+4. **Look at the data.** `lemmas db` reads the function's database,
    `fn:short`, from outside:
 
    ```sh
-   lab db records fn:short Links --sort -Clicks --fields Slug,Clicks
-   lab db singleton fn:short slug training get              # {"state": {"taken": true}, ...}
-   lab db increment fn:short Links recXXXXXXXXXXXXXX '{"Clicks": 100}'
+   lemmas db records fn:short Links --sort -Clicks --fields Slug,Clicks
+   lemmas db singleton fn:short slug training get              # {"state": {"taken": true}, ...}
+   lemmas db increment fn:short Links recXXXXXXXXXXXXXX '{"Clicks": 100}'
    ```
 
 5. **Undo a mistake.** If you delete a lot of links by accident, put the
    database back as it was ten minutes ago:
 
    ```sh
-   lab db restore fn:short --ago 10m --yes
+   lemmas db restore fn:short --ago 10m --yes
    ```
 
    That restores from the newest snapshot before then plus the log since,
-   so it needs a snapshot older than that. Take one with `lab db snapshot
+   so it needs a snapshot older than that. Take one with `lemmas db snapshot
    fn:short` before anything risky.
 
 ## Exercises

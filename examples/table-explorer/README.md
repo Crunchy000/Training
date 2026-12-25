@@ -35,8 +35,8 @@ carries it: `http://admin:lab@tables.lab.test/`.
 - **Sorts and filters** as the db task takes them, from the address.
 - **`replace` rather than `update`**, so that the JSON in the form is the
   whole record and a field taken out of it is emptied.
-- **The db task's error codes**: a filter it can't read is `LAB_INVALID`
-  (400 here), a record that isn't there is `LAB_NOT_FOUND` (404).
+- **The db task's error codes**: a filter it can't read is `LEMMAS_INVALID`
+  (400 here), a record that isn't there is `LEMMAS_NOT_FOUND` (404).
 - **Basic credentials** checked against the function's environment, in
   time that doesn't depend on the guess.
 
@@ -126,14 +126,14 @@ save wins. The exercises have a way to catch that.
 
 ```js
 } catch (err) {
-  if (err instanceof DbError && err.code === "LAB_INVALID") return html(page("Refused", ...), 400);
-  if (err instanceof DbError && err.code === "LAB_NOT_FOUND") return html(page("Not found", ...), 404);
+  if (err instanceof DbError && err.code === "LEMMAS_INVALID") return html(page("Refused", ...), 400);
+  if (err instanceof DbError && err.code === "LEMMAS_NOT_FOUND") return html(page("Not found", ...), 404);
   throw err;
 }
 ```
 
 A filter on an operator the db task doesn't know, such as `{"Year":
-{"~": 1}}`, comes back as `LAB_INVALID` with a hint saying what it takes.
+{"~": 1}}`, comes back as `LEMMAS_INVALID` with a hint saying what it takes.
 The explorer shows the message rather than a 500, so a typo in a filter
 is easy to fix. Codes are stable, so match on them, not on the words.
 
@@ -162,13 +162,13 @@ is easy to fix. Codes are stable, so match on them, not on the words.
    for `app.js`, or `python /app/app.py`):
 
    ```sh
-   lab --deploy http://DEPLOY-SERVICE:8090 --key tables.key --as tables deploy .
+   lemmas --deploy http://DEPLOY-SERVICE:8090 --key tables.key --as tables deploy .
    ```
 
 3. **Open** `https://tables.lab.example.com/` in a browser. It asks for
    the user and password.
 
-From a terminal, `lab db records DB TABLE` and `lab db list` show the
+From a terminal, `lemmas db records DB TABLE` and `lemmas db list` show the
 same records without a function. The explorer is for when you want to
 click, or to let someone without the tenant's key look.
 
@@ -177,7 +177,7 @@ click, or to let someone without the tenant's key look.
 1. Catch an edit that would overwrite someone else's. Put the record's
    fields as they were in a hidden input, and save with
    `replace(id, fields, {when: ...})`, a filter that each old field still
-   has its old value. A `LAB_CONDITION` (409) means someone else saved
+   has its old value. A `LEMMAS_CONDITION` (409) means someone else saved
    first: show both versions.
 2. Download a table as CSV at `/t/TABLE.csv`, going through every page
    with `eachPage` (or `iterate` in Python). Which columns does a CSV get

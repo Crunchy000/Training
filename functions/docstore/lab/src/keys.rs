@@ -20,12 +20,17 @@ use crate::dockeys;
 use crate::prelude::*;
 use crate::Error;
 
+// The order of values of different types, in a sort and in an index
+// (matt, 2026-12-25): none (a field a record lacks sorts with null),
+// then false and true, numbers (whole and not, by value), text (by its
+// bytes: capitals before small letters), lists, objects. A range is
+// within one type, and so is an equality, but that 3 is 3.0.
 pub const T_NULL: u8 = 0x05;
+pub const T_BOOL: u8 = 0x08;
 pub const T_NUM: u8 = 0x10;
 pub const T_STR: u8 = 0x20;
-pub const T_OBJ: u8 = 0x30;
-pub const T_ARR: u8 = 0x40;
-pub const T_BOOL: u8 = 0x50;
+pub const T_ARR: u8 = 0x30;
+pub const T_OBJ: u8 = 0x40;
 
 /// The longest a tenant's, database's, collection's or index's name may be.
 pub const MAX_NAME: usize = 64;
@@ -221,6 +226,35 @@ impl Space {
         Self::name(&mut k, coll);
         Self::name(&mut k, index);
         k
+    }
+
+    /// The start of the entries of every index of a collection.
+    pub fn indexes_prefix(&self, coll: &str) -> Vec<u8> {
+        let mut k = self.with(b'i');
+        Self::name(&mut k, coll);
+        k
+    }
+
+    /// How far the build of this making of an index has come: the key
+    /// of the last document it has (`docs::Collection::build_step`).
+    pub fn index_cursor(&self, coll: &str, index: &str, made: u64) -> Vec<u8> {
+        let mut k = self.index_cursors(coll);
+        Self::name(&mut k, index);
+        k.extend_from_slice(&made.to_be_bytes());
+        k
+    }
+
+    /// The start of the keys of a collection's index builds.
+    pub fn index_cursors(&self, coll: &str) -> Vec<u8> {
+        let mut k = self.with(b'j');
+        Self::name(&mut k, coll);
+        k
+    }
+
+    /// Where a restore says it holds the database (`snapshots`): while
+    /// this key has a value, only that restore's transactions write here.
+    pub fn restore_key(&self) -> Vec<u8> {
+        self.with(b'r')
     }
 
     /// Every key of one kind (`c`, `d`, `i`) in the database.

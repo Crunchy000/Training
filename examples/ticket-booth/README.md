@@ -26,8 +26,8 @@ or [Python](https://crunchy000.github.io/Training/functions/#python/ex-ticket-bo
   nothing.
 - An update with `increment` and `when` inside a transaction: take a seat
   only while one is left.
-- The errors to expect and what they mean: `LAB_CONDITION` (a `when` that
-  didn't hold) and `LAB_NOT_FOUND` (a record that isn't there), from
+- The errors to expect and what they mean: `LEMMAS_CONDITION` (a `when` that
+  didn't hold) and `LEMMAS_NOT_FOUND` (a record that isn't there), from
   `e.code` in both languages.
 
 ## The code
@@ -61,7 +61,7 @@ The first call takes the seat:
 - `increment: {Left: -1}` subtracts one inside the write, so two sales
   can't both read 1 and write 0.
 - `when: {Left: {">": 0}}` is checked against the record as it is at that
-  moment. If it doesn't hold, the call fails with `LAB_CONDITION` (a 409),
+  moment. If it doesn't hold, the call fails with `LEMMAS_CONDITION` (a 409),
   and since it's in a transaction, the ticket isn't created either.
 
 If another node commits to the same event in the meantime, the commit
@@ -78,7 +78,7 @@ await env.DB.transaction([
 ```
 
 Two refunds of the same ticket at once both find it, but only one can
-delete it. The other's delete fails with `LAB_NOT_FOUND`, so its whole
+delete it. The other's delete fails with `LEMMAS_NOT_FOUND`, so its whole
 transaction fails, and the seat isn't given back twice.
 
 ### Errors
@@ -99,7 +99,7 @@ The booth catches the two codes it expects and lets anything else become a
    booth tenant=20 key=KEY code=/app db jsrt booth
    ```
 
-2. **Deploy** this folder: `lab --deploy http://DEPLOY-SERVICE:8090 --key
+2. **Deploy** this folder: `lemmas --deploy http://DEPLOY-SERVICE:8090 --key
    booth.key --as booth deploy .`
 
 3. **Try to oversell it.** Make an event with 10 seats and send 50 buys
@@ -115,19 +115,19 @@ The booth catches the two codes it expects and lets anything else become a
    curl -s $B/events/launch          # {"left": 0, "sold": 10, ...}
    ```
 
-4. **Check from outside.** `lab db` reads the function's database,
+4. **Check from outside.** `lemmas db` reads the function's database,
    `fn:booth`:
 
    ```sh
-   lab db records fn:booth Tickets '{"Event": "launch"}' --fields Buyer | wc -l    # 10
+   lemmas db records fn:booth Tickets '{"Event": "launch"}' --fields Buyer | wc -l    # 10
    ```
 
 5. **Snapshot before a sale opens.** If something goes wrong, you can put
    the database back exactly as it was:
 
    ```sh
-   lab db snapshot fn:booth before-launch
-   lab db restore fn:booth --from before-launch --yes
+   lemmas db snapshot fn:booth before-launch
+   lemmas db restore fn:booth --from before-launch --yes
    ```
 
 ## Exercises

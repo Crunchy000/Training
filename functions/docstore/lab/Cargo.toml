@@ -19,6 +19,13 @@ serde_json = { version = "1", default-features = false, features = ["alloc"] }
 # (../../../src/sha256.rs). Must match ../../Cargo.toml (and tools/get-verus.sh).
 vstd = { version = "=0.0.0-2026-11-29-0413", default-features = false, features = ["alloc"] }
 
+[dev-dependencies]
+# The Rust implementation of CEL (matt: "start with CEL since there is a
+# rust implementation"): what `src/cel.rs`, the part of CEL written for
+# the store, is checked against (`tests/cel.rs`). It needs std and
+# threads, so it is not what the db task runs.
+cel = { version = "=0.16.1", features = ["json"] }
+
 [profile.release]
 panic = "abort"
 debug = 1

@@ -1,4 +1,4 @@
-# Lab's core/guest/linux/python/cap/lib/lab_db.py (main, e3de38f), with
+# Lab's core/guest/linux/python/cap/lib/lemmas_db.py (main, e1a7af0), with
 # only its link to the db task changed: the course's /dev/lab/db.
 """The function's databases (DOCSTORE.md; CAPABI.md, "Databases"): tables
 of records in the shape of Airtable's API, and singletons.
@@ -10,12 +10,13 @@ nothing; `transaction` makes several one. The function's line must say
 `db` (its own database) or `db=NAME,...` (its tenant's, by name); each
 request it serves may make 32 calls.
 
-    import lab_db as db
+    import lemmas_db as db
 
     def handle(request):
         tasks = db.table("Tasks")                     # or db.database("shop").table("Tasks")
         r = tasks.create({"Name": "ship", "Points": 3})
         tasks.update(r["id"], {"Points": 5})
+        tasks.where("Status", "=", "open").filter("Points", ">", 2).order("desc").limit(20).all()
         tasks.all(filter={"Points": {">": 2}}, sort=[{"field": "Points", "direction": "desc"}])
         db.counter("hits").add()                      # a singleton: 1, 2, 3, ...
 
@@ -24,7 +25,7 @@ A record is {"id", "createdTime", "fields"}. A call that fails raises
 "retry" (certainly not applied; tried twice more here first, then raised,
 with `.retryable` true) or "unknown" (the store did not confirm the commit:
 it may or may not have been applied). From the db task, `.code` names the
-error, stably, to match on ("LAB_NOT_FOUND", "LAB_INVALID", ...;
+error, stably, to match on ("LEMMAS_NOT_FOUND", "LEMMAS_INVALID", ...;
 db/src/fail.rs), `.statement` is a transaction's call it failed on (from
 1, or None) and `.hint` what to do about it, which the message ends with
 too:
@@ -32,17 +33,17 @@ too:
     try:
         tasks.find(record_id)
     except db.DbError as e:
-        if e.code == "LAB_NOT_FOUND":
+        if e.code == "LEMMAS_NOT_FOUND":
             ...
 
-On a development machine (plain CPython, no core), with `LAB_DB_LOCAL`
+On a development machine (plain CPython, no core), with `LEMMAS_DB_LOCAL`
 set to a directory, every call runs on a store in files there instead,
-through `lab --local` (its `lab db call`): the db task's calls, answers
-and errors. The function's first database is `LAB_DB_FIRST` (a name, or
-`fn:NAME`; default `fn:app`); `LAB_BIN` is the lab tool (default `lab` on
+through `lemmas --local` (its `lemmas db call`): the db task's calls, answers
+and errors. The function's first database is `LEMMAS_DB_FIRST` (a name, or
+`fn:NAME`; default `fn:app`); `LEMMAS_BIN` is the lemmas tool (default `lemmas` on
 PATH):
 
-    LAB_DB_LOCAL=.lab/db python3 -m pytest     # the handler's tests, on local files
+    LEMMAS_DB_LOCAL=.lemmas/db python3 -m pytest     # the handler's tests, on local files
 """
 
 import json as _json
@@ -51,7 +52,7 @@ import time as _time
 
 import wasi_http as _http
 
-__all__ = ["DbError", "Database", "Table", "Query", "database", "table", "transaction", "Singleton", "Singletons", "singleton", "counter", "sequence", "limiter", "lock", "room"]
+__all__ = ["DbError", "Database", "Table", "Query", "database", "table", "transaction", "Singleton", "Singletons", "singleton", "counter", "sequence", "limiter", "lock", "room", "Automations", "automations", "event_of", "attachment"]
 
 _EAGAIN, _EBUSY, _EDQUOT, _ENOTCAPABLE = 6, 10, 19, 76
 
@@ -98,6 +99,14 @@ class Database:
         "select", ...}, DOCSTORE.md): their answers, in order."""
         return _transaction(calls, self.name)
 
+    def rollup(self, name):
+        """A rollup of one of this database's tables (`Rollup`)."""
+        return Rollup(name, self.name)
+
+    def rollups(self):
+        """The rollups this database has: [{"name", "from", "by", ...}, ...]."""
+        return _rest("GET", _base(self.name) + "/_rollups")["rollups"]
+
     def singleton(self, kind, name):
         """A singleton of this database (`Singleton`)."""
         return Singleton(kind, name, self.name)
@@ -107,6 +116,16 @@ class Database:
         """This database's singletons by kind (`Singletons`), as JS's
         `env.DATABASES.shop.singletons`."""
         return Singletons(self.name)
+
+    @property
+    def automations(self):
+        """This database's automations (`Automations`)."""
+        return Automations(self.name)
+
+    def attachment(self, a):
+        """An attachment's file (an attachment of a record's field, or its
+        id): its bytes."""
+        return _attachment(a, self.name)
 
     def __getitem__(self, name):
         return self.table(name)
@@ -140,6 +159,8 @@ def database(name=None):
 #     for page in tasks.iterate(page_size=50): ...
 #     tasks.upsert([{"fields": {"Name": "ship", "Points": 8}}], fields_to_merge_on=["Name"])
 #     tasks.delete(r["id"])
+#     doc = tasks.upload(r["id"], "Files", pdf_bytes, "plan.pdf", "application/pdf")
+#     db.attachment(doc["fields"]["Files"][0])  # its bytes
 #     db.transaction([{"table": "Tasks", "create": [...]}, {"table": "Log", "create": [...]}])
 
 def _base(db):
@@ -152,29 +173,29 @@ def _quote(s):
 
 
 def _local(method, path, body, timeout):
-    """A call on the local store (LAB_DB_LOCAL): lab --local's answer,
+    """A call on the local store (LEMMAS_DB_LOCAL): lemmas --local's answer,
     (status, JSON)."""
-    name = _os.environ.get("LAB_DB_FIRST", "fn:app")
+    name = _os.environ.get("LEMMAS_DB_FIRST", "fn:app")
     import subprocess as _subprocess
 
-    lab = _os.environ.get("LAB_BIN", "lab")
+    lemmas = _os.environ.get("LEMMAS_BIN", "lemmas")
     req = {"method": method, "path": path}
     if body is not None:
         req["body"] = body
     try:
-        r = _subprocess.run([lab, "--local-dir", _os.environ["LAB_DB_LOCAL"], "db", "call", name], input=_json.dumps(req).encode("utf-8"),
+        r = _subprocess.run([lemmas, "--local-dir", _os.environ["LEMMAS_DB_LOCAL"], "db", "call", name], input=_json.dumps(req).encode("utf-8"),
                             capture_output=True, timeout=timeout)
     except OSError as e:
-        raise DbError(f"db: LAB_DB_LOCAL is set, but the lab tool ({lab}) did not run: {e}", "refused", "LAB_NO_TOOL", None,
-                      "put lab on PATH, or name it in LAB_BIN (cargo build --release in core/tools/lab)") from None
+        raise DbError(f"db: LEMMAS_DB_LOCAL is set, but the lemmas tool ({lemmas}) did not run: {e}", "refused", "LEMMAS_NO_TOOL", None,
+                      "put lemmas on PATH, or name it in LEMMAS_BIN (cargo build --release in core/tools/lemmas)") from None
     if not r.stdout.strip():
-        raise DbError(f"db: {lab} --local: {r.stderr.decode('utf-8', 'replace').strip()}", "refused")
+        raise DbError(f"db: {lemmas} --local: {r.stderr.decode('utf-8', 'replace').strip()}", "refused")
     j = _json.loads(r.stdout)
     return j.get("status", 0), j.get("body")
 
 
 def _rest(method, path, body=None, timeout=60):
-    if _os.environ.get("LAB_DB_LOCAL"):
+    if _os.environ.get("LEMMAS_DB_LOCAL"):
         status, j = _local(method, path, body, timeout)
         if status == 200:
             return j
@@ -194,6 +215,41 @@ def _rest(method, path, body=None, timeout=60):
             tries += 1
             continue
         raise DbError(f"db: {j.get('error')}", j.get("kind", "unknown"), j.get("code"), j.get("statement"), j.get("hint"))
+
+
+def _raw(method, path, data, timeout=60):
+    """A request whose body is bytes: the answer's (status, Fields, bytes),
+    a failure raised as `_rest` raises it."""
+    wire = f"{method} {path} HTTP/1.1\r\ncontent-length: {len(data)}\r\n\r\n".encode("utf-8") + data
+    tries = 0
+    while True:
+        status, fields, answer = _http._down(_http._exchange(wire, timeout, opener=_open))
+        if status == 200:
+            return status, fields, answer
+        try:
+            j = _json.loads(answer)
+        except ValueError:
+            j = {}
+        if j.get("kind") == "retry" and tries < 2:
+            tries += 1
+            continue
+        raise DbError(f"db: {j.get('error') or f'an answer of {status}'}", j.get("kind", "unknown"), j.get("code"), j.get("statement"), j.get("hint"))
+
+
+def _attachment(a, db=None):
+    aid = a.get("id") if isinstance(a, dict) else a
+    if not (isinstance(aid, str) and len(aid) == 17 and aid.startswith("att") and aid[3:].isalnum() and aid.isascii()):
+        raise TypeError('db: attachment takes an attachment ({"id": "att..."}) or its id')
+    path = "/attachments/" + ("_" if db is None else _quote(db)) + "/" + aid
+    if _os.environ.get("LEMMAS_DB_LOCAL"):
+        import base64
+        return base64.b64decode(_rest("GET", path)["file"])
+    return _raw("GET", path, b"")[2]
+
+
+def attachment(a):
+    """An attachment's file in the function's first database: its bytes."""
+    return _attachment(a)
 
 
 def _transaction(calls, db=None):
@@ -284,6 +340,10 @@ class Query:
         """Only these fields of each record."""
         return self._with(fields=[n for x in names for n in ([x] if isinstance(x, str) else x)])
 
+    def expand(self, *names):
+        """Link fields whose linked records come with each (record["linked"]["Customer"])."""
+        return self._with(expand=[n for x in names for n in ([x] if isinstance(x, str) else x)])
+
     def to_select(self):
         """The select it is, as the db task takes it (a transaction's {"table", "select"})."""
         q = self._q
@@ -296,8 +356,9 @@ class Query:
         if "limit" in q:
             s["maxRecords"] = q["limit"]
             s["pageSize"] = min(q["limit"], 100)
-        if "fields" in q:
-            s["fields"] = q["fields"]
+        for k in ("fields", "expand"):
+            if k in q:
+                s[k] = q[k]
         return s
 
     def page(self, offset=None):
@@ -354,8 +415,11 @@ class Table:
             raise TypeError("db: create takes a record's fields, or a list of them")
         return _rest("POST", self.path, {"fields": x})
 
-    def find(self, record_id):
-        return _rest("GET", f"{self.path}/{_quote(record_id)}")
+    def find(self, record_id, expand=None):
+        """The record. expand: link fields, whose linked records come with it
+        (record["linked"]["Customer"])."""
+        q = "?" + "&".join("expand[]=" + _quote(f) for f in expand) if expand else ""
+        return _rest("GET", f"{self.path}/{_quote(record_id)}{q}")
 
     def _change(self, method, a, b, when=None):
         if isinstance(a, list):
@@ -369,7 +433,7 @@ class Table:
 
     def update(self, a, b=None, when=None):
         """update(id, fields, when=filter) -> the record; update([{"id", "fields", "increment", "when"}, ...]) -> records.
-        With when, written only while the filter holds of the record (else DbError, code LAB_CONDITION)."""
+        With when, written only while the filter holds of the record (else DbError, code LEMMAS_CONDITION)."""
         return self._change("PATCH", a, b, when)
 
     def replace(self, a, b=None, when=None):
@@ -390,18 +454,111 @@ class Table:
         return _rest("PUT" if replace else "PATCH", self.path, {"records": records, "performUpsert": {"fieldsToMergeOn": list(fields_to_merge_on)}})
 
     def delete(self, x):
-        """delete(id) -> {"id", "deleted"}; delete([ids]) -> a list of them."""
+        """delete(id) -> {"id", "deleted"}; delete([ids]) -> a list of them. A record that others
+        link to (set_field's link): refused (LEMMAS_RULE), or with "unlinked": [{"table", "id",
+        "field"}] (links cleared) and "alsoDeleted": [{"table", "id"}] (records deleted with it), as
+        each link's onDelete says."""
         if isinstance(x, list):
             return _rest("DELETE", self.path + "?" + "&".join("records[]=" + _quote(i) for i in x))["records"]
         return _rest("DELETE", f"{self.path}/{_quote(x)}")
 
-    def select(self, filter=None, sort=None, fields=None, max_records=None, page_size=None, offset=None):
-        """One page: {"records": [...], "offset"} (no offset: the last)."""
+    def upload(self, record_id, field, data, filename, content_type=None):
+        """Add a file (bytes, or str as UTF-8; 3 MB at most) to `field` of
+        record `record_id`: the record, with the attachment last in the
+        field's list ({"id", "filename", "size", "type"}). Read it back
+        with `attachment(...)`."""
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        if not isinstance(record_id, str) or not isinstance(field, str) or not isinstance(filename, str) or not isinstance(data, (bytes, bytearray, memoryview)):
+            raise TypeError("db: upload takes (record_id, field, data, filename, content_type=None)")
+        path = f"{self.path}/{_quote(record_id)}/{_quote(field)}/uploadAttachment"
+        if _os.environ.get("LEMMAS_DB_LOCAL"):
+            import base64
+            body = {"filename": filename, "file": base64.b64encode(bytes(data)).decode("ascii")}
+            if content_type:
+                body["contentType"] = content_type
+            return _rest("POST", path, body)
+        q = "filename=" + _quote(filename) + ("&contentType=" + _quote(content_type) if content_type else "")
+        return _json.loads(_raw("POST", f"{path}?{q}", bytes(data))[2])
+
+    def select(self, filter=None, sort=None, fields=None, max_records=None, page_size=None, offset=None, expand=None):
+        """One page: {"records": [...], "offset", "cost"} (no offset: the last). cost is what the
+        page read: {"records", "indexEntries", "index" (the field whose index it read by), "keys",
+        "bytes"}. expand: link fields, whose linked records come with each record
+        (record["linked"]["Customer"]: the record, or a list for a field that holds a list)."""
         q = {}
-        for k, v in (("filter", filter), ("sort", sort), ("fields", fields), ("maxRecords", max_records), ("pageSize", page_size), ("offset", offset)):
+        for k, v in (("filter", filter), ("sort", sort), ("fields", fields), ("maxRecords", max_records), ("pageSize", page_size), ("offset", offset), ("expand", expand)):
             if v is not None:
                 q[k] = v
         return _rest("POST", self.path + "/listRecords", q)
+
+    def fields(self):
+        """-> [{"name", "schema", "required", "unique", "index"}, ...]: the fields the table's records
+        have had, and the rule of each that has one ("index": False on one whose index is off;
+        "building": True while a field's index is built; "indexRefused", "uniqueRefused": why one
+        was taken off)."""
+        return _rest("GET", self.path + "/_fields")["fields"]
+
+    def set_field(self, name, schema=None, required=False, unique=False, index=True, primary=False, link=None, lookup=None, formula=None, auto=None):
+        """Set a field's rule -> the field. schema is a small part of JSON Schema
+        ({"type": "string", "format": "date-time"}: kept in UTC); a write that does not meet a rule is
+        refused (LEMMAS_RULE), and a second record with a unique field's value (LEMMAS_DUPLICATE).
+        Every field has an index, for a big table's filters on the field and its pages sorted by
+        it, and a text of an indexed field is 1024 bytes at most (LEMMAS_RULE): index=False takes a
+        field's index off, for longer text. It can be put back at any time, is built beside the
+        calls (a table's answers are the same before, during and after), and a table has at most 32
+        (fields after its first 32 start with their index off). primary=True, set before the
+        table's first record, makes the field the table's primary field: each record is made with a
+        text of 1 to 255 bytes for it that no other has (LEMMAS_DUPLICATE), that value is the
+        record's id (find, update and delete take it), and the table is in its order. It stays, and
+        a record keeps its value. link={"table": "Customers", "onDelete": "refuse" | "clear" |
+        "cascade"} makes the field a link: it holds the id of a record of that table, or a list of
+        ids, and a write of an id with no record is refused (LEMMAS_RULE). A delete of a linked
+        record is refused (the default), clears the links to it ("unlinked" in the delete's answer),
+        or deletes the linking records too ("alsoDeleted"). select(filter={"Customer": id}) finds
+        the records that link to one, and select(expand=["Customer"]) gives each record's linked
+        records with it. lookup={"link": "Customer", "field": "Name"} makes the field a lookup: each
+        record keeps the Name of the record its Customer link names (a list of them where the link
+        holds a list), a stored field to filter, sort and total by like any other. The store writes
+        it: as the record's link is written, and, beside the calls, when the linked record's Name
+        changes (until then the records hold the name as it was; fields() says "refreshing": True of
+        the field meanwhile). A write that gives it another value is refused (LEMMAS_RULE).
+        formula="Price * Qty" makes the field a formula, in CEL (core/DOCSTORE.md, "Formula
+        fields": operators, ? :, text and list functions, timestamp() and duration(), math.round;
+        numbers are JSON's, so 7 / 2 is 3.5). The store works it out of the record's other fields
+        each time the record is written and stores it. Fields are named bare (Qty) or
+        fields["Unit price"]; one with no value is null (has(Qty)). A text that is no formula, or
+        names a field the table has not, is refused here (LEMMAS_INVALID); a record it cannot be
+        worked out of has no value for it. The answer's "sample" says how the table's first
+        records fared ({"records", "errors", "error"}).
+        auto="createdTime", "modifiedTime", "createdBy", "modifiedBy" or "number" makes the field
+        one of the record's details, which the store keeps of every record and writes
+        (core/DOCSTORE.md, "Record details"): when it was made and last changed (a call that leaves
+        it as it was changes nothing), by whom ("fn:NAME" for a function, "key:NAME" for a signed
+        request, "account:..." for a person in the console), or its number in the table (1, 2,
+        3...: never given twice; name a new field for it). A write that gives it another value is
+        refused (LEMMAS_RULE).
+        What is left out is taken off; unset_field(name) takes all of it off."""
+        if not isinstance(name, str):
+            raise TypeError("db: set_field takes (name, schema=None, required=False, unique=False, index=True, primary=False, link=None, lookup=None, formula=None, auto=None)")
+        rule = {"required": bool(required), "unique": bool(unique), "primary": bool(primary)}
+        # (A link keeps its index: index is not said of one.)
+        if link is None or not index:
+            rule["index"] = bool(index)
+        if schema is not None:
+            rule["schema"] = schema
+        if link is not None:
+            rule["link"] = link
+        if lookup is not None:
+            rule["lookup"] = lookup
+        if formula is not None:
+            rule["formula"] = formula
+        if auto is not None:
+            rule["auto"] = auto
+        return _rest("PUT", f"{self.path}/_fields/{_quote(name)}", rule)
+
+    def unset_field(self, name):
+        return _rest("DELETE", f"{self.path}/_fields/{_quote(name)}")
 
     def iterate(self, **kw):
         """Each page's records, in turn."""
@@ -437,6 +594,60 @@ class Table:
 def table(name):
     """A table of records in the function's first database."""
     return Table(name)
+
+
+class Rollup:
+    """A table's totals, kept as its records are written, so that reading
+    them reads no record (DOCSTORE.md, "Rollups"). For each group (the
+    records with the same values of `by`; a date by day, week, month or
+    year) a count, sums, averages, how many have a field filled in, a
+    field's lowest and highest value and how many different values it has.
+
+        sales = db.rollup("Sales")
+        sales.define({"from": "Orders", "by": ["Customer", {"month": "Date"}], "sum": ["Amount"]})
+        sales.totals(filter={"Customer": "ada"})
+        # [{"by": {"Customer": "ada", "Date": "2026-12"}, "count": 3, "sum": {"Amount": 120}}, ...]
+        sales.totals(sort=[{"field": "sum.Amount", "direction": "desc"}], max_records=10)
+        db.rollup("Seen").define({"from": "Orders", "by": ["Customer"], "min": ["Date"], "max": ["Date"], "distinct": ["Product"]})
+        # totals: [{"by": {"Customer": "ada"}, "count": 3, "min": {"Date": "2026-11-03"}, "max": {"Date": "2026-12-24"}, "distinct": {"Product": 2}}, ...]
+    """
+
+    def __init__(self, name, db=None):
+        if not isinstance(name, str) or not 0 < len(name.encode("utf-8")) <= 64 or "\0" in name:
+            raise TypeError("db: a rollup's name is 1 to 64 bytes")
+        self.name = name
+        self.db = db
+        self.path = f"{_base(db)}/_rollups/{_quote(name)}"
+
+    def define(self, definition):
+        """{"from", "by", "sum", "average", "filled", "min", "max", "distinct", "filter"} -> the rollup. Once; the same again
+        changes nothing. A long table is counted in the background ("building": True until done)."""
+        if not isinstance(definition, dict):
+            raise TypeError("db: define takes {from, by, sum, average, filled, min, max, distinct, filter}")
+        return _rest("PUT", self.path, definition)
+
+    def page(self, filter=None, sort=None, max_records=None, offset=None):
+        """-> {"totals": [...], "offset" (more: pass it back), "building"}"""
+        q = {}
+        for k, v in (("filter", filter), ("sort", sort), ("maxRecords", max_records), ("offset", offset)):
+            if v is not None:
+                q[k] = v
+        return _rest("POST", self.path + "/totals", q)
+
+    def totals(self, **kw):
+        """The totals (100 at most, or max_records, up to 1000)."""
+        return self.page(**kw)["totals"]
+
+    def remove(self):
+        return _rest("DELETE", self.path)
+
+    def __repr__(self):
+        return f"Rollup({self.name!r}{'' if self.db is None else ', db=' + repr(self.db)})"
+
+
+def rollup(name):
+    """A rollup in the function's first database."""
+    return Rollup(name)
 
 
 def transaction(calls):
@@ -510,30 +721,6 @@ class Singleton:
         return f"Singleton({self.kind!r}, {self.name!r}{'' if self.db is None else ', db=' + repr(self.db)})"
 
 
-def singleton(kind, name):
-    return Singleton(kind, name)
-
-
-def counter(name):
-    return Singleton("counter", name)
-
-
-def sequence(name):
-    return Singleton("sequence", name)
-
-
-def limiter(name, capacity, per_second):
-    return Singleton("limiter", name, capacity=capacity, per_second=per_second)
-
-
-def lock(name):
-    return Singleton("lock", name)
-
-
-def room(name):
-    return Singleton("room", name)
-
-
 class Singletons:
     """A database's singletons by kind, as JS's `env.SINGLETONS`:
     `counter("hits")`, `sequence`, `limiter(name, capacity, per_second)`,
@@ -564,3 +751,96 @@ class Singletons:
 
     def __repr__(self):
         return f"Singletons({self.db!r})"
+
+
+def singleton(kind, name):
+    return Singleton(kind, name)
+
+
+def counter(name):
+    return Singleton("counter", name)
+
+
+def sequence(name):
+    return Singleton("sequence", name)
+
+
+def limiter(name, capacity, per_second):
+    return Singleton("limiter", name, capacity=capacity, per_second=per_second)
+
+
+def lock(name):
+    return Singleton("lock", name)
+
+
+def room(name):
+    return Singleton("room", name)
+
+
+# ---- Automations (DOCSTORE.md, "Automations"): a function run when a
+# table's records are created, updated, deleted or come to match a filter,
+# at a schedule, or at a singleton's alarm. The function gets each event
+# in its app's `automation(event)` (or `automation(event, env)`), and must
+# have the database on its line.
+#
+#     db.automations().set("welcome", {"table": "Users", "on": "created", "function": "mailer"})
+#     db.automations().set("done", {"table": "Tasks", "on": "matches", "filter": {"Status": "Done"}, "function": "notify"})
+#     db.automations().set("nightly", {"cron": "0 2 * * *", "function": "report"})   # UTC
+#     db.automations().update("done", {"enabled": False})
+#     db.automations().get("done")      # with its latest runs
+#     db.automations().test("done")     # {"event"}: sent now
+
+class Automations:
+    """One database's automations (`automations()`; `Database.automations`)."""
+
+    def __init__(self, db=None):
+        self.db = db
+        self.base = "/automations/" + ("_" if db is None else _quote(db))
+
+    def _at(self, name):
+        if not (isinstance(name, str) and 0 < len(name) <= 64 and all(c.isascii() and (c.isalnum() or c in "-_") for c in name)):
+            raise TypeError("db: an automation's name is 1 to 64 of letters, digits, - and _")
+        return f"{self.base}/{name}"
+
+    def list(self):
+        return _rest("GET", self.base)["automations"]
+
+    def get(self, name):
+        return _rest("GET", self._at(name))
+
+    def set(self, name, definition):
+        return _rest("PUT", self._at(name), definition)
+
+    def update(self, name, patch):
+        return _rest("PATCH", self._at(name), patch)
+
+    def delete(self, name):
+        return _rest("DELETE", self._at(name))
+
+    def test(self, name, record_id=None):
+        return _rest("POST", self._at(name) + "/test", {} if record_id is None else {"recordId": record_id})
+
+    def __repr__(self):
+        return f"Automations({self.db!r})"
+
+
+def automations(db=None):
+    """The automations of the function's database `db` (None: its first)."""
+    return Automations(db)
+
+
+def event_of(request):
+    """The automation's event a request carries, checked: read back from
+    the database it came from (only that database's functions reach it),
+    so a visitor cannot pass one off. None: not an event, or not a real
+    one."""
+    get = request.headers.get
+    eid, db = get("lemmas-event"), get("lemmas-database")
+    if not eid or not db or len(eid) != 17 or not eid.startswith("evt") or not eid.isascii() or not eid.isalnum():
+        return None
+    try:
+        return _rest("GET", f"/events/{_quote(db)}/{eid}")
+    except DbError as e:
+        if e.code == "LEMMAS_NOT_FOUND":
+            return None
+        raise

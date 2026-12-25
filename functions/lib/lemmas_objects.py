@@ -1,4 +1,4 @@
-# Lab's core/guest/linux/python/cap/lib/lab_objects.py (main, e3de38f), with
+# Lab's core/guest/linux/python/cap/lib/lemmas_objects.py (main, e1a7af0), with
 # only its link to the objects task changed: the course's /dev/lab/obj.
 """The tenant's own object storage (CAPABI.md, "Object storage").
 
@@ -8,7 +8,7 @@ tenant's own prefix: no function reaches another tenant's objects, and
 every function of the same tenant (`tenant=` on its line) shares them. The
 tenant's line must say `obj=N`: the object calls each request may make.
 
-    import lab_objects as objects
+    import lemmas_objects as objects
 
     def handle(request):
         objects.put("greetings/hello.txt", "hello", content_type="text/plain")
@@ -26,7 +26,7 @@ A key is 1 to 1024 bytes of UTF-8 with no control character or backslash,
 and no empty, "." or ".." part between slashes (a trailing slash is
 allowed). An object is at most the objects task's max_mib (8 MiB unless
 the operator says otherwise). A call that cannot be made raises
-`ObjectError` (with `.status`: 400, 413, 429, 502, 503), or `HTTPError`
+`ObjectError` (with `.status`: 400, 413, 429, 502, 503; 507 when the tenant's object storage is full, `obj_mib=`), or `HTTPError`
 from wasi_http when the link itself failed.
 """
 

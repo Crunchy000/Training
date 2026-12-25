@@ -11,6 +11,7 @@
 
 use alloc::collections::BTreeSet;
 use alloc::rc::Rc;
+use alloc::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
@@ -30,11 +31,36 @@ pub struct IndexSpec {
     pub ready: bool,
     /// Some document had an array here: range bounds may not be intersected.
     pub multikey: bool,
+    /// This making of the index, of all there have been by its name: a
+    /// build or a drop that finds another here stops (0: made before
+    /// December 2026).
+    pub made: u64,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Catalog {
     pub indexes: Vec<IndexSpec>,
+    /// A table's fields: each name its records have had, with its rule if
+    /// it has one (`fields`). None: no write has noted them yet.
+    pub fields: Option<Map<String, Value>>,
+    /// The rollups kept from this table's records, by name (`rollups`):
+    /// here, so that a write finds them in the key it reads already.
+    pub rollups: Map<String, Value>,
+    /// The link fields whose records link to this table's, kept by
+    /// `tables::set_field` (`links`): here, so that a delete finds them
+    /// in the key it reads already.
+    pub linked: Vec<LinkedFrom>,
+}
+
+/// A link field whose records link to a table's (`links`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LinkedFrom {
+    pub table: String,
+    pub field: String,
+    /// The fields of this table that the linking table's lookup fields
+    /// keep, through this link (`lookups`): a write that changes one
+    /// has the linking records brought up to date.
+    pub lookups: Vec<String>,
 }
 
 impl Catalog {
@@ -42,9 +68,35 @@ impl Catalog {
         let ix: Vec<Value> = self
             .indexes
             .iter()
-            .map(|i| json!({"name": i.name, "field": i.field, "unique": i.unique, "ready": i.ready, "multikey": i.multikey}))
+            .map(|i| {
+                let mut j = json!({"name": i.name, "field": i.field, "unique": i.unique, "ready": i.ready, "multikey": i.multikey});
+                if i.made != 0 {
+                    j["made"] = json!(i.made);
+                }
+                j
+            })
             .collect();
-        serde_json::to_vec(&json!({ "indexes": ix })).unwrap()
+        let mut c = json!({ "indexes": ix });
+        if let Some(f) = &self.fields {
+            c["fields"] = Value::Object(f.clone());
+        }
+        if !self.rollups.is_empty() {
+            c["rollups"] = Value::Object(self.rollups.clone());
+        }
+        if !self.linked.is_empty() {
+            c["linkedFrom"] = self
+                .linked
+                .iter()
+                .map(|l| {
+                    let mut j = json!({"table": l.table, "field": l.field});
+                    if !l.lookups.is_empty() {
+                        j["lookups"] = json!(l.lookups);
+                    }
+                    j
+                })
+                .collect();
+        }
+        serde_json::to_vec(&c).unwrap()
     }
     fn from_json(b: &[u8]) -> Result<Catalog, Error> {
         let v: Value = serde_json::from_slice(b).map_err(|e| Error::Corrupt(format!("catalog: {e}")))?;
@@ -56,15 +108,64 @@ impl Catalog {
                 unique: i["unique"].as_bool().unwrap_or(false),
                 ready: i["ready"].as_bool().unwrap_or(false),
                 multikey: i["multikey"].as_bool().unwrap_or(false),
+                made: i["made"].as_u64().unwrap_or(0),
             });
+        }
+        c.fields = v.get("fields").and_then(Value::as_object).cloned();
+        c.rollups = v.get("rollups").and_then(Value::as_object).cloned().unwrap_or_default();
+        for l in v["linkedFrom"].as_array().into_iter().flatten() {
+            if let (Some(t), Some(f)) = (l["table"].as_str(), l["field"].as_str()) {
+                let lookups = l["lookups"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect();
+                c.linked.push(LinkedFrom { table: t.into(), field: f.into(), lookups });
+            }
         }
         Ok(c)
     }
+
+    /// Do the table's indexes differ from what its fields' rules declare
+    /// (`fields`: `index`, `unique`)? One a rule asks for that is not
+    /// there, or not ready, or not of its kind; one no rule asks for.
+    /// `indexes::step` puts it right.
+    pub fn index_work(&self) -> bool {
+        let Some(fields) = self.fields.as_ref() else { return false };
+        let wanted = |name: &str| fields.get(name).and_then(crate::fields::wants_index);
+        let of = |i: &IndexSpec| i.field.strip_prefix("f.").map(String::from);
+        self.indexes.iter().any(|i| of(i).is_some_and(|n| !i.ready || wanted(&n) != Some(i.unique)))
+            || fields.iter().any(|(name, r)| crate::fields::wants_index(r).is_some() && !self.indexes.iter().any(|i| of(i).as_deref() == Some(name.as_str())))
+    }
+}
+
+/// Documents a transaction of an index's build, and about how many bytes
+/// of them (well within what a call may read and write).
+pub const BUILD_BATCH: usize = 500;
+pub const BUILD_BYTES: usize = 8 << 20;
+/// About how many bytes of entries a transaction of a build writes, at
+/// most (a table's every field may have an index).
+pub const BUILD_WRITES: usize = 1 << 20;
+
+/// What a transaction of the builds of a collection's indexes did
+/// (`Collection::build_step`).
+#[derive(Debug)]
+pub enum Built {
+    /// A batch; there are more documents.
+    More,
+    /// Every document read: these indexes are ready (none: there was no
+    /// index to build).
+    Ready(Vec<String>),
+    /// This making of an index cannot be: two documents have one value
+    /// of a unique one, or one has a value longer than an entry holds.
+    /// It is the caller's to drop.
+    Refused { name: String, made: u64, why: Error },
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct FindOpts {
     pub sort: Option<Value>,
+    /// The `_id` of the last document of the page before. Where the
+    /// documents come from an index in the sort's order, the read begins
+    /// past that document's entry and `skip` is not looked at; else
+    /// `skip` is.
+    pub after: Option<Value>,
     pub skip: usize,
     pub limit: Option<usize>,
     pub projection: Option<Value>,
@@ -81,8 +182,12 @@ pub struct UpdateResult {
 #[derive(Debug, Clone, Default)]
 pub struct Explain {
     pub plan: String,
+    /// The field whose index the query read by, if it read by one.
+    pub index: Option<String>,
     pub index_keys: usize,
     pub docs_examined: usize,
+    /// The documents read that matched the filter (before skip and limit).
+    pub matched: usize,
     pub returned: usize,
 }
 
@@ -94,10 +199,13 @@ pub fn new_object_id<E: Env>(env: &E) -> Value {
     Value::String(format!("{:08x}{:016x}", secs, r))
 }
 
+#[derive(Clone)]
 enum Plan {
     Ids(Vec<Value>),
     Range { lo: Vec<u8>, hi: Vec<u8> },
-    Index { spec: IndexSpec, ranges: Vec<(Vec<u8>, Vec<u8>)>, covered: bool },
+    /// `point`: one value's entries (an equality), which come in `_id`
+    /// order.
+    Index { spec: IndexSpec, ranges: Vec<(Vec<u8>, Vec<u8>)>, covered: bool, point: bool },
 }
 
 impl Plan {
@@ -105,7 +213,7 @@ impl Plan {
         match self {
             Plan::Ids(v) => format!("IDS({})", v.len()),
             Plan::Range { .. } => "SCAN(_id)".into(),
-            Plan::Index { spec, ranges, covered } => format!("IXSCAN({}, {} ranges{})", spec.name, ranges.len(), if *covered { ", covered" } else { "" }),
+            Plan::Index { spec, ranges, covered, .. } => format!("IXSCAN({}, {} ranges{})", spec.name, ranges.len(), if *covered { ", covered" } else { "" }),
         }
     }
 }
@@ -119,7 +227,8 @@ fn bounds(p: &[u8], conds: &[&Cond], multikey: bool) -> Option<(Vec<(Vec<u8>, Ve
         keys::enc_value(&mut k, v);
         k
     };
-    let scalar = |v: &Value| !v.is_array();
+    // (An object has no entry of its own: `index_keys`.)
+    let scalar = |v: &Value| !v.is_array() && !v.is_object();
     // Equality first, then $in, then a range.
     for c in conds {
         if let Cond::Eq(v) = c {
@@ -176,7 +285,28 @@ fn bounds(p: &[u8], conds: &[&Cond], multikey: bool) -> Option<(Vec<(Vec<u8>, Ve
     }
 }
 
-fn plan(sp: &Space, cat: &Catalog, coll: &str, f: &Filter, sort: &query::SortSpec) -> Plan {
+/// The plan that reads the documents in the order of `sort` through an
+/// index of its first field, if there is one: every document has an
+/// entry (one with no value, at null), so nothing is left out.
+fn sort_plan(sp: &Space, cat: &Catalog, coll: &str, sort: &query::SortSpec) -> Option<Plan> {
+    let (field, _) = sort.first()?;
+    let spec = cat.indexes.iter().find(|i| i.ready && !i.multikey && i.field == *field)?;
+    let lo = sp.index_prefix(coll, &spec.name);
+    let p = Plan::Index { spec: spec.clone(), ranges: vec![(lo.clone(), prefix_end(&lo))], covered: false, point: false };
+    plan_sorted(&p, sort).then_some(p)
+}
+
+/// `paged`: the caller wants the first few in the sort's order, so with
+/// no index for the filter one for the sort is read, in order, until it
+/// has them.
+fn plan(sp: &Space, cat: &Catalog, coll: &str, f: &Filter, sort: &query::SortSpec, paged: bool) -> Plan {
+    plans(sp, cat, coll, f, sort, paged).0
+}
+
+/// The plan, and the others that are as good by what the filter says
+/// of their fields (an equality each, say): which reads least is seen
+/// by reading a little of each (`Txn::fewest`).
+fn plans(sp: &Space, cat: &Catalog, coll: &str, f: &Filter, sort: &query::SortSpec, paged: bool) -> (Plan, Vec<Plan>) {
     let conds = query::top_conds(f);
     let all_top = match f {
         Filter::And(fs) => fs.iter().all(|x| matches!(x, Filter::Field(..))),
@@ -186,19 +316,38 @@ fn plan(sp: &Space, cat: &Catalog, coll: &str, f: &Filter, sort: &query::SortSpe
     let id_conds = on("_id");
     for c in &id_conds {
         match c {
-            Cond::Eq(v) if !v.is_array() => return Plan::Ids(vec![v.clone()]),
-            Cond::In(vs) if vs.iter().all(|v| !v.is_array()) => return Plan::Ids(vs.clone()),
+            Cond::Eq(v) if !v.is_array() => return (Plan::Ids(vec![v.clone()]), Vec::new()),
+            Cond::In(vs) if vs.iter().all(|v| !v.is_array()) => return (Plan::Ids(vs.clone()), Vec::new()),
             _ => {}
         }
     }
+    let pfx = sp.doc_prefix(coll);
+    let id_range = id_bounds(&pfx, &id_conds);
     // Index candidates: (rank, matches sort, plan).
     let mut best: Option<(u8, bool, Plan)> = None;
+    let mut others: Vec<(u8, bool, Plan)> = Vec::new();
     for spec in cat.indexes.iter().filter(|i| i.ready) {
         let cs = on(&spec.field);
         if cs.is_empty() {
             continue;
         }
-        let Some((ranges, exact)) = bounds(&sp.index_prefix(coll, &spec.name), &cs, spec.multikey) else { continue };
+        let Some((mut ranges, exact)) = bounds(&sp.index_prefix(coll, &spec.name), &cs, spec.multikey) else { continue };
+        // One value's entries are (value, _id): in _id order, and the
+        // bounds on _id (a page's "after the last one") narrow them.
+        let point = ranges.len() == 1 && cs.iter().any(|c| matches!(c, Cond::Eq(v) if !v.is_array()));
+        if point {
+            if let Some((lo, hi)) = &id_range {
+                if lo.starts_with(&pfx) && hi.starts_with(&pfx) {
+                    let at = ranges[0].0.clone();
+                    let under = |b: &[u8]| {
+                        let mut k = at.clone();
+                        k.extend_from_slice(&b[pfx.len()..]);
+                        k
+                    };
+                    ranges[0] = (under(lo), under(hi));
+                }
+            }
+        }
         let rank = if cs.iter().any(|c| matches!(c, Cond::Eq(_))) {
             3
         } else if cs.iter().any(|c| matches!(c, Cond::In(_))) {
@@ -206,36 +355,97 @@ fn plan(sp: &Space, cat: &Catalog, coll: &str, f: &Filter, sort: &query::SortSpe
         } else {
             1
         };
-        let sorted = sort.len() == 1 && sort[0].0 == spec.field && sort[0].1 == 1 && ranges.len() == 1;
         let covered = exact && all_top && conds.iter().all(|(p, _)| *p == spec.field);
-        let cand = (rank, sorted, Plan::Index { spec: spec.clone(), ranges, covered });
+        let p = Plan::Index { spec: spec.clone(), ranges, covered, point };
+        let cand = (rank, plan_sorted(&p, sort), p);
         if best.as_ref().is_none_or(|b| (cand.0, cand.1) > (b.0, b.1)) {
-            best = Some(cand);
+            others.extend(best.replace(cand));
+        } else {
+            others.push(cand);
         }
     }
-    let pfx = sp.doc_prefix(coll);
-    let id_range = if id_conds.is_empty() { None } else { bounds(&pfx, &id_conds, false) };
+    let alike = |b: &(u8, bool, Plan)| others.iter().filter(|o| (o.0, o.1) == (b.0, b.1)).map(|o| o.2.clone()).collect::<Vec<_>>();
     match (best, id_range) {
-        (Some((r, _, p)), _) if r >= 2 => p,
-        (_, Some((mut rs, _))) => {
-            let (lo, hi) = rs.remove(0);
-            Plan::Range { lo, hi }
+        (Some(b), _) if b.0 >= 2 => {
+            let a = alike(&b);
+            (b.2, a)
         }
-        (Some((_, _, p)), None) => p,
-        (None, None) => Plan::Range { hi: prefix_end(&pfx), lo: pfx },
+        (_, Some((lo, hi))) => (Plan::Range { lo, hi }, Vec::new()),
+        (Some(b), None) => {
+            let a = alike(&b);
+            (b.2, a)
+        }
+        (None, None) => match sort_plan(sp, cat, coll, sort).filter(|_| paged) {
+            Some(p) => (p, Vec::new()),
+            None => (Plan::Range { hi: prefix_end(&pfx), lo: pfx }, Vec::new()),
+        },
+    }
+}
+
+/// The entries read of each of several indexes a filter could go by, to
+/// see which has the fewest for it.
+const PROBE: usize = 64;
+/// The indexes so compared, at most.
+const PROBED: usize = 4;
+
+/// The document keys the conditions on `_id` allow, if they are a range.
+fn id_bounds(pfx: &[u8], id_conds: &[&Cond]) -> Option<(Vec<u8>, Vec<u8>)> {
+    if id_conds.is_empty() {
+        return None;
+    }
+    let (mut rs, _) = bounds(pfx, id_conds, false)?;
+    (rs.len() == 1).then(|| rs.remove(0))
+}
+
+/// The plan with no index: the documents by `_id`, within its bounds.
+fn scan_plan(sp: &Space, coll: &str, f: &Filter) -> Plan {
+    let pfx = sp.doc_prefix(coll);
+    let conds = query::top_conds(f);
+    let id_conds: Vec<&Cond> = conds.iter().filter(|(p, _)| *p == "_id").map(|(_, c)| *c).collect();
+    match id_bounds(&pfx, &id_conds) {
+        Some((lo, hi)) => Plan::Range { lo, hi },
+        None => Plan::Range { hi: prefix_end(&pfx), lo: pfx },
     }
 }
 
 /// Does the plan yield documents in the order of `sort`?
 fn plan_sorted(p: &Plan, sort: &query::SortSpec) -> bool {
+    plan_order(p, sort).is_some()
+}
+
+/// How the plan yields documents in the order of `sort`, if it does:
+/// read forwards (false), or from its last key back (true), which is
+/// the order the other way, ties and all.
+fn plan_order(p: &Plan, sort: &query::SortSpec) -> Option<bool> {
     if sort.is_empty() {
-        return true;
+        return Some(false);
     }
-    match p {
-        Plan::Range { .. } => sort.len() == 1 && sort[0] == ("_id".to_string(), 1),
-        Plan::Index { spec, ranges, .. } => sort.len() == 1 && sort[0].0 == spec.field && sort[0].1 == 1 && ranges.len() == 1,
-        Plan::Ids(v) => v.len() <= 1,
-    }
+    // (A direction is 1 or -1: `query::parse_sort`.)
+    let rev = sort[0].1 < 0;
+    let dir = sort[0].1;
+    let by_id = |s: &(String, i32)| s.0 == "_id" && s.1 == dir;
+    let ordered = match p {
+        Plan::Range { .. } => sort.len() == 1 && by_id(&sort[0]),
+        // An index's entries are (value, _id): one value's are in _id
+        // order; one range's in the field's, and then (where no document
+        // has two entries) in _id order. Several ranges are an $in's,
+        // one value's entries each, in the order of their values and
+        // apart (a value's key is no other's prefix: `keys::enc_value`),
+        // so read one after another they are in the field's order too.
+        // (A document with a list has an entry for each item, and is
+        // sorted as the list.)
+        Plan::Index { spec, point, .. } => {
+            let by_field = sort[0].0 == spec.field && !spec.multikey;
+            match sort.len() {
+                1 => by_field || (*point && by_id(&sort[0])),
+                2 => by_field && by_id(&sort[1]),
+                _ => false,
+            }
+        }
+        // The documents of a list of ids are read in key order.
+        Plan::Ids(v) => v.len() <= 1 || (sort.len() == 1 && by_id(&sort[0])),
+    };
+    ordered.then_some(rev)
 }
 
 fn parse_doc(b: &[u8]) -> Result<Value, Error> {
@@ -243,7 +453,11 @@ fn parse_doc(b: &[u8]) -> Result<Value, Error> {
 }
 
 /// The index keys of a document: one per distinct value at the path (each
-/// element of an array), null when missing.
+/// element of an array), null when missing. An object is in the index
+/// as an object and no more (every object has one entry, the same but
+/// for the document's id): none is found by its value through an index,
+/// they sort after everything else in the order of their documents'
+/// ids, and an index's entry need not hold all of one.
 fn index_keys(sp: &Space, coll: &str, spec: &IndexSpec, doc: &Value, id: &Value) -> (Vec<(Vec<u8>, Value)>, bool) {
     let vals = query::resolve(doc, &spec.field);
     let mut multikey = false;
@@ -263,6 +477,9 @@ fn index_keys(sp: &Space, coll: &str, spec: &IndexSpec, doc: &Value, id: &Value)
     if out.is_empty() {
         out.push(Value::Null);
     }
+    for v in out.iter_mut().filter(|v| v.is_object()) {
+        *v = Value::Object(Default::default());
+    }
     let mut keys: Vec<(Vec<u8>, Value)> = out
         .into_iter()
         .map(|v| {
@@ -279,22 +496,29 @@ fn index_keys(sp: &Space, coll: &str, spec: &IndexSpec, doc: &Value, id: &Value)
 
 impl<E: Env> Txn<E> {
     /// The database this transaction is for.
-    fn sp(&self) -> Result<&Space, Error> {
-        self.space.as_ref().ok_or_else(|| Error::Invalid("a document call outside a database".into()))
+    pub(crate) fn sp(&self) -> Result<&Space, Error> {
+        self.space().ok_or_else(|| Error::Invalid("a document call outside a database".into()))
     }
 }
 
 impl<E: Env> Txn<E> {
     pub async fn catalog(&mut self, coll: &str) -> Result<Catalog, Error> {
-        match self.get(&self.sp()?.catalog_key(coll)).await? {
-            Some(b) => Catalog::from_json(&b),
-            None => Ok(Catalog::default()),
+        if let Some((_, c)) = self.catalog.as_ref().filter(|(of, _)| of == coll) {
+            return Ok(c.clone());
         }
+        let c = match self.get(&self.sp()?.catalog_key(coll)).await? {
+            Some(b) => Catalog::from_json(&b)?,
+            None => Catalog::default(),
+        };
+        self.catalog = Some((coll.to_string(), c.clone()));
+        Ok(c)
     }
 
-    fn put_catalog(&mut self, coll: &str, c: &Catalog) -> Result<(), Error> {
+    pub(crate) fn put_catalog(&mut self, coll: &str, c: &Catalog) -> Result<(), Error> {
         let k = self.sp()?.catalog_key(coll);
-        self.put(k, c.to_json())
+        self.put(k, c.to_json())?;
+        self.catalog = Some((coll.to_string(), c.clone()));
+        Ok(())
     }
 
     /// Write (or delete, `new` None) a document and its index entries.
@@ -316,7 +540,7 @@ impl<E: Env> Txn<E> {
                 if old_set.contains(k) {
                     continue;
                 }
-                if spec.unique && !v.is_null() {
+                if spec.unique && !v.is_null() && !v.is_object() {
                     let mut p = self.sp()?.index_prefix(coll, &spec.name);
                     keys::enc_value(&mut p, v);
                     let (hits, _) = self.scan(&p, &prefix_end(&p), 2, 1).await?;
@@ -367,25 +591,36 @@ impl<E: Env> Txn<E> {
     /// Run the plan, handing each candidate document (in plan order) to `f`
     /// until it says stop.
     /// `first`: how many candidates the caller expects to need (a limit).
-    async fn each_candidate(&mut self, coll: &str, p: &Plan, ex: &mut Explain, first: usize, mut f: impl FnMut(Value) -> bool) -> Result<(), Error> {
+    /// `rev`: from the plan's last key back (the reverse of its order).
+    async fn each_candidate(&mut self, coll: &str, p: &Plan, ex: &mut Explain, first: usize, rev: bool, mut f: impl FnMut(Value) -> bool) -> Result<(), Error> {
         match p {
             Plan::Ids(ids) => {
                 let sp = self.sp()?.clone();
                 let mut keys: Vec<Vec<u8>> = ids.iter().map(|i| sp.doc_key(coll, i)).collect();
                 keys.sort();
                 keys.dedup();
-                for d in self.get_many(&keys).await?.into_iter().flatten() {
-                    ex.docs_examined += 1;
-                    if !f(parse_doc(&d)?) {
-                        break;
+                if rev {
+                    keys.reverse();
+                }
+                // In growing batches: a caller with a limit stops early.
+                let (mut at, mut n) = (0, first.clamp(1, 256));
+                while at < keys.len() {
+                    let end = at.saturating_add(n).min(keys.len());
+                    for d in self.get_many(&keys[at..end]).await?.into_iter().flatten() {
+                        ex.docs_examined += 1;
+                        if !f(parse_doc(&d)?) {
+                            return Ok(());
+                        }
                     }
+                    at = end;
+                    n = (n * 2).min(1024);
                 }
             }
             Plan::Range { lo, hi } => {
-                let mut lo = lo.clone();
+                let (mut lo, mut hi) = (lo.clone(), hi.clone());
                 let (mut n, mut ahead) = (first.clamp(1, 256), 1);
                 loop {
-                    let (batch, more) = self.scan(&lo, hi, n, ahead).await?;
+                    let (batch, more) = if rev { self.scan_rev(&lo, &hi, n, ahead).await? } else { self.scan(&lo, &hi, n, ahead).await? };
                     n = (n * 4).min(4096);
                     ahead = 16;
                     for (_, d) in &batch {
@@ -397,17 +632,25 @@ impl<E: Env> Txn<E> {
                     if !more {
                         return Ok(());
                     }
-                    lo = match batch.last() { Some(b) => b.0.clone(), None => break };
-                    lo.push(0);
+                    let Some(last) = batch.last() else { break };
+                    if rev {
+                        hi = last.0.clone();
+                    } else {
+                        lo = last.0.clone();
+                        lo.push(0);
+                    }
                 }
             }
             Plan::Index { ranges, .. } => {
                 let mut seen = BTreeSet::new();
+                // (Back to front: the ranges are in order, and one only
+                // where the order is the caller's.)
+                let ranges: Vec<&(Vec<u8>, Vec<u8>)> = if rev { ranges.iter().rev().collect() } else { ranges.iter().collect() };
                 for (lo, hi) in ranges {
-                    let mut lo = lo.clone();
+                    let (mut lo, mut hi) = (lo.clone(), hi.clone());
                     let (mut n, mut ahead) = (first.clamp(1, 32), 1); // fetch in growing batches
                     loop {
-                        let (batch, more) = self.scan(&lo, hi, n, ahead).await?;
+                        let (batch, more) = if rev { self.scan_rev(&lo, &hi, n, ahead).await? } else { self.scan(&lo, &hi, n, ahead).await? };
                         ahead = 16;
                         ex.index_keys += batch.len();
                         let mut keys = Vec::new();
@@ -426,14 +669,77 @@ impl<E: Env> Txn<E> {
                         if !more {
                             break;
                         }
-                        lo = match batch.last() { Some(b) => b.0.clone(), None => break };
-                        lo.push(0);
+                        let Some(last) = batch.last() else { break };
+                        if rev {
+                            hi = last.0.clone();
+                        } else {
+                            lo = last.0.clone();
+                            lo.push(0);
+                        }
                         n = (n * 2).min(1024);
                     }
                 }
             }
         }
         Ok(())
+    }
+
+    /// Of plans through different indexes that the filter makes as good
+    /// as each other, the one whose index has the fewest entries for it:
+    /// up to [`PROBE`] of each are read (a table's every field has an
+    /// index, and a filter on two of them is best read by the one that
+    /// keeps less).
+    async fn fewest(&mut self, first: Plan, others: Vec<Plan>, ex: &mut Explain) -> Result<Plan, Error> {
+        if others.is_empty() {
+            return Ok(first);
+        }
+        let mut best: Option<(usize, Plan)> = None;
+        for p in core::iter::once(first).chain(others).take(PROBED) {
+            let Plan::Index { ranges, .. } = &p else { continue };
+            let mut n = 0;
+            for (lo, hi) in ranges {
+                if n > PROBE {
+                    break;
+                }
+                let (found, more) = self.scan(lo, hi, PROBE + 1 - n, 1).await?;
+                n += found.len() + more as usize;
+            }
+            ex.index_keys += n.min(PROBE + 1);
+            if best.as_ref().is_none_or(|b| n < b.0) {
+                best = Some((n, p));
+            }
+        }
+        best.map(|b| b.1).ok_or_else(|| Error::Invalid("no plan".into()))
+    }
+
+    /// The ids an index's ranges hold, each once; None past `cap` of them.
+    async fn index_ids(&mut self, ranges: &[(Vec<u8>, Vec<u8>)], cap: usize, ex: &mut Explain) -> Result<Option<Vec<Value>>, Error> {
+        let mut seen: BTreeSet<Arc<Vec<u8>>> = BTreeSet::new();
+        for (lo, hi) in ranges {
+            let mut lo = lo.clone();
+            let mut ahead = 1;
+            loop {
+                let (batch, more) = self.scan(&lo, hi, 1024, ahead).await?;
+                ahead = 16;
+                ex.index_keys += batch.len();
+                for (_, id) in &batch {
+                    seen.insert(id.clone());
+                    if seen.len() > cap {
+                        return Ok(None);
+                    }
+                }
+                if !more {
+                    break;
+                }
+                lo = match batch.last() { Some(b) => b.0.clone(), None => break };
+                lo.push(0);
+            }
+        }
+        let mut ids = Vec::with_capacity(seen.len());
+        for b in &seen {
+            ids.push(serde_json::from_slice(b).map_err(|e| Error::Corrupt(format!("index entry: {e}")))?);
+        }
+        Ok(Some(ids))
     }
 
     pub async fn find_explain(&mut self, coll: &str, filter: &Value, o: &FindOpts) -> Result<(Vec<Value>, Explain), Error> {
@@ -443,22 +749,100 @@ impl<E: Env> Txn<E> {
             None => Vec::new(),
         };
         let cat = self.catalog(coll).await?;
-        let p = plan(self.sp()?, &cat, coll, &f, &sort);
-        let mut ex = Explain { plan: p.describe(), ..Default::default() };
-        let ordered = plan_sorted(&p, &sort);
-        let want = o.limit.map(|l| l + o.skip);
+        let sp = self.sp()?.clone();
+        let (first, others) = plans(&sp, &cat, coll, &f, &sort, o.limit.is_some());
+        let mut ex = Explain::default();
+        let mut p = self.fewest(first, others, &mut ex).await?;
+        ex.plan = p.describe();
+        if let Plan::Index { spec, .. } = &p {
+            ex.index = Some(spec.field.clone());
+        }
+        let io = self.db().opts.index.clone();
+        let mut order = plan_order(&p, &sort);
+        if order.is_none() {
+            // Every match is wanted before the first is given (to sort
+            // them, or to give them in _id order). Through an index that
+            // is its ids, then those documents in _id order; unless they
+            // are so many that reading the documents in order, as if
+            // there were no index, is the cheaper way.
+            let ids = match &p {
+                Plan::Index { spec, ranges, .. } => Some((spec.name.clone(), self.index_ids(ranges, io.ids, &mut ex).await?)),
+                _ => None,
+            };
+            match ids {
+                Some((_, Some(mut ids))) => {
+                    if let Plan::Range { lo, hi } = scan_plan(&sp, coll, &f) {
+                        ids.retain(|i| {
+                            let k = sp.doc_key(coll, i);
+                            k >= lo && k < hi
+                        });
+                    }
+                    p = Plan::Ids(ids);
+                }
+                Some((name, None)) => {
+                    p = scan_plan(&sp, coll, &f);
+                    ex.plan = format!("{}, not {name}: over {} entries", p.describe(), io.ids);
+                    ex.index = None;
+                }
+                None => {}
+            }
+            order = plan_order(&p, &sort);
+        }
+        let (ordered, rev) = (order.is_some(), order == Some(true));
+        // The page after a document, in an index's order: from past that
+        // document's entry, whatever came or went before it (and however
+        // many did: the entries before are not read again).
+        let mut skip = o.skip;
+        // (Of several ranges, an $in's: from that entry's range on, the
+        // ranges before it left out.)
+        if let (Some(last), true, Plan::Index { spec, ranges, .. }) = (&o.after, ordered, &mut p) {
+            if !spec.multikey && sort.first().is_some_and(|s| s.0 == spec.field) {
+                if let Some((d, _)) = self.get_versioned_doc(coll, last).await? {
+                    let (mut keys, many) = index_keys(&sp, coll, spec, &d, last);
+                    if let (false, 1, Some((k, _))) = (many, keys.len(), keys.pop()) {
+                        if let Some(i) = ranges.iter().position(|r| k >= r.0 && k < r.1) {
+                            if rev {
+                                ranges.truncate(i + 1);
+                                ranges[i].1 = k;
+                            } else {
+                                ranges.drain(..i);
+                                ranges[0].0 = k;
+                                ranges[0].0.push(0);
+                            }
+                            skip = 0;
+                        }
+                    }
+                }
+            }
+        }
+        // And in the order of the ids: from past that document's key.
+        if let (Some(last), true, Plan::Range { lo, hi }) = (&o.after, ordered, &mut p) {
+            let k = sp.doc_key(coll, last);
+            if k >= *lo && k < *hi {
+                if rev {
+                    *hi = k;
+                } else {
+                    *lo = k;
+                    lo.push(0);
+                }
+                skip = 0;
+            }
+        }
+        let want = o.limit.map(|l| l + skip);
         let mut out = Vec::new();
         let first = if ordered { want.unwrap_or(usize::MAX) } else { usize::MAX };
-        self.each_candidate(coll, &p, &mut ex, first, |d| {
+        self.each_candidate(coll, &p, &mut ex, first, rev, |d| {
             if query::matches(&f, &d) {
                 out.push(d);
             }
             !(ordered && want.is_some_and(|w| out.len() >= w))
-        }).await?;
+        })
+        .await?;
+        ex.matched = out.len();
         if !ordered {
             out.sort_by(|a, b| query::cmp_docs(a, b, &sort));
         }
-        let mut out: Vec<Value> = out.into_iter().skip(o.skip).take(o.limit.unwrap_or(usize::MAX)).collect();
+        let mut out: Vec<Value> = out.into_iter().skip(skip).take(o.limit.unwrap_or(usize::MAX)).collect();
         if let Some(pr) = &o.projection {
             out = out.iter().map(|d| query::project(d, pr)).collect::<Result<_, _>>()?;
         }
@@ -477,7 +861,7 @@ impl<E: Env> Txn<E> {
     pub async fn count_explain(&mut self, coll: &str, filter: &Value) -> Result<(u64, Explain), Error> {
         let f = query::parse_filter(filter)?;
         let cat = self.catalog(coll).await?;
-        let p = plan(self.sp()?, &cat, coll, &f, &Vec::new());
+        let p = plan(self.sp()?, &cat, coll, &f, &Vec::new(), false);
         let mut ex = Explain { plan: p.describe(), ..Default::default() };
         if let Plan::Index { ranges, covered: true, .. } = &p {
             // Count index entries alone: no document is read.
@@ -502,7 +886,7 @@ impl<E: Env> Txn<E> {
             return Ok((seen.len() as u64, ex));
         }
         let mut n = 0;
-        self.each_candidate(coll, &p, &mut ex, usize::MAX, |d| {
+        self.each_candidate(coll, &p, &mut ex, usize::MAX, false, |d| {
             if query::matches(&f, &d) {
                 n += 1;
             }
@@ -587,7 +971,7 @@ impl<E: Env> Txn<E> {
 /// Run `f` in a transaction on `space`, again on `Conflict` (up to 100
 /// times, with a little random backoff).
 pub async fn run<E: Env, T>(db: &Rc<Inner<E>>, space: &Space, f: impl AsyncFnMut(&mut Txn<E>) -> Result<T, Error>) -> Result<T, Error> {
-    run_with(db, || Ok(db.begin(Some(space.clone()))), f).await
+    run_with(db, || Ok(db.begin(space.clone())), f).await
 }
 
 /// `run` for a transaction `begin` makes.
@@ -639,7 +1023,7 @@ async fn skip_scan<E: Env>(t: &mut Txn<E>, prefix: &[u8]) -> Result<Vec<String>,
 
 /// Delete every key in [lo, hi), a thousand a transaction (not atomic as
 /// a whole: a crash midway leaves part, and doing it again finishes it).
-async fn delete_range<E: Env>(db: &Rc<Inner<E>>, space: &Space, lo: &[u8], hi: &[u8]) -> Result<u64, Error> {
+pub(crate) async fn delete_range<E: Env>(db: &Rc<Inner<E>>, space: &Space, lo: &[u8], hi: &[u8]) -> Result<u64, Error> {
     let mut n = 0;
     loop {
         let done = run(db, space, async |t| {
@@ -770,77 +1154,189 @@ impl<E: Env> Collection<E> {
     /// first names it (so every write from then on maintains it), then the
     /// existing documents are indexed in batches, each a transaction that
     /// read the documents it indexed, then it is marked ready for queries.
+    /// (All of it here, in the call: `begin_index` and `build_step` are
+    /// its parts, for a build done a batch at a time beside the calls.)
+    /// A build that is refused (a unique index, of documents that share
+    /// a value) leaves no index. One that stops on another error is left
+    /// where it came to, since the batches are shared and others may be
+    /// at the same build: call again to go on with it, or drop the index.
     pub async fn create_index(&self, field: &str, unique: bool) -> Result<String, Error> {
-        let name = field.replace('.', "_");
-        run(&self.db, &self.space, async |t| {
-            let mut c = t.catalog(&self.name).await?;
-            if c.indexes.iter().any(|i| i.name == name) {
-                return Ok(());
+        let (name, made) = self.begin_index(field, unique).await?;
+        let mut lost = 0;
+        loop {
+            match self.build_step().await {
+                Ok(Built::More) => lost = 0,
+                // (A batch lost, time after time, to another node's of
+                // the same build is that build going on.)
+                Err(Error::Conflict) if lost < 20 => lost += 1,
+                // (Its own, or others' the batch went on with.)
+                Ok(Built::Ready(_)) => match self.indexes().await?.iter().find(|i| i.name == name) {
+                    Some(i) if i.made == made && i.ready => return Ok(name),
+                    Some(i) if i.made == made => {}
+                    _ => return Err(Error::Invalid("index dropped while building".into())),
+                },
+                Ok(Built::Refused { name: n, made: m, why }) => {
+                    let _ = self.drop_made(&n, Some(m)).await;
+                    if n == name {
+                        return Err(why);
+                    }
+                }
+                Err(e) => return Err(e),
             }
-            c.indexes.push(IndexSpec { name: name.clone(), field: field.into(), unique, ready: false, multikey: false });
-            t.put_catalog(&self.name, &c)?;
-            Ok(())
-        }).await?;
+        }
+    }
+
+    /// Name an index on `field` in the catalog, not ready: every write
+    /// from then on keeps it, and `build_step` fills it. Its name and
+    /// the number of this making of it. One there already is under the
+    /// name (ready, or its build begun) is that one.
+    pub async fn begin_index(&self, field: &str, unique: bool) -> Result<(String, u64), Error> {
+        let name = field.replace('.', "_");
+        let new = self.db.tree.env.random().max(1);
+        let entries = self.space.index_prefix(&self.name, &name);
+        // A new one begins with no entries, so what a drop that stopped
+        // half way left goes first.
+        loop {
+            let made = run(&self.db, &self.space, async |t| {
+                let mut c = t.catalog(&self.name).await?;
+                if let Some(i) = c.indexes.iter().find(|i| i.name == name) {
+                    return Ok(Some(i.made));
+                }
+                let (left, _) = t.scan(&entries, &prefix_end(&entries), 1000, 1).await?;
+                if !left.is_empty() {
+                    for (k, _) in left {
+                        t.del(k)?;
+                    }
+                    return Ok(None);
+                }
+                c.indexes.push(IndexSpec { name: name.clone(), field: field.into(), unique, ready: false, multikey: false, made: new });
+                t.put_catalog(&self.name, &c)?;
+                Ok(Some(new))
+            })
+            .await?;
+            if let Some(m) = made {
+                return Ok((name, m));
+            }
+        }
+    }
+
+    /// One transaction of the builds of the collection's indexes that are
+    /// not ready: the next [`BUILD_BATCH`] documents in the order of their
+    /// keys (fewer if they are large, or their entries many) given their
+    /// entries in each. How far each index has come is kept at a key of
+    /// its own (`Space::index_cursor`), so a build goes on from there
+    /// after its node stopped, on any node, and indexes named together
+    /// are built in one reading of the documents. The transaction that
+    /// reads to the collection's end marks them ready.
+    ///
+    /// A batch is a conflict with a write to a document it read, and is
+    /// done again. It is none with a document made meanwhile, which it
+    /// did not read (only the documents it found are recorded as read,
+    /// not their range): that one is in the index by its own write, the
+    /// catalog having named the index since before the build's first
+    /// batch. So records added without end at a table's end, by this
+    /// node or another, do not keep its last batch from being the last.
+    pub async fn build_step(&self) -> Result<Built, Error> {
         let pfx = self.space.doc_prefix(&self.name);
         let end = prefix_end(&pfx);
-        let mut lo = pfx.clone();
-        loop {
-            let r = run(&self.db, &self.space, async |t| {
-                let mut cat = t.catalog(&self.name).await?;
-                let Some(spec) = cat.indexes.iter().find(|i| i.name == name).cloned() else {
-                    return Err(Error::Invalid("index dropped while building".into()));
-                };
-                let (batch, more) = t.scan(&lo, &end, 500, 1).await?;
-                let mut multikey = false;
-                let Some(id_ix) = cat.indexes.iter().position(|i| i.name == name) else { return Err(Error::Invalid("index dropped while building".into())) };
-                for (_, b) in &batch {
-                    let d = parse_doc(b)?;
-                    let id = d["_id"].clone();
-                    let (keys, mk) = index_keys(&self.space, &self.name, &spec, &d, &id);
-                    multikey |= mk;
-                    let id_json = serde_json::to_vec(&id).map_err(|e| Error::Invalid(format!("{e}")))?;
+        run(&self.db, &self.space, async |t| {
+            let mut cat = t.catalog(&self.name).await?;
+            // Each with the key of the last document it has.
+            let mut building: Vec<(usize, Vec<u8>)> = Vec::new();
+            for (n, i) in cat.indexes.iter().enumerate().filter(|(_, i)| !i.ready) {
+                let at = t.get(&self.space.index_cursor(&self.name, &i.name, i.made)).await?;
+                building.push((n, at.map(|b| b.to_vec()).unwrap_or_default()));
+            }
+            let Some(from) = building.iter().map(|(_, at)| at).min().cloned() else { return Ok(Built::Ready(Vec::new())) };
+            let mut lo = if from.is_empty() { pfx.clone() } else { from };
+            if lo != pfx {
+                lo.push(0);
+            }
+            let batch = BUILD_BATCH;
+            let (mut docs, mut bytes, mut more) = (Vec::new(), 0usize, true);
+            while more && docs.len() < batch && bytes < BUILD_BYTES {
+                // (Ten first, then as many as their size says fit.)
+                let fit = if docs.is_empty() { 10 } else { (BUILD_BYTES - bytes) / (bytes / docs.len()).max(1) };
+                let (found, rest) = t.scan_keys(&lo, &end, fit.max(10).min(batch - docs.len()), 4).await?;
+                more = rest;
+                if let Some((k, _)) = found.last() {
+                    lo = k.clone();
+                    lo.push(0);
+                }
+                bytes += found.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>();
+                docs.extend(found);
+            }
+            // (As many of them as their entries are within a
+            // transaction's writes: the rest are the next batch's.)
+            let (mut changed, mut wrote, mut done) = (false, 0usize, 0usize);
+            for (key, b) in &docs {
+                if wrote > BUILD_WRITES {
+                    more = true;
+                    break;
+                }
+                done += 1;
+                let d = parse_doc(b)?;
+                let id = d["_id"].clone();
+                let id_json = serde_json::to_vec(&id).map_err(|e| Error::Invalid(format!("{e}")))?;
+                for (n, at) in &building {
+                    // (One that has come further has this document.)
+                    if !at.is_empty() && key <= at {
+                        continue;
+                    }
+                    let spec = cat.indexes[*n].clone();
+                    let (keys, many) = index_keys(&self.space, &self.name, &spec, &d, &id);
                     for (k, v) in keys {
-                        if spec.unique && !v.is_null() {
+                        // A value longer than an entry holds, written
+                        // before the field had an index.
+                        let n = crate::fields::entry_bytes(&v);
+                        if n > crate::fields::INDEXED_BYTES {
+                            let field = spec.field.strip_prefix("f.").unwrap_or(&spec.field);
+                            let why = format!("record {} has {n} bytes in {field}, and a field with an index holds {} at most", id.as_str().unwrap_or("?"), crate::fields::INDEXED_BYTES);
+                            return Ok(Built::Refused { name: spec.name.clone(), made: spec.made, why: Error::Rule(why) });
+                        }
+                        wrote += k.len() + id_json.len();
+                        if spec.unique && !v.is_null() && !v.is_object() {
                             let mut p = self.space.index_prefix(&self.name, &spec.name);
                             keys::enc_value(&mut p, &v);
                             let (hits, _) = t.scan(&p, &prefix_end(&p), 2, 1).await?;
                             if hits.iter().any(|(_, o)| o.as_slice() != id_json.as_slice()) {
-                                return Err(Error::Duplicate(format!("{} = {} while building {}", spec.field, v, spec.name)));
+                                return Ok(Built::Refused { name: spec.name.clone(), made: spec.made, why: Error::Duplicate(format!("{} = {} while building {}", spec.field, v, spec.name)) });
                             }
                         }
                         t.put(k, id_json.clone())?;
                     }
-                }
-                if multikey && !cat.indexes[id_ix].multikey {
-                    cat.indexes[id_ix].multikey = true;
-                    t.put_catalog(&self.name, &cat)?;
-                }
-                Ok((batch.last().map(|b| b.0.clone()), more))
-            }).await;
-            match r {
-                Ok((last, more)) => {
-                    if !more {
-                        break;
+                    if many && !cat.indexes[*n].multikey {
+                        cat.indexes[*n].multikey = true;
+                        changed = true;
                     }
-                    let Some(last) = last else { break };
-                    lo = last;
-                    lo.push(0);
-                }
-                Err(e) => {
-                    let _ = self.drop_index(&name).await;
-                    return Err(e);
                 }
             }
-        }
-        run(&self.db, &self.space, async |t| {
-            let mut c = t.catalog(&self.name).await?;
-            for i in c.indexes.iter_mut().filter(|i| i.name == name) {
-                i.ready = true;
+            let mut ready = Vec::new();
+            match docs[..done].last().filter(|_| more) {
+                Some((last, _)) => {
+                    for (n, at) in &building {
+                        if at.is_empty() || at < last {
+                            let i = &cat.indexes[*n];
+                            t.put(self.space.index_cursor(&self.name, &i.name, i.made), last.clone())?;
+                        }
+                    }
+                }
+                None => {
+                    for (n, _) in &building {
+                        let i = &mut cat.indexes[*n];
+                        i.ready = true;
+                        t.del(self.space.index_cursor(&self.name, &i.name, i.made))?;
+                        ready.push(i.name.clone());
+                    }
+                    changed = true;
+                }
             }
-            t.put_catalog(&self.name, &c)?;
-            Ok(())
-        }).await?;
-        Ok(name)
+            if changed {
+                t.put_catalog(&self.name, &cat)?;
+            }
+            Ok(if ready.is_empty() { Built::More } else { Built::Ready(ready) })
+        })
+        .await
     }
 
     /// Delete the collection: its documents, index entries and catalog.
@@ -852,15 +1348,27 @@ impl<E: Env> Collection<E> {
         for p in [self.space.doc_prefix(&self.name), ix] {
             n += delete_range(&self.db, &self.space, &p, &prefix_end(&p)).await?;
         }
+        let at = self.space.index_cursors(&self.name);
+        delete_range(&self.db, &self.space, &at, &prefix_end(&at)).await?;
         let k = self.space.catalog_key(&self.name);
         run(&self.db, &self.space, async |t| t.del(k.clone())).await?;
         Ok(n)
     }
 
     pub async fn drop_index(&self, name: &str) -> Result<(), Error> {
+        self.drop_made(name, None).await
+    }
+
+    /// Drop index `name`, only this making of it if one is given.
+    pub(crate) async fn drop_made(&self, name: &str, made: Option<u64>) -> Result<(), Error> {
         run(&self.db, &self.space, async |t| {
             let mut c = t.catalog(&self.name).await?;
-            c.indexes.retain(|i| i.name != name);
+            let gone = |i: &IndexSpec| i.name == name && made.is_none_or(|m| i.made == m);
+            for i in c.indexes.iter().filter(|i| gone(i)) {
+                // (How far its build had come, with it.)
+                t.del(self.space.index_cursor(&self.name, &i.name, i.made))?;
+            }
+            c.indexes.retain(|i| !gone(i));
             t.put_catalog(&self.name, &c)?;
             Ok(())
         }).await?;
@@ -868,6 +1376,10 @@ impl<E: Env> Collection<E> {
         let end = prefix_end(&p);
         loop {
             let more = run(&self.db, &self.space, async |t| {
+                // Made again meanwhile: the entries are the new one's.
+                if t.catalog(&self.name).await?.indexes.iter().any(|i| i.name == name) {
+                    return Ok(false);
+                }
                 let (batch, more) = t.scan(&p, &end, 1000, 1).await?;
                 for (k, _) in batch {
                     t.del(k)?;

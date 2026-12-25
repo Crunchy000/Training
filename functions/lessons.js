@@ -136,7 +136,7 @@ export default {
     id: "calls",
     title: "Calling another function",
     text: `<p>Functions of one tenant can call each other. The caller names the function, not an address: <code>call("prices", "/apple")</code>. Lab's egress task routes the call to wherever that function runs, and retries what cannot have reached it yet.</p>
-<p>A function may call only the functions its tenant line names in <code>call=</code> (shown above the editor), and at most 32 times for each request it serves. The callee sees who called in the <code>x-lab-caller</code> header.</p>
+<p>A function may call only the functions its tenant line names in <code>call=</code> (shown above the editor), and at most 32 times for each request it serves. The callee sees who called in the <code>x-lemmas-caller</code> header.</p>
 <p>Here <code>shop</code> works out a basket's price by calling <code>prices</code> for each item. Open the log below the browser to see each call and how long it took. Try an item that is not on the list, and try calling a function that is not in <code>call=</code>.</p>`,
     fns: [{
       name: "shop",
@@ -184,7 +184,7 @@ def handle(request):
 
 def handle(request):
     item = request.path.strip("/")
-    print("price asked for", item, "by", request.headers.get("x-lab-caller"))
+    print("price asked for", item, "by", request.headers.get("x-lemmas-caller"))
     if item not in PRICES:
         return {"error": f"we do not sell {item}"}, 404
     return {"item": item, "pence": PRICES[item]}
@@ -194,7 +194,7 @@ def handle(request):
 export default {
   async fetch(request) {
     const item = new URL(request.url).pathname.replace(/^\\/|\\/$/g, "");
-    console.log("price asked for", item, "by", request.headers.get("x-lab-caller"));
+    console.log("price asked for", item, "by", request.headers.get("x-lemmas-caller"));
     if (!(item in PRICES)) {
       return Response.json({ error: \`we do not sell \${item}\` }, { status: 404 });
     }
@@ -213,13 +213,13 @@ export default {
     id: "counter",
     hidden: true,   // SQLite lessons: set aside for now (matt, 2026-12-20), kept to bring back
     title: "A durable object: the function's own database",
-    text: `<p>A function runs from scratch for every request, so a variable cannot count visits. State lives in a database. With <code>db</code> on its tenant line, a function has <b>its own SQLite database</b>: in Python <code>import lab_db as db</code>, in JavaScript <code>env.DB</code>. The calls are D1's: <code>prepare(sql)</code>, <code>bind(...)</code>, then <code>run()</code>, <code>all()</code>, <code>first()</code> or <code>raw()</code>.</p>
+    text: `<p>A function runs from scratch for every request, so a variable cannot count visits. State lives in a database. With <code>db</code> on its tenant line, a function has <b>its own SQLite database</b>: in Python <code>import lemmas_db as db</code>, in JavaScript <code>env.DB</code>. The calls are D1's: <code>prepare(sql)</code>, <code>bind(...)</code>, then <code>run()</code>, <code>all()</code>, <code>first()</code> or <code>raw()</code>.</p>
 <p>This is what Cloudflare calls a <b>Durable Object</b>: one owner of its own SQLite, which every request goes through. On Lab the node that holds the database's lease runs it in-process, one writer at a time, and streams each commit to object storage, so another node can take over with nothing lost.</p>
 <p>Press Go a few times. Then reload the whole page: the count is still there, because the course keeps each database in your browser. The <b>Databases</b> tab below the browser shows the tables.</p>`,
     fns: [{
       name: "counter",
       db: true,
-      py: `import lab_db as db
+      py: `import lemmas_db as db
 
 
 def handle(request):
@@ -280,7 +280,7 @@ def handle(request):
     fns: [{
       name: "todos",
       db: true,
-      py: `import lab_db as db
+      py: `import lemmas_db as db
 
 db.exec("""
 CREATE TABLE IF NOT EXISTS todos (
@@ -397,8 +397,8 @@ export default {
     fns: [{
       name: "bank",
       db: true,
-      py: `import lab_db as db
-from lab_db import DbError
+      py: `import lemmas_db as db
+from lemmas_db import DbError
 
 db.exec("""
 CREATE TABLE IF NOT EXISTS accounts (
@@ -479,16 +479,16 @@ def handle(request):
     id: "d1",
     hidden: true,   // SQLite lessons: set aside for now (matt, 2026-12-20), kept to bring back
     title: "D1: a database shared by functions",
-    text: `<p>A function's own database belongs to it alone. When several functions need the same data, the tenant has <b>named databases</b>, as Cloudflare's D1 databases are: <code>db=users</code> on a function's line lets it use the database <code>users</code>, in Python as <code>lab_db.database("users")</code> and in JavaScript as <code>env.DATABASES.users</code>. Lab sends each call to the node that holds that database, from wherever the function runs.</p>
+    text: `<p>A function's own database belongs to it alone. When several functions need the same data, the tenant has <b>named databases</b>, as Cloudflare's D1 databases are: <code>db=users</code> on a function's line lets it use the database <code>users</code>, in Python as <code>lemmas_db.database("users")</code> and in JavaScript as <code>env.DATABASES.users</code>. Lab sends each call to the node that holds that database, from wherever the function runs.</p>
 <p>Here <code>signup</code> adds people to <code>users</code> and <code>directory</code> reads them. <code>exec(sql)</code> runs a migration: several statements, no parameters, in one transaction. A UNIQUE email turns a second signup into a 409.</p>
 <p>The <code>directory</code> function also has its own database (<code>db</code>) where it counts lookups: one function, both kinds. See both in the Databases tab.</p>`,
     fns: [{
       name: "signup",
       databases: ["users"],
-      py: `import lab_db
-from lab_db import DbError
+      py: `import lemmas_db
+from lemmas_db import DbError
 
-users = lab_db.database("users")
+users = lemmas_db.database("users")
 users.exec("""
 CREATE TABLE IF NOT EXISTS people (
   id INTEGER PRIMARY KEY,
@@ -540,10 +540,10 @@ export default {
       name: "directory",
       db: true,
       databases: ["users"],
-      py: `import lab_db
+      py: `import lemmas_db
 
-users = lab_db.database("users")   # shared with signup
-own = lab_db.database()            # this function's own (db on its line)
+users = lemmas_db.database("users")   # shared with signup
+own = lemmas_db.database()            # this function's own (db on its line)
 own.exec("CREATE TABLE IF NOT EXISTS lookups (n INTEGER NOT NULL); INSERT INTO lookups SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM lookups);")
 
 
@@ -551,7 +551,7 @@ def handle(request):
     own.prepare("UPDATE lookups SET n = n + 1").run()
     try:
         people = users.prepare("SELECT id, name, joined FROM people ORDER BY name").all().results
-    except lab_db.DbError:
+    except lemmas_db.DbError:
         people = []   # no one has signed up yet: no table
     return {
         "people": people,
@@ -630,7 +630,7 @@ def handle(request):
     }, {
       name: "room",
       db: true,
-      py: `import lab_db as db
+      py: `import lemmas_db as db
 
 db.exec("""
 CREATE TABLE IF NOT EXISTS messages (
@@ -699,7 +699,7 @@ def handle(request):
     fns: [{
       name: "books",
       db: true,
-      py: `import lab_db as db
+      py: `import lemmas_db as db
 
 # A collection of JSON documents in the function's own database: made
 # by the first write, and the index once.
@@ -828,13 +828,13 @@ export default {
 <li><code>GROUP BY</code> with <code>COUNT</code>, <code>SUM</code>, <code>AVG</code>, <code>MIN</code> and <code>MAX</code>, and <code>HAVING</code>.</li>
 <li><code>UNNEST(tags) AS tag</code> gives a row for each element of a list.</li>
 <li><code>DESCRIBE books</code> lists the columns, found by sampling the documents; <code>SHOW COLLECTIONS</code> lists the collections.</li>
-<li>No joins, no subqueries, no <code>INSERT</code>, <code>UPDATE</code> or <code>DELETE</code>: each fails with the code <code>LAB_DOC_SQL</code>. For joins and relational schemas, use SQLite.</li></ul>
-<p>In Python it is <code>lab_db.docs_sql(sql, *values)</code>, in JavaScript <code>env.DOCS.sql(sql, ...values)</code>: a list of rows. The Log shows the SQLite each query became. <b>This is a prototype</b> of an API Lab is building, so its names may change.</p>
+<li>No joins, no subqueries, no <code>INSERT</code>, <code>UPDATE</code> or <code>DELETE</code>: each fails with the code <code>LEMMAS_DOC_SQL</code>. For joins and relational schemas, use SQLite.</li></ul>
+<p>In Python it is <code>lemmas_db.docs_sql(sql, *values)</code>, in JavaScript <code>env.DOCS.sql(sql, ...values)</code>: a list of rows. The Log shows the SQLite each query became. <b>This is a prototype</b> of an API Lab is building, so its names may change.</p>
 <p>Try the fixed reports, then write your own query in the address bar after <code>/sql?q=</code>.</p>`,
     fns: [{
       name: "reports",
       db: true,
-      py: `import lab_db as db
+      py: `import lemmas_db as db
 
 books = db.collection("books")
 if books.count_documents() == 0:          # the first request fills the shelf
@@ -922,8 +922,8 @@ export default {
   {
     id: "tables",
     title: "Tables of records",
-    text: `<p>State lives in a <b>table of records</b>, in the shape of Airtable's API. A record is <code>{ id, createdTime, fields }</code>; its fields are any JSON, with no schema to declare, and a table comes to be on its first record. With <code>db</code> on its tenant line a function has its own database: in JavaScript <code>env.TABLES.Tasks</code>, in Python <code>lab_db.table("Tasks")</code> (<code>env.DATABASES.shop.table("Tasks")</code> / <code>lab_db.database("shop").table("Tasks")</code> for a shared one).</p>
-<ul><li><code>create(fields)</code> makes a record and gives it back with its <code>id</code>; <code>find(id)</code> reads one (a missing one is a 404, code <code>LAB_NOT_FOUND</code>).</li>
+    text: `<p>State lives in a <b>table of records</b>, in the shape of Airtable's API. A record is <code>{ id, createdTime, fields }</code>; its fields are any JSON, with no schema to declare (a field may have a rule: the next lesson), and a table comes to be on its first record. With <code>db</code> on its tenant line a function has its own database: in JavaScript <code>env.TABLES.Tasks</code>, in Python <code>lemmas_db.table("Tasks")</code> (<code>env.DATABASES.shop.table("Tasks")</code> / <code>lemmas_db.database("shop").table("Tasks")</code> for a shared one).</p>
+<ul><li><code>create(fields)</code> makes a record and gives it back with its <code>id</code>; <code>find(id)</code> reads one (a missing one is a 404, code <code>LEMMAS_NOT_FOUND</code>).</li>
 <li><code>update(id, fields)</code> changes only the fields given (<code>null</code> / <code>None</code> empties one); <code>replace</code> keeps only those given.</li>
 <li><code>upsert(records, fieldsToMergeOn)</code> updates the record whose fields match, or makes one if none does.</li>
 <li><b>Queries</b> are built a step at a time: <code>tasks.where("Points", "&gt;=", 4).filter("Status", "=", "Done").order("desc").limit(50).all()</code>.
@@ -932,17 +932,17 @@ export default {
 <li><code>order("asc" | "desc")</code> is lowest or highest first along that same index (with an equality, or no <code>where</code>, the order the records were made); <code>limit(n)</code> is how many. <code>all()</code> reads them, <code>first()</code> gives one or none. There is no sort by another field: the function sorts what it got, so nothing is quietly slow on a big table.</li></ul></li>
 <li><code>select({ filter, sort, fields, maxRecords })</code> is the call beneath, with the filter as JSON: <code>{"Status": "Done"}</code>, <code>{"Points": {"&gt;": 3}}</code>, and <code>AND</code>, <code>OR</code>, <code>NOT</code>. Pages hold up to 100; <code>all()</code> reads every page.</li>
 <li><code>increment(id, { Votes: 1 })</code> adds to number fields in one step, so two at once are both counted (an empty field counts as 0). For a very busy counter, a singleton (next lesson) is still better.</li>
-<li><code>update(id, fields, { when })</code> (<code>when=</code> in Python) changes the record only if it still matches a filter, checked and changed in one call; if not, it fails with <code>LAB_CONDITION</code>. <code>increment</code> takes <code>when</code> too: <code>increment(id, { Stock: -1 }, { when: { Stock: { "&gt;": 0 } } })</code>.</li>
-<li><code>env.DB.transaction([...])</code> / <code>lab_db.transaction([...])</code> runs several calls, on several tables, all or nothing. A write takes up to 10 records.</li></ul>
+<li><code>update(id, fields, { when })</code> (<code>when=</code> in Python) changes the record only if it still matches a filter, checked and changed in one call; if not, it fails with <code>LEMMAS_CONDITION</code>. <code>increment</code> takes <code>when</code> too: <code>increment(id, { Stock: -1 }, { when: { Stock: { "&gt;": 0 } } })</code>.</li>
+<li><code>env.DB.transaction([...])</code> / <code>lemmas_db.transaction([...])</code> runs several calls, on several tables, all or nothing. A write takes up to 10 records.</li></ul>
 <p>Each call is a REST request on the function's db link (<code>POST /v0/_/Tasks</code>, <code>GET /v0/_/Tasks/ID</code>, ...; <code>_</code> is its own database), which the Log shows with its answer. On Lab it is kept in Lab's <b>document store on object storage</b>: a log of commits and sorted runs on S3, every tenant's keys apart. The course runs that same store (Lab's code, built for the browser) on a bucket kept in your browser; the Databases tab shows each table's records. <b>This is a preview</b> of Lab's API, so its names may still change.</p>
 <p>Add two tasks, list the done ones and the big ones (biggest first: the query is in the answer), give "ship" more points by its name, vote for it twice, let ada claim it and grace try to, ask for a task that isn't there, and try one without a name.</p>
-<p>Outside a function, the <code>lab</code> tool keeps <b>snapshots</b> of a database and restores it to any moment since its oldest: <code>lab db snapshot DB</code>, <code>lab db restore DB --ago 10m --yes</code>, and writes a snapshot's tables as Parquet files for DuckDB or pyarrow: <code>lab db snapshot DB NAME --parquet</code>. A function has no snapshot calls.</p>`,
+<p>Outside a function, the <code>lemmas</code> tool keeps <b>snapshots</b> of a database and restores it to any moment since its oldest: <code>lemmas db snapshot DB</code>, <code>lemmas db restore DB --ago 10m --yes</code>, and writes a snapshot's tables as Parquet files for DuckDB or pyarrow: <code>lemmas db snapshot DB NAME --parquet</code>. A function has no snapshot calls.</p>`,
     fns: [{
       name: "tasks",
       db: true,
-      py: `import lab_db
+      py: `import lemmas_db
 
-tasks = lab_db.table("Tasks")     # the function's own database's table
+tasks = lemmas_db.table("Tasks")     # the function's own database's table
 
 
 def handle(request):
@@ -980,16 +980,16 @@ def handle(request):
             try:
                 # Only if no one has it: checked and changed in one call.
                 return tasks.update(task["id"], {"Owner": who}, when={"Owner": {"empty": True}})
-            except lab_db.DbError as e:
-                if e.code == "LAB_CONDITION":
+            except lemmas_db.DbError as e:
+                if e.code == "LEMMAS_CONDITION":
                     return {"error": f"{task['fields'].get('Owner')} has it already"}, 409
                 raise
 
     if request.method == "GET":
         try:
             return tasks.find(key)                # by its id
-        except lab_db.DbError as e:
-            if e.code == "LAB_NOT_FOUND":
+        except lemmas_db.DbError as e:
+            if e.code == "LEMMAS_NOT_FOUND":
                 return {"error": f"no task {key}"}, 404
             raise
 
@@ -1042,7 +1042,7 @@ export default {
           // Only if no one has it: checked and changed in one call.
           return json(await tasks.update(task.id, { Owner: who }, { when: { Owner: { empty: true } } }));
         } catch (e) {
-          if (e.code === "LAB_CONDITION") return json({ error: \`\${task.fields.Owner} has it already\` }, 409);
+          if (e.code === "LEMMAS_CONDITION") return json({ error: \`\${task.fields.Owner} has it already\` }, 409);
           throw e;
         }
       }
@@ -1052,7 +1052,7 @@ export default {
       try {
         return json(await tasks.find(key));                    // by its id
       } catch (e) {
-        if (e.code === "LAB_NOT_FOUND") return json({ error: \`no task \${key}\` }, 404);
+        if (e.code === "LEMMAS_NOT_FOUND") return json({ error: \`no task \${key}\` }, 404);
         throw e;
       }
     }
@@ -1085,10 +1085,155 @@ export default {
     ],
   },
   {
+    id: "fields",
+    title: "Fields: rules, links, formulas and totals",
+    text: `<p>A table needs no schema, but a field may have a <b>rule</b>, which the store checks on every write: <code>tasks.setField("Name", { schema: { type: "string" }, required: true, unique: true })</code> in JavaScript, <code>table.set_field("Name", schema={"type": "string"}, required=True, unique=True)</code> in Python. A write that breaks one is refused (<code>LEMMAS_RULE</code>, or <code>LEMMAS_DUPLICATE</code> for a unique value that is taken), and <code>fields()</code> lists a table's fields and their rules. Setting the same rule again changes nothing, so this lesson's <code>POST /setup</code> can run any number of times.</p>
+<ul><li><b>Links.</b> <code>{ link: { table: "Customers" } }</code> makes a field hold the ids of records of another table. A write of an id with no record is refused, and so is deleting a customer that orders still link to (or <code>onDelete: "clear"</code> / <code>"cascade"</code>). <code>select({ expand: ["Customer"] })</code> (<code>expand=</code> in Python, and <code>find</code> takes it too) gives each record's linked records with it, under <code>linked</code>.</li>
+<li><b>Lookups.</b> <code>{ lookup: { link: "Customer", field: "Name" } }</code> keeps the linked customer's Name on each order, and the store keeps it up to date when the customer is renamed. It is stored like any other field, so you can filter and total by it.</li>
+<li><b>Formulas.</b> <code>{ formula: 'Price * Qty' }</code> is worked out by the store, in CEL, each time the record is written. A field the table doesn't have yet is named <code>fields["Price"]</code>.</li>
+<li><b>Rollups.</b> <code>env.DB.rollup("Sales").define({ from: "Orders", by: ["Who"], sum: ["Total"] })</code> keeps a table's totals for each group as its records are written, so <code>totals()</code> reads no records at all. It also has <code>average</code>, <code>filled</code>, <code>min</code>, <code>max</code>, <code>distinct</code>, and dates grouped by <code>{ month: "Date" }</code>.</li>
+<li><b>Attachments.</b> <code>upload(id, "Photo", bytes, { filename, contentType })</code> puts a file (3 MB at most) in a record's field. <code>env.DB.attachment(record.fields.Photo[0])</code> reads it back as a Response you can return as it is (in Python, <code>lemmas_db.attachment(...)</code> gives its bytes).</li>
+<li><b>Details.</b> <code>{ auto: "createdTime" }</code>, <code>"modifiedTime"</code>, <code>"createdBy"</code>, <code>"modifiedBy"</code> or <code>"number"</code> makes a field the store fills in itself: here each order gets a number, and who made it (<code>fn:shop</code>, this function).</li></ul>
+<p>Every field also has an <b>index</b>, built beside the calls, which is what <code>where</code> and <code>order</code> read (the last lesson). A field's rule can turn it off with <code>index: false</code>, for long text.</p>
+<p>Set the shop up, add ada and try to add her again, then order for her and for someone who isn't a customer. List the orders with their customer, rename ada (her orders' Who follows, as the Databases tab shows), read the totals, and give ada a photo and look at it. Finally, try to delete ada while her orders still link to her.</p>`,
+    fns: [{
+      name: "shop",
+      db: true,
+      py: `from urllib.parse import unquote
+
+import lemmas_db
+from wasi_http import Response
+
+customers = lemmas_db.table("Customers")
+orders = lemmas_db.table("Orders")
+sales = lemmas_db.rollup("Sales")
+
+
+def setup():
+    # Rules, checked by the store on every write. The same again changes nothing.
+    customers.set_field("Name", schema={"type": "string"}, required=True, unique=True)
+    orders.set_field("Customer", link={"table": "Customers"}, required=True)
+    orders.set_field("Who", lookup={"link": "Customer", "field": "Name"})
+    orders.set_field("Total", formula='fields["Price"] * fields["Qty"]')
+    orders.set_field("Number", auto="number")
+    orders.set_field("By", auto="createdBy")
+    sales.define({"from": "Orders", "by": ["Who"], "sum": ["Total"]})
+    return {"Customers": customers.fields(), "Orders": orders.fields()}
+
+
+def customer(name):
+    return customers.where("Name", "=", name).first()
+
+
+def handle(request):
+    parts = [unquote(p) for p in request.path.split("?")[0].strip("/").split("/")]
+    try:
+        if parts == ["setup"] and request.method == "POST":
+            return setup()
+        if parts == ["customers"] and request.method == "POST":
+            return customers.create(request.json() or {}), 201
+        if parts == ["orders"] and request.method == "POST":
+            o = request.json() or {}
+            c = customer(o.get("customer", ""))
+            # A link holds record ids: an id with no record is refused.
+            link = [c["id"]] if c else ["rec00000000000000"]
+            return orders.create({"Customer": link, "Price": o.get("price"), "Qty": o.get("qty", 1)}), 201
+        if parts == ["orders"]:
+            # Each with the customer it links to, under "linked".
+            return {"orders": orders.all(expand=["Customer"])}
+        if parts == ["sales"]:
+            return {"totals": sales.totals()}       # kept as orders are written: no record read
+        if len(parts) >= 2 and parts[0] == "customers":
+            c = customer(parts[1])
+            if c is None:
+                return {"error": f"no customer {parts[1]}"}, 404
+            if len(parts) == 2 and request.method == "PATCH":
+                return customers.update(c["id"], request.json() or {})
+            if len(parts) == 2 and request.method == "DELETE":
+                return customers.delete(c["id"])
+            if parts[2:] == ["photo"] and request.method == "PUT":
+                return customers.upload(c["id"], "Photo", request.body, "photo.svg", "image/svg+xml")
+            if parts[2:] == ["photo"]:
+                photo = c["fields"]["Photo"][-1]
+                return Response(lemmas_db.attachment(photo), 200, [("content-type", photo["type"])])
+    except lemmas_db.DbError as e:
+        # The store's refusal, and its code to match on.
+        status = {"LEMMAS_DUPLICATE": 409, "LEMMAS_RULE": 422, "LEMMAS_NOT_FOUND": 404}.get(e.code, 400)
+        return {"error": str(e), "code": e.code}, status
+    return {"try": ["POST /setup", "POST /customers", "POST /orders", "/sales"]}, 404
+`,
+      js: `const json = (v, status = 200) => Response.json(v, { status });
+
+async function setup(env) {
+  const { Customers, Orders } = env.TABLES;
+  // Rules, checked by the store on every write. The same again changes nothing.
+  await Customers.setField("Name", { schema: { type: "string" }, required: true, unique: true });
+  await Orders.setField("Customer", { link: { table: "Customers" }, required: true });
+  await Orders.setField("Who", { lookup: { link: "Customer", field: "Name" } });
+  await Orders.setField("Total", { formula: 'fields["Price"] * fields["Qty"]' });
+  await Orders.setField("Number", { auto: "number" });
+  await Orders.setField("By", { auto: "createdBy" });
+  await env.DB.rollup("Sales").define({ from: "Orders", by: ["Who"], sum: ["Total"] });
+  return { Customers: await Customers.fields(), Orders: await Orders.fields() };
+}
+
+export default {
+  async fetch(request, env) {
+    const { Customers, Orders } = env.TABLES;
+    const parts = new URL(request.url).pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    const customer = (name) => Customers.where("Name", "=", name).first();
+    const is = (...p) => p.length === parts.length && p.every((x, i) => x === parts[i]);
+    try {
+      if (is("setup") && request.method === "POST") return json(await setup(env));
+      if (is("customers") && request.method === "POST") return json(await Customers.create(await request.json()), 201);
+      if (is("orders") && request.method === "POST") {
+        const o = await request.json();
+        const c = await customer(o.customer ?? "");
+        // A link holds record ids: an id with no record is refused.
+        const link = [c ? c.id : "rec00000000000000"];
+        return json(await Orders.create({ Customer: link, Price: o.price, Qty: o.qty ?? 1 }), 201);
+      }
+      // Each with the customer it links to, under "linked".
+      if (is("orders")) return json({ orders: await Orders.select({ expand: ["Customer"] }).all() });
+      if (is("sales")) return json({ totals: await env.DB.rollup("Sales").totals() });   // kept as orders are written: no record read
+      if (parts.length >= 2 && parts[0] === "customers") {
+        const c = await customer(parts[1]);
+        if (!c) return json({ error: \`no customer \${parts[1]}\` }, 404);
+        if (parts.length === 2 && request.method === "PATCH") return json(await Customers.update(c.id, await request.json()));
+        if (parts.length === 2 && request.method === "DELETE") return json(await Customers.destroy(c.id));
+        if (parts[2] === "photo" && request.method === "PUT") return json(await Customers.upload(c.id, "Photo", await request.bytes(), { filename: "photo.svg", contentType: "image/svg+xml" }));
+        if (parts[2] === "photo") return env.DB.attachment(c.fields.Photo.at(-1));   // a Response of the file
+      }
+    } catch (e) {
+      // The store's refusal, and its code to match on.
+      const status = { LEMMAS_DUPLICATE: 409, LEMMAS_RULE: 422, LEMMAS_NOT_FOUND: 404 }[e.code] ?? 400;
+      return json({ error: e.message, code: e.code }, status);
+    }
+    return json({ try: ["POST /setup", "POST /customers", "POST /orders", "/sales"] }, 404);
+  },
+};
+`,
+    }],
+    tries: [
+      { method: "POST", url: "http://shop.lab.test/setup", body: "" },
+      { method: "POST", url: "http://shop.lab.test/customers", body: `{"Name": "ada"}` },
+      { method: "POST", url: "http://shop.lab.test/customers", body: `{"Name": "ada"}` },
+      { method: "POST", url: "http://shop.lab.test/orders", body: `{"customer": "ada", "price": 4, "qty": 3}` },
+      { method: "POST", url: "http://shop.lab.test/orders", body: `{"customer": "ada", "price": 10}` },
+      { method: "POST", url: "http://shop.lab.test/orders", body: `{"customer": "nobody", "price": 1}` },
+      { url: "http://shop.lab.test/orders" },
+      { method: "PATCH", url: "http://shop.lab.test/customers/ada", body: `{"Name": "ada lovelace"}` },
+      { url: "http://shop.lab.test/sales" },
+      { method: "PUT", url: "http://shop.lab.test/customers/ada%20lovelace/photo", body: `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><circle cx="60" cy="60" r="50" fill="#7a5cff"/><text x="60" y="72" font-size="36" text-anchor="middle" fill="#fff">AL</text></svg>` },
+      { url: "http://shop.lab.test/customers/ada%20lovelace/photo" },
+      { method: "DELETE", url: "http://shop.lab.test/customers/ada%20lovelace" },
+    ],
+  },
+  {
     id: "singletons",
     title: "Singletons: counters, sequences, limiters",
     text: `<p>A <b>singleton</b> is a small piece of state with a kind and a name, like the hit counter for a page or the rate limit for one IP address (Cloudflare calls these Durable Objects). Every call on one runs <b>one at a time, in order</b>. So two requests can't both read 41 and both write 42, and nothing needs a lock.</p>
-<p>Lab has ready-made kinds, kept with the function's database (<code>db</code> on its line): in JavaScript <code>env.SINGLETONS</code>, in Python <code>lab_db.counter</code>, <code>lab_db.sequence</code>, ... This lesson uses three:</p>
+<p>Lab has ready-made kinds, kept with the function's database (<code>db</code> on its line): in JavaScript <code>env.SINGLETONS</code>, in Python <code>lemmas_db.counter</code>, <code>lemmas_db.sequence</code>, ... This lesson uses three:</p>
 <ul><li><code>counter("visits").add()</code> gives the new count; <code>.get()</code> reads <code>{ state, alarm }</code>.</li>
 <li><code>sequence("orders").next()</code> gives 1, 2, 3, ... and never the same number twice, even when two orders come in at once.</li>
 <li><code>limiter("ip:1.2.3.4", { capacity: 30, perSecond: 1 })</code> is a token bucket: <code>take(cost)</code> answers <code>{ allowed, remaining }</code>. Here a search costs 10 of 30 tokens, which come back at 1 a second: 3 searches, then one every 10 seconds.</li></ul>
@@ -1097,21 +1242,21 @@ export default {
     fns: [{
       name: "shop",
       db: true,
-      py: `import lab_db
+      py: `import lemmas_db
 
 
 def handle(request):
     if request.path == "/" and request.method == "GET":
-        visits = lab_db.counter("visits").add(answer="memory")   # roughly right is fine
+        visits = lemmas_db.counter("visits").add(answer="memory")   # roughly right is fine
         return {"visits": visits}
 
     if request.path == "/orders" and request.method == "POST":
-        number = lab_db.sequence("orders").next()    # never handed out twice
+        number = lemmas_db.sequence("orders").next()    # never handed out twice
         return {"order": number}, 201
 
     if request.path == "/search":
         ip = request.query.get("ip", "0.0.0.0")
-        limit = lab_db.limiter(f"ip:{ip}", capacity=30, per_second=1)
+        limit = lemmas_db.limiter(f"ip:{ip}", capacity=30, per_second=1)
         r = limit.take(10)
         if not r["allowed"]:
             return {"error": "too many searches: try again in a few seconds", **r}, 429
@@ -1161,7 +1306,7 @@ def handle(request):
     id: "singletons2",
     title: "Singletons: state, rooms and locks",
     text: `<p>Three more kinds:</p>
-<ul><li><code>get("game", "g1")</code> (<code>lab_db.singleton("game", "g1")</code>) is one of your own kind, holding any JSON state. <code>apply(update, { when })</code> changes it with MongoDB's update operators (<code>$inc</code>, <code>$set</code>, <code>$push</code>, ...), but only if <code>when</code>, a filter on the state, matches. It answers <code>{ applied, state }</code>. Because calls for one name run in turn, nothing can change the state between the check and the change.</li>
+<ul><li><code>get("game", "g1")</code> (<code>lemmas_db.singleton("game", "g1")</code>) is one of your own kind, holding any JSON state. <code>apply(update, { when })</code> changes it with MongoDB's update operators (<code>$inc</code>, <code>$set</code>, <code>$push</code>, ...), but only if <code>when</code>, a filter on the state, matches. It answers <code>{ applied, state }</code>. Because calls for one name run in turn, nothing can change the state between the check and the change.</li>
 <li><code>room("lobby").merge({ ada: "here" })</code> merges keys into a shared map; <code>null</code> (<code>None</code>) removes one. Use it for presence: who is online, and what they are doing.</li>
 <li><code>lock("nightly").acquire({ holder, leaseMs })</code> answers <code>{ ok, holder, until }</code>. Only one holder at a time, until it calls <code>release(holder)</code> or the lease runs out, so a crashed worker can't hold the lock forever.</li></ul>
 <p>Any of them can <code>setAlarm(time)</code>, to be called back later; alarms are kept but don't fire yet, on Lab or here. <b>This is a preview</b> of Lab's API, so its names may still change.</p>
@@ -1169,7 +1314,7 @@ def handle(request):
     fns: [{
       name: "game",
       db: true,
-      py: `import lab_db
+      py: `import lemmas_db
 
 
 def handle(request):
@@ -1177,7 +1322,7 @@ def handle(request):
 
     # /games/ID/score?points=N and /games/ID/finish: a game's state
     if parts[0] == "games" and len(parts) == 3 and request.method == "POST":
-        game = lab_db.singleton("game", parts[1])
+        game = lemmas_db.singleton("game", parts[1])
         if parts[2] == "score":
             points = int(request.query.get("points", "1"))
             r = game.apply({"$inc": {"score": points}}, when={"done": {"$ne": True}})
@@ -1189,7 +1334,7 @@ def handle(request):
 
     # /lobby?user=NAME&status=...: who is here
     if parts[0] == "lobby":
-        lobby = lab_db.room("lobby")
+        lobby = lemmas_db.room("lobby")
         user = request.query.get("user")
         if request.method == "PUT":
             return lobby.merge({user: request.query.get("status", "here")})
@@ -1199,7 +1344,7 @@ def handle(request):
 
     # /jobs/NAME/run?worker=W and /jobs/NAME/done?worker=W: one at a time
     if parts[0] == "jobs" and len(parts) == 3 and request.method == "POST":
-        lock = lab_db.lock(parts[1])
+        lock = lemmas_db.lock(parts[1])
         worker = request.query.get("worker", "w1")
         if parts[2] == "run":
             r = lock.acquire(holder=worker, lease_ms=60_000)
@@ -1264,6 +1409,137 @@ def handle(request):
       { method: "POST", url: "http://game.lab.test/jobs/nightly/run?worker=w2", body: "" },
       { method: "POST", url: "http://game.lab.test/jobs/nightly/done?worker=w1", body: "" },
       { method: "POST", url: "http://game.lab.test/jobs/nightly/run?worker=w2", body: "" },
+    ],
+  },
+  {
+    id: "automations",
+    title: "Automations: a function run when records change",
+    text: `<p>An <b>automation</b> runs a function when something happens in a database: a record is <code>created</code>, <code>updated</code> or <code>deleted</code>, or comes to <code>matches</code> a filter; or at a schedule (<code>{ every: "15m" }</code>, <code>{ cron: "0 2 * * *" }</code>, in UTC); or at a singleton's alarm. It is kept in the database itself: <code>env.AUTOMATIONS.set(name, { table, on, function })</code> in JavaScript, <code>lemmas_db.automations().set(name, {...})</code> in Python (<code>env.DATABASES.shop.automations</code> / <code>lemmas_db.database("shop").automations</code> for a shared one). It may call only a function of the tenant that has the database on its line, so here <code>orders</code> and <code>notify</code> share <code>db=shop</code>.</p>
+<ul><li>Once a write commits, its events go out to the function as a request through the gateway, as a visitor's would: a <code>POST</code> with the event as JSON (<code>trigger</code>, <code>table</code>, <code>recordId</code>, <code>record</code>, <code>previous</code>, <code>changed</code>, <code>attempt</code>) and a <code>Lemmas-Event</code> header.</li>
+<li>The runtime gives it to the handler's <code>automation(event, env)</code> (in Python, the app's <code>automation(event)</code>). Before that, it checks the event by reading it back from the database it came from, so a visitor can't fake one: try it, and get a 403.</li>
+<li>When the handler returns, the event is done. If it throws, or the answer is a 408, 429 or 5xx, the event is sent again later. Any other answer gives up on it. <code>get(name)</code> shows an automation's latest runs, and <code>test(name)</code> sends one event now.</li></ul>
+<p>The course sends each request's events once its answer is back, and the Log shows them under the request. It has no clock running between requests, so a schedule fires on the first request after it is due.</p>
+<p>Set up the two automations, place two orders and pay one, then read what <code>notify</code> logged and the automations' latest runs. Last, <code>orders</code> sends <code>notify</code> a made-up event (it has <code>call=notify</code>), which is refused.</p>`,
+    fns: [
+      {
+        name: "orders",
+        databases: ["shop"],
+        calls: ["notify"],
+        py: `import lemmas_db
+from wasi_http import call
+
+shop = lemmas_db.database("shop")
+orders = shop.table("Orders")
+
+
+def handle(request):
+    parts = request.path.split("?")[0].strip("/").split("/")
+    if parts == ["setup"] and request.method == "POST":
+        autos = shop.automations
+        # On a new order, and on an order that comes to be paid (once: not
+        # again while it stays paid). notify has db=shop on its line.
+        autos.set("new-order", {"table": "Orders", "on": "created", "function": "notify"})
+        autos.set("paid", {"table": "Orders", "on": "matches", "filter": {"Status": "Paid"}, "function": "notify"})
+        return {"automations": autos.list()}
+    if parts == ["orders"] and request.method == "POST":
+        o = request.json() or {}
+        return orders.create({"Item": o.get("item", "?"), "Status": "Open"}), 201
+    if parts[0] == "orders" and parts[2:] == ["pay"]:
+        found = orders.where("Item", "=", parts[1]).first()
+        if found is None:
+            return {"error": f"no order for {parts[1]}"}, 404
+        return orders.update(found["id"], {"Status": "Paid"})
+    if parts == ["log"]:
+        return {"log": [r["fields"] for r in shop.table("Log").all()]}
+    if parts == ["automations"]:
+        # Each with its latest runs: when, which event, how it went.
+        return {a["name"]: shop.automations.get(a["name"])["runs"] for a in shop.automations.list()}
+    if parts == ["fake"] and request.method == "POST":
+        # An event no database sent: the runtime reads it back first, finds none, and refuses it.
+        r = call("notify", "/", "POST", {"lemmas-event": "evt00000000000000", "lemmas-database": "shop"}, {"trigger": "created", "record": {"fields": {"Item": "free money"}}})
+        return {"notify answered": r.status_code, "text": r.text()}, 403
+    return {"try": ["POST /setup", "POST /orders", "POST /orders/ITEM/pay", "/log", "/automations"]}, 404
+`,
+        js: `const json = (v, status = 200) => Response.json(v, { status });
+
+export default {
+  async fetch(request, env) {
+    const shop = env.DATABASES.shop;
+    const orders = shop.table("Orders");
+    const parts = new URL(request.url).pathname.split("/").filter(Boolean);
+    if (parts[0] === "setup" && request.method === "POST") {
+      // On a new order, and on an order that comes to be paid (once: not
+      // again while it stays paid). notify has db=shop on its line.
+      await shop.automations.set("new-order", { table: "Orders", on: "created", function: "notify" });
+      await shop.automations.set("paid", { table: "Orders", on: "matches", filter: { Status: "Paid" }, function: "notify" });
+      return json({ automations: await shop.automations.list() });
+    }
+    if (parts.length === 1 && parts[0] === "orders" && request.method === "POST") {
+      const { item = "?" } = await request.json();
+      return json(await orders.create({ Item: item, Status: "Open" }), 201);
+    }
+    if (parts[0] === "orders" && parts[2] === "pay") {
+      const found = await orders.where("Item", "=", parts[1]).first();
+      if (!found) return json({ error: \`no order for \${parts[1]}\` }, 404);
+      return json(await orders.update(found.id, { Status: "Paid" }));
+    }
+    if (parts[0] === "log") return json({ log: (await shop.table("Log").select({}).all()).map((r) => r.fields) });
+    if (parts[0] === "automations") {
+      // Each with its latest runs: when, which event, how it went.
+      const out = {};
+      for (const a of await shop.automations.list()) out[a.name] = (await shop.automations.get(a.name)).runs;
+      return json(out);
+    }
+    if (parts[0] === "fake" && request.method === "POST") {
+      // An event no database sent: the runtime reads it back first, finds none, and refuses it.
+      const r = await call("notify", "/", { method: "POST", headers: { "lemmas-event": "evt00000000000000", "lemmas-database": "shop" }, body: JSON.stringify({ trigger: "created", record: { fields: { Item: "free money" } } }) });
+      return json({ "notify answered": r.status, text: await r.text() }, 403);
+    }
+    return json({ try: ["POST /setup", "POST /orders", "POST /orders/ITEM/pay", "/log", "/automations"] }, 404);
+  },
+};
+`,
+      },
+      {
+        name: "notify",
+        databases: ["shop"],
+        py: `import lemmas_db
+
+log = lemmas_db.database("shop").table("Log")
+
+
+def automation(event):
+    # The event, already checked by the runtime. A raise here: sent again later.
+    item = event["record"]["fields"].get("Item")
+    print("event", event["automation"], event["trigger"], item)
+    log.create({"Automation": event["automation"], "Trigger": event["trigger"], "Item": item, "Attempt": event["attempt"]})
+
+
+def handle(request):
+    return {"hint": "notify takes its automations' events"}, 404
+`,
+        js: `export default {
+  // The event, already checked by the runtime. A throw here: sent again later.
+  async automation(event, env) {
+    const item = event.record?.fields?.Item;
+    console.log("event", event.automation, event.trigger, item);
+    await env.DATABASES.shop.table("Log").create({ Automation: event.automation, Trigger: event.trigger, Item: item, Attempt: event.attempt });
+  },
+  async fetch() {
+    return Response.json({ hint: "notify takes its automations' events" }, { status: 404 });
+  },
+};
+`,
+      },
+    ],
+    tries: [
+      { method: "POST", url: "http://orders.lab.test/setup", body: "" },
+      { method: "POST", url: "http://orders.lab.test/orders", body: `{"item": "kettle"}` },
+      { method: "POST", url: "http://orders.lab.test/orders", body: `{"item": "teapot"}` },
+      { method: "POST", url: "http://orders.lab.test/orders/kettle/pay", body: "" },
+      { url: "http://orders.lab.test/log" },
+      { url: "http://orders.lab.test/automations" },
+      { method: "POST", url: "http://orders.lab.test/fake", body: "" },
     ],
   },
 ];

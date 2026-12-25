@@ -159,7 +159,7 @@ service pointed at it, which is a nice irony.
 
    ```sh
    for f in status probe alerts; do
-     lab --deploy http://DEPLOY-SERVICE:8090 --key $f.key --as $f deploy $f
+     lemmas --deploy http://DEPLOY-SERVICE:8090 --key $f.key --as $f deploy $f
    done
    ```
 
@@ -177,9 +177,9 @@ service pointed at it, which is a nice irony.
    * * * * *  curl -fsS -X POST https://status.lab.example.com/check > /dev/null
    ```
 
-5. **Look at the history** with `lab db records uptime Checks
+5. **Look at the history** with `lemmas db records uptime Checks
    '{"Up": false}' --sort -At`, or write the tables to Parquet and ask
-   DuckDB for uptime by day: `lab db snapshot uptime daily --parquet`.
+   DuckDB for uptime by day: `lemmas db snapshot uptime daily --parquet`.
 
 ## Exercises
 

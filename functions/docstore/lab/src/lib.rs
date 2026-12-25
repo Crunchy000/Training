@@ -14,9 +14,16 @@
 //! * [`query`]: filters, updates, sorts and projections.
 //! * [`docs`]: documents in collections, the layer under the API.
 //! * [`tables`]: tables of records, the API (`db::rest` over REST).
+//! * [`indexes`]: the indexes a table's fields declare, built beside the
+//!   calls, a batch at a time.
 //! * [`objects`]: singletons, one state per kind and name.
+//! * [`automations`]: a function run when records change, at a schedule
+//!   or at a singleton's alarm, from an event queued in the same commit.
+//! * [`attachments`]: files in a record's field, kept beside the record.
 //! * [`snapshots`]: a database copied out as of one record, and restored
 //!   from a snapshot or to a time.
+//! * [`parquet`]: a snapshot's tables written as Parquet files ([`lz4`]
+//!   compresses their pages).
 //!
 //! No I/O: the db task gives it a store and a clock ([`store::Env`]).
 
@@ -32,10 +39,24 @@ extern crate std;
 #[allow(dead_code, unused_imports, unused_variables)]
 pub mod dockeys;
 
+#[path = "../core/docconflict.rs"]
+#[allow(dead_code, unused_imports, unused_variables)]
+pub mod docconflict;
+
 #[path = "../core/sha256.rs"]
 #[allow(dead_code, unused_imports, unused_variables)]
 mod sha256_impl;
 
+pub mod attachments;
+pub mod cel;
+pub mod details;
+pub mod indexes;
+pub mod links;
+pub mod lookups;
+pub mod automations;
+pub mod fields;
+pub mod formulas;
+pub mod rollups;
 pub mod docs;
 pub mod keys;
 pub mod log;
@@ -43,10 +64,13 @@ pub mod lsm;
 pub mod mem;
 pub mod objects;
 pub mod query;
+pub mod lz4;
+pub mod parquet;
 pub mod snapshots;
 pub mod sst;
 pub mod store;
 pub mod tables;
+pub mod tables_parquet;
 
 /// What every module uses of `alloc`.
 pub(crate) mod prelude {
@@ -80,6 +104,8 @@ pub enum Error {
     Busy(alloc::string::String),
     /// No such record.
     NotFound(alloc::string::String),
+    /// A value does not meet its field's rule (`fields`): nothing written.
+    Rule(alloc::string::String),
     /// An update's `when` did not hold of the record: nothing written.
     Condition(alloc::string::String),
 }

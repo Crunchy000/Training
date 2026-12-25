@@ -8,10 +8,10 @@
 //!          POST /v0/shop/Tasks HTTP/1.1\r\ncontent-length: N\r\n\r\n{"fields": {...}}
 //! answer   HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\n\r\n
 //!          {"id": "rec...", "createdTime": "...", "fields": {...}}
-//!          (400) {"error": "...", "kind": "refused", "code": "LAB_INVALID", "hint": "..."}
-//!          (404) {"error": "...", "kind": "refused", "code": "LAB_NOT_FOUND", "hint": "..."}
-//!          (503) {"error": "...", "kind": "retry", "code": "LAB_RETRY", "hint": "..."}
-//!          (504) {"error": "...", "kind": "unknown", "code": "LAB_UNKNOWN", "hint": "..."}
+//!          (400) {"error": "...", "kind": "refused", "code": "LEMMAS_INVALID", "hint": "..."}
+//!          (404) {"error": "...", "kind": "refused", "code": "LEMMAS_NOT_FOUND", "hint": "..."}
+//!          (503) {"error": "...", "kind": "retry", "code": "LEMMAS_RETRY", "hint": "..."}
+//!          (504) {"error": "...", "kind": "unknown", "code": "LEMMAS_UNKNOWN", "hint": "..."}
 //! ```
 //!
 //! `code` is stable, for a program to match on (`db::fail`); `statement`
@@ -38,6 +38,10 @@ pub const MAX_CALLS: usize = 100;
 pub enum Answer {
     /// The call's JSON, as it is.
     Json(J),
+    /// An attachment (`docstore::attachments::read_call`: `type`, and
+    /// `file` in base64): to a run, its bytes as they are, of its type;
+    /// in a signed call's answer, the JSON.
+    File(J),
     Fail(Fail),
     Retry(String),
     Unknown(String),
@@ -50,6 +54,44 @@ pub const MAX_HEAD: usize = 4096;
 /// (a runtime reads every service's answer as the egress task gives an
 /// origin's: chunked).
 pub fn http_answer(a: &Answer) -> Vec<u8> {
+    if let Answer::File(j) = a {
+        if let (Some(typ), Some(body)) = (j["type"].as_str(), j["file"].as_str().and_then(docstore::attachments::base64_decode)) {
+            // (The type is printable ASCII: `attachments::check_type`.)
+            let typ: String = typ.chars().filter(|c| (' '..='~').contains(c)).collect();
+            // A part of a table as Parquet: where the next begins, and its
+            // rows (an offset is printable ASCII: `tables_parquet::Opts`).
+            let mut more = String::new();
+            if let Some(o) = j["offset"].as_str().filter(|o| o.bytes().all(|c| (b'!'..=b'~').contains(&c))) {
+                more.push_str(&alloc::format!("lemmas-offset: {o}\r\n"));
+            }
+            if let Some(n) = j["rows"].as_u64() {
+                more.push_str(&alloc::format!("lemmas-rows: {n}\r\n"));
+            }
+            // And the fields the table's records have had: their JSON,
+            // its bytes past printable ASCII (and %) as %XX, for
+            // decodeURIComponent.
+            if let Some(f) = j.get("fields").filter(|f| f.is_array()) {
+                more.push_str("lemmas-fields: ");
+                for b in serde_json::to_vec(f).unwrap_or_default() {
+                    if (b' '..=b'~').contains(&b) && b != b'%' {
+                        more.push(b as char);
+                    } else {
+                        more.push_str(&alloc::format!("%{b:02X}"));
+                    }
+                }
+                more.push_str("\r\n");
+            }
+            let mut v = alloc::format!("HTTP/1.1 200 OK\r\ncontent-type: {typ}\r\n{more}transfer-encoding: chunked\r\n\r\n{:x}\r\n", body.len()).into_bytes();
+            if body.is_empty() {
+                v.truncate(v.len() - 3);
+            } else {
+                v.extend_from_slice(&body);
+                v.extend_from_slice(b"\r\n");
+            }
+            v.extend_from_slice(b"0\r\n\r\n");
+            return v;
+        }
+    }
     let body = encode_answer(a);
     let mut v = alloc::format!("HTTP/1.1 {}\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n", status(a), body.len()).into_bytes();
     v.extend_from_slice(&body);
@@ -60,11 +102,11 @@ pub fn http_answer(a: &Answer) -> Vec<u8> {
 /// An answer's HTTP status.
 pub fn status(a: &Answer) -> &'static str {
     match a {
-        Answer::Json(_) => "200 OK",
-        Answer::Fail(f) if f.code == "LAB_NOT_FOUND" => "404 Not Found",
-        Answer::Fail(f) if f.code == "LAB_NO_DATABASE" || f.code == "LAB_FORBIDDEN" => "403 Forbidden",
-        Answer::Fail(f) if f.code == "LAB_QUOTA" => "422 Unprocessable Entity",
-        Answer::Fail(f) if f.code == "LAB_REPLAY" || f.code == "LAB_CONDITION" => "409 Conflict",
+        Answer::Json(_) | Answer::File(_) => "200 OK",
+        Answer::Fail(f) if f.code == "LEMMAS_NOT_FOUND" => "404 Not Found",
+        Answer::Fail(f) if f.code == "LEMMAS_NO_DATABASE" || f.code == "LEMMAS_FORBIDDEN" => "403 Forbidden",
+        Answer::Fail(f) if f.code == "LEMMAS_QUOTA" || f.code == "LEMMAS_RULE" => "422 Unprocessable Entity",
+        Answer::Fail(f) if f.code == "LEMMAS_REPLAY" || f.code == "LEMMAS_CONDITION" => "409 Conflict",
         Answer::Fail(_) => "400 Bad Request",
         Answer::Retry(_) => "503 Service Unavailable",
         Answer::Unknown(_) => "504 Gateway Timeout",
@@ -74,7 +116,7 @@ pub fn status(a: &Answer) -> &'static str {
 pub fn encode_answer(a: &Answer) -> Vec<u8> {
     let mut m = BTreeMap::new();
     match a {
-        Answer::Json(j) => return serde_json::to_vec(j).unwrap_or_default(),
+        Answer::Json(j) | Answer::File(j) => return serde_json::to_vec(j).unwrap_or_default(),
         Answer::Fail(f) => {
             m.insert("error", J::String(f.msg.clone()));
             m.insert("kind", J::String("refused".into()));
@@ -87,7 +129,7 @@ pub fn encode_answer(a: &Answer) -> Vec<u8> {
             }
         }
         Answer::Retry(e) | Answer::Unknown(e) => {
-            let (kind, code) = if matches!(a, Answer::Retry(_)) { ("retry", "LAB_RETRY") } else { ("unknown", "LAB_UNKNOWN") };
+            let (kind, code) = if matches!(a, Answer::Retry(_)) { ("retry", "LEMMAS_RETRY") } else { ("unknown", "LEMMAS_UNKNOWN") };
             m.insert("error", J::String(e.clone()));
             m.insert("kind", J::String(kind.into()));
             m.insert("code", J::String(code.into()));
@@ -147,5 +189,5 @@ pub fn pick(t: &Tag, want: Option<&str>) -> Result<String, Fail> {
         return Ok(k.clone());
     }
     let names: Vec<&str> = t.keys.iter().map(|k| k.split_once('.').map_or(k.as_str(), |(_, n)| n)).collect();
-    Err(Fail::new("LAB_NO_DATABASE", alloc::format!("this function has no database {want} (its line gives it {})", names.join(", "))))
+    Err(Fail::new("LEMMAS_NO_DATABASE", alloc::format!("this function has no database {want} (its line gives it {})", names.join(", "))))
 }

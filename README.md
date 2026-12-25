@@ -7,7 +7,7 @@ Hands-on courses that run in the browser.
 | Course | Live | Source |
 |---|---|---|
 | Kubernetes: a cluster in your browser | <https://crunchy000.github.io/Training/kubernetes/> | [`kubernetes/`](kubernetes/README.md) |
-| Functions, durable objects and D1 | <https://crunchy000.github.io/Training/functions/> | [`functions/`](functions/README.md) |
+| Functions, tables and singletons | <https://crunchy000.github.io/Training/functions/> | [`functions/`](functions/README.md) |
 | Playgrounds: Python, Ruby and JavaScript | <https://crunchy000.github.io/Training/playground/> | [`playground/`](playground/) |
 | Example apps for Lab functions | <https://crunchy000.github.io/Training/functions/> (under Examples) | [`examples/`](examples/README.md) |
 
@@ -17,8 +17,9 @@ browser. See [kubernetes/README.md](kubernetes/README.md).
 
 The functions course is Lab's functions platform, simulated in the page:
 Python and JavaScript functions that answer HTTP requests, call each other,
-and keep state in SQLite, with a browser that pretty-prints JSON. See
-[functions/README.md](functions/README.md).
+keep state in tables of records and singletons on Lab's own document store
+(up to Lab main), and run when records change (automations), with a
+browser that pretty-prints JSON. See [functions/README.md](functions/README.md).
 
 The example apps (`examples/`) are small, complete apps on Lab's
 functions, each with a walkthrough: a hit counter badge, a link

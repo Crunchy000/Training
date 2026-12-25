@@ -24,7 +24,9 @@
 //! the result of calls applied in one order to the stored state.
 //!
 //! Each object may hold an alarm (a time); [`Objects::due`] lists the
-//! objects whose alarm has come, for the db task to call.
+//! objects whose alarm has come. An automation on the alarms of a kind
+//! (`automations`, `{"alarm": KIND, "function": F}`) fires when one comes:
+//! the alarm cleared and the event queued in one transaction.
 //!
 //! Keys: within the database's space, `o` class NUL name NUL for the
 //! state, and `a` time (8 bytes, big-endian) class NUL name NUL for an
@@ -107,7 +109,7 @@ pub struct Objects<E: Env> {
     pub stats: RefCell<ObjectStats>,
 }
 
-fn object_key(space: &Space, class: &str, name: &str) -> Vec<u8> {
+pub(crate) fn object_key(space: &Space, class: &str, name: &str) -> Vec<u8> {
     let mut k = space.kind_prefix(b'o');
     k.extend_from_slice(class.as_bytes());
     k.push(0);
@@ -116,7 +118,7 @@ fn object_key(space: &Space, class: &str, name: &str) -> Vec<u8> {
     k
 }
 
-fn alarm_key(space: &Space, at: u64, class: &str, name: &str) -> Vec<u8> {
+pub(crate) fn alarm_key(space: &Space, at: u64, class: &str, name: &str) -> Vec<u8> {
     let mut k = space.kind_prefix(b'a');
     k.extend_from_slice(&at.to_be_bytes());
     k.extend_from_slice(class.as_bytes());
@@ -126,7 +128,7 @@ fn alarm_key(space: &Space, at: u64, class: &str, name: &str) -> Vec<u8> {
     k
 }
 
-fn decode(b: &[u8]) -> Result<(Value, Option<u64>), Error> {
+pub(crate) fn decode(b: &[u8]) -> Result<(Value, Option<u64>), Error> {
     let v: Value = serde_json::from_slice(b).map_err(|e| Error::Corrupt(format!("object: {e}")))?;
     Ok((v["state"].clone(), v["alarm"].as_u64()))
 }
@@ -201,7 +203,7 @@ impl<E: Env> Objects<E> {
             }
         };
         for _attempt in 0..20 {
-            let mut tx = self.db.begin(Some(space.clone()));
+            let mut tx = self.db.begin(space.clone());
             // The stored state: from memory, but read through the
             // transaction either way, so the write conflicts if it changed.
             let got = tx.get(key).await;
@@ -314,7 +316,7 @@ impl<E: Env> Objects<E> {
         keys::check_name("object class", class)?;
         keys::check_name("object", name)?;
         let key = object_key(space, class, name);
-        let mut tx = self.db.begin(Some(space.clone()));
+        let mut tx = self.db.begin(space.clone());
         let (value, alarm) = match tx.get(&key).await? {
             Some(b) => decode(&b)?,
             None => (Value::Null, None),

@@ -1,22 +1,33 @@
 //! Lab's native document store for the page (lab/, Lab's own
 //! core/guest/linux/docstore, unchanged). On Lab the db task keeps every
-//! document call (`env.DOCS`, `lab_db`) and every durable object in this
-//! store, on S3; here the store is an in-memory bucket (the crate's own
-//! `store::Bucket`) that the page saves and loads.
+//! table and singleton call (`env.TABLES`, `lemmas_db`) and every
+//! automation in this store, on S3; here the store is an in-memory bucket
+//! (the crate's own `store::Bucket`) that the page saves and loads.
 //!
 //! One export, `call(ptr, len) -> u64`: a request (JSON) in, its answer
 //! (JSON) out, as `ptr << 32 | len`; `alloc` and `free` move the bytes.
 //! One import, `env.now() -> f64`: the page's clock (Unix ms).
 //!
 //! ```text
-//! {"op": "rest", "db": D, "method": M, "target": T, "body": TEXT}
-//!     {"status", "body"}: tables of records and singletons (Lab PR 402)
+//! {"op": "rest", "db": D, "method": M, "target": T, "body": TEXT | "body64": B64, "by": "fn:NAME",
+//!  "lines": REGISTRY, "key": K}
+//!     {"status", "body", "wire"}: tables of records, attachments, singletons and automations,
+//!     answered as the db task answers a run ("wire": those bytes, base64)
+//! {"op": "jobs", "lines": REGISTRY, "keys": {D: K}}
+//!     {"jobs": [{"id", "db", "function", "request" (base64), "automation"} | {"id", "db", "function", "refused"}]}:
+//!     the automations' events due now, each a request for its function
+//! {"op": "finish", "id": ID, "status": N, "ms": MS}   {}: how the function answered the event
 //! {"op": "show", "db": D}      {"collections": {C: [document, ...]}, "objects": [{kind, name, state, alarm}]}
 //! {"op": "databases"}          {"databases": [D, ...]}
 //! {"op": "drop", "db": D}      {"keys": N}  (the whole database)
 //! {"op": "dump"}               {"objects": [[key, base64], ...]}  (the bucket)
 //! {"op": "load", "objects": [...]}  and  {"op": "clear"}
 //! ```
+//!
+//! An automation's function is checked as Lab's db task checks it
+//! (`autos::may_call`), against registry lines the page writes in Lab's
+//! shape (`NAME tenant=0 db db=shop`), where a database D of the page is
+//! Lab's key K (`NAME`, a function's own; `0.shop`, the tenant's).
 //!
 //! A refusal is the db task's: `{"error", "kind", "code", "hint"}`
 //! (db/src/wire.rs).
@@ -25,7 +36,7 @@ extern crate alloc;
 
 use alloc::format;
 use alloc::rc::Rc;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cell::Cell;
 use core::future::Future;
@@ -34,6 +45,7 @@ use core::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
 
 use docstore::keys::{prefix_end, Space};
 use docstore::log::{Db, Opts};
+use docstore::automations::{Automations, Job, Outcome};
 use docstore::objects::Objects;
 
 // Lab's db task's own, as lab/db/ copies them: its REST calls (rest.rs),
@@ -51,15 +63,25 @@ mod rest;
 #[path = "../lab/db/wire.rs"]
 #[allow(dead_code)]
 mod wire;
-/// What native.rs takes from the db task's admin.rs (snapshots are the
-/// lab tool's, not a function's: the page has no use for them).
+#[path = "../lab/db/autos.rs"]
+#[allow(dead_code)]
+mod autos;
+/// What native.rs and autos.rs take from the db task's admin.rs
+/// (snapshots are the lemmas tool's, not a function's: the page has no
+/// use for them).
 #[allow(dead_code)]
 mod admin {
     pub enum Snap {
         Take(Option<alloc::string::String>),
         List,
         Delete(alloc::string::String),
+        Parquet(alloc::string::String),
         Restore(docstore::snapshots::From),
+        Unlock,
+    }
+    /// A database's name (admin.rs's own).
+    pub fn is_db_name(n: &str) -> bool {
+        !n.is_empty() && n.len() <= 32 && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     }
 }
 use docstore::store::{Bucket, Env, PutErr};
@@ -206,6 +228,9 @@ struct Open {
     env: Rc<Page>,
     db: Db<Page>,
     objects: Objects<Page>,
+    autos: Automations<Page>,
+    /// Events handed to the page and not yet answered, by id.
+    jobs: core::cell::RefCell<alloc::collections::BTreeMap<String, Job>>,
 }
 
 /// Small runs and an early flush, for a course's few documents.
@@ -220,11 +245,28 @@ fn opts() -> Opts {
     o
 }
 
-/// Upkeep, as Lab's db task does every so often: flush the log into
-/// sorted runs, compact them, delete what they replaced. Then what the
-/// newest manifest no longer needs (records it covers, older manifests),
-/// which Lab keeps for its history and the page has no use for.
+/// Upkeep, as Lab's db task does every so often: the tables' indexes,
+/// rollups and lookup fields brought up to date (its index_task), then
+/// flush the log into sorted runs, compact them, delete what they
+/// replaced. Then what the newest manifest no longer needs (records it
+/// covers, older manifests), which Lab keeps for its history and the page
+/// has no use for.
 fn upkeep(o: &Open) {
+    for _ in 0..256 {
+        if block_on(docstore::indexes::step(&o.db)).ok().flatten().is_none() {
+            break;
+        }
+    }
+    for _ in 0..256 {
+        if block_on(docstore::rollups::step(&o.db)).ok().flatten().is_none() {
+            break;
+        }
+    }
+    for _ in 0..256 {
+        if block_on(docstore::lookups::step(&o.db)).ok().flatten().is_none() {
+            break;
+        }
+    }
     let _ = block_on(o.db.inner.maintain());
     let m = o.db.inner.view().manifest;
     let log = format!("{PREFIX}/log/");
@@ -246,8 +288,9 @@ static mut OPEN: Option<Open> = None;
 fn open_on(env: Rc<Page>) -> Result<&'static Open, Error> {
     let db = block_on(Db::open(env.clone(), PREFIX, opts()))??;
     let objects = Objects::new(Db { inner: db.inner.clone() });
+    let autos = Automations::new(Db { inner: db.inner.clone() }, auto_registry()?);
     unsafe {
-        OPEN = Some(Open { env, db, objects });
+        OPEN = Some(Open { env, db, objects, autos, jobs: Default::default() });
         Ok((*core::ptr::addr_of!(OPEN)).as_ref().unwrap())
     }
 }
@@ -261,26 +304,55 @@ fn open() -> Result<&'static Open, Error> {
     open_on(Rc::new(Page::default()))
 }
 
+/// Where the databases that have automations are listed (Lab's db task's
+/// own: a space no tenant's begins with).
+fn auto_registry() -> Result<Space, Error> {
+    Space::new("_lab", "automations")
+}
+
 fn space(req: &Value) -> Result<Space, Error> {
     Space::new(TENANT, req["db"].as_str().unwrap_or("main"))
 }
 
 /// A REST call on the db link, as Lab's db task's main.rs runs it: tables
-/// of records (/v0/BASE/TABLE...) and singletons (/singleton/BASE/KIND/NAME),
-/// parsed by its rest.rs and run by its native.rs. The page has chosen the
-/// database (BASE) already. {"status", "body"}.
+/// of records (/v0/BASE/TABLE...), attachments (/attachments/BASE/ID),
+/// singletons (/singleton/BASE/KIND/NAME) and automations
+/// (/automations/BASE..., /events/BASE/ID), parsed by its rest.rs and
+/// autos.rs and run by its native.rs. The page has chosen the database
+/// (BASE) already. {"status", "body", "wire"}.
 fn rest_call(o: &Open, req: &Value) -> Value {
     let method = req["method"].as_str().unwrap_or("");
     let target = req["target"].as_str().unwrap_or("");
-    let body = req["body"].as_str().unwrap_or("").as_bytes();
+    let bytes;
+    let body = match req["body64"].as_str() {
+        Some(b) => {
+            bytes = unb64(b);
+            &bytes[..]
+        }
+        None => req["body"].as_str().unwrap_or("").as_bytes(),
+    };
+    let by = req["by"].as_str();
     let a = match space(req) {
         Err(e) => native::answer(0, e),
+        Ok(sp) if autos::is_auto(target) => match autos::parse(method, target, body) {
+            Ok(c) => {
+                // A function it names must be the tenant's, with the
+                // database on its line (main.rs's auto_call).
+                let lines = req["lines"].as_str().unwrap_or("");
+                let key = req["key"].as_str().unwrap_or("");
+                match c.op.function().map(|f| autos::may_call(lines, "0", key, f)) {
+                    Some(Err(f)) => wire::Answer::Fail(f),
+                    _ => block_on(autos::run(&o.autos, &sp, &c.op)).unwrap_or_else(|e| native::answer(0, e)),
+                }
+            }
+            Err(f) => wire::Answer::Fail(f),
+        },
         Ok(sp) if rest::is_singleton(target) => match rest::parse_singleton(method, target, body) {
             Ok(c) => block_on(native::singleton(&o.objects, &sp, &c)).unwrap_or_else(|e| native::answer(0, e)),
             Err(f) => wire::Answer::Fail(f),
         },
         Ok(sp) => match rest::parse(method, target, body) {
-            Ok(c) => match block_on(native::tables(&o.db, &sp, &c.calls)) {
+            Ok(c) => match block_on(native::tables_by(&o.db, &sp, &c.calls, by)) {
                 Ok(r) => native::tables_answer(r, c.shape),
                 Err(e) => native::answer(0, e),
             },
@@ -289,7 +361,46 @@ fn rest_call(o: &Open, req: &Value) -> Value {
     };
     let status: u16 = wire::status(&a).split(' ').next().and_then(|n| n.parse().ok()).unwrap_or(500);
     let body: Value = serde_json::from_slice(&wire::encode_answer(&a)).unwrap_or(Value::Null);
-    json!({ "status": status, "body": body })
+    json!({ "status": status, "body": body, "wire": b64(&wire::http_answer(&a)) })
+}
+
+/// The automations' events due now (main.rs's auto_task: those the
+/// commits made, then a sweep for schedules, alarms and tries again),
+/// each with the request that takes it to its function, or why that
+/// function may not have it (then it has failed already).
+fn jobs(o: &Open, req: &Value) -> Result<Value, Error> {
+    let mut jobs = block_on(o.autos.born(64))?;
+    jobs.extend(block_on(o.autos.sweep(20))??);
+    let lines = req["lines"].as_str().unwrap_or("");
+    let mut out = Vec::new();
+    for job in jobs {
+        let db = job.space.db().to_string();
+        let key = req["keys"][&db].as_str().unwrap_or("");
+        let f = job.action_name().to_string();
+        match autos::may_call(lines, "0", key, &f) {
+            Ok(name) => {
+                out.push(json!({ "id": job.id, "db": db, "function": f, "automation": job.automation, "request": b64(&autos::request(&job, &name)) }));
+                o.jobs.borrow_mut().insert(job.id.clone(), job);
+            }
+            Err(e) => {
+                let _ = block_on(o.autos.finish(&job, &Outcome::Failed(e.msg.clone()), 0));
+                out.push(json!({ "id": job.id, "db": db, "function": f, "automation": job.automation, "refused": e.msg }));
+            }
+        }
+    }
+    Ok(json!({ "jobs": out }))
+}
+
+/// How a function answered an event (`autos::outcome` of its status).
+fn finish(o: &Open, req: &Value) -> Result<Value, Error> {
+    let id = req["id"].as_str().unwrap_or("");
+    let Some(job) = o.jobs.borrow_mut().remove(id) else {
+        return Err(Error::NotFound(format!("no event {id} waiting for its answer")));
+    };
+    let status = req["status"].as_u64().unwrap_or(0);
+    let out = autos::outcome(format!("HTTP/1.1 {status} -\r\n").as_bytes()).unwrap_or(Outcome::Retry("no answer".into()));
+    block_on(o.autos.finish(&job, &out, req["ms"].as_u64().unwrap_or(0)))??;
+    Ok(json!({}))
 }
 
 fn refusal(e: Error) -> Value {
@@ -369,6 +480,8 @@ fn answer(req: &Value) -> Result<Value, Value> {
     let o = open().map_err(fail)?;
     let r = match op {
         "rest" => rest_call(o, req),
+        "jobs" => jobs(o, req).map_err(fail)?,
+        "finish" => finish(o, req).map_err(fail)?,
         "show" => show(o, req).map_err(fail)?,
         "drop" => json!({ "keys": block_on(o.db.drop_database(&space(req).map_err(fail)?)).map_err(fail)?.map_err(fail)? }),
         "databases" => json!({ "databases": block_on(o.db.databases(TENANT)).map_err(fail)?.map_err(fail)? }),
@@ -378,7 +491,7 @@ fn answer(req: &Value) -> Result<Value, Value> {
         }
         _ => return Err(refusal(Error::Invalid(format!("no such call: {op:?}")))),
     };
-    if op == "rest" || op == "drop" {
+    if op == "rest" || op == "drop" || op == "finish" {
         upkeep(o);
     }
     Ok(r)

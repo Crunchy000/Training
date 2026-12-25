@@ -100,6 +100,46 @@ impl Mem {
         out
     }
 
+    /// `range` from the highest key down: up to `max` entries with `lo`
+    /// <= key < `hi`, the latest version of each.
+    pub fn range_rev(&self, lo: &[u8], hi: &[u8], max: usize) -> Vec<(Vec<u8>, u64, Val)> {
+        if lo >= hi {
+            return Vec::new();
+        }
+        let mut iters: Vec<_> = self
+            .layers
+            .iter()
+            .map(|l| l.range::<[u8], _>((Bound::Included(lo), Bound::Excluded(hi))).rev().peekable())
+            .collect();
+        let mut out = Vec::new();
+        while out.len() < max {
+            // The highest key; of equal keys the newest layer's (last).
+            let mut best: Option<(usize, &Vec<u8>)> = None;
+            for (i, it) in iters.iter_mut().enumerate() {
+                if let Some((k, _)) = it.peek() {
+                    if best.is_none_or(|(_, b)| *k >= b) {
+                        best = Some((i, k));
+                    }
+                }
+            }
+            let Some((bi, key)) = best else { break };
+            let key = key.clone();
+            let mut val = None;
+            for (i, it) in iters.iter_mut().enumerate() {
+                if it.peek().is_some_and(|(k, _)| **k == key) {
+                    let (_, v) = it.next().unwrap_or_else(|| unreachable!());
+                    if i == bi {
+                        val = Some(v.clone());
+                    }
+                }
+            }
+            if let Some((s, v)) = val {
+                out.push((key, s, v));
+            }
+        }
+        out
+    }
+
     /// Every entry, in key order (a flush).
     pub fn all(&self) -> Vec<(Vec<u8>, u64, Val)> {
         self.range(Bound::Unbounded, &[0xFF; 1024], usize::MAX)
@@ -148,6 +188,10 @@ mod tests {
             }
         }
         assert!(m.layers() < 16, "{} layers", m.layers());
+        // Each layer less than half the one below it (so about log2(n)).
+        for w in m.layers.windows(2) {
+            assert!(w[1].len() * 2 < w[0].len(), "{} over {}", w[1].len(), w[0].len());
+        }
         for (mm, md) in snaps.iter().chain(core::iter::once(&(m.clone(), model.clone()))) {
             let all = mm.all();
             assert_eq!(all.len(), md.len());
@@ -168,5 +212,26 @@ mod tests {
         assert!(n > 0);
         assert!(m.all().iter().all(|(_, s, _)| *s > 1500));
         assert_eq!(m.all().len(), model.values().filter(|(s, _)| *s > 1500).count());
+    }
+
+    #[test]
+    fn a_layer_half_the_one_below_merges() {
+        let w = |ks: &[&str]| ks.iter().map(|k| (k.as_bytes().to_vec(), None)).collect::<BTreeMap<_, Val>>();
+        let mut m = Mem::default();
+        assert!(m.is_empty());
+        assert_eq!(m.layers(), 0);
+        m.insert_all(1, &w(&[]));
+        assert!(m.is_empty());
+        m.insert_all(1, &w(&["a", "b", "c"]));
+        assert!(!m.is_empty());
+        assert_eq!(m.layers(), 1);
+        m.insert_all(2, &w(&["d"]));
+        assert_eq!(m.layers(), 2, "1 is less than half of 3");
+        m.insert_all(3, &w(&["e"]));
+        assert_eq!(m.layers(), 1, "1 over 1 merges, then 2 over 3");
+        let mut m = Mem::default();
+        m.insert_all(1, &w(&["a", "b"]));
+        m.insert_all(2, &w(&["c"]));
+        assert_eq!(m.layers(), 1, "1 is half of 2");
     }
 }

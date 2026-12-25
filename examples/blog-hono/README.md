@@ -173,7 +173,7 @@ this handles a post with up to 990 comments in one all-or-nothing step.
    `hono.js` goes too:
 
    ```sh
-   lab --deploy http://DEPLOY-SERVICE:8090 --key blog.key --as blog deploy .
+   lemmas --deploy http://DEPLOY-SERVICE:8090 --key blog.key --as blog deploy .
    ```
 
 3. **Try it:**
@@ -192,14 +192,14 @@ this handles a post with up to 990 comments in one all-or-nothing step.
    look at the old state beside the new one before deciding:
 
    ```sh
-   lab db snapshot fn:blog before-import
+   lemmas db snapshot fn:blog before-import
    # ... the import ...
-   lab db restore fn:blog --from before-import --to blog-before --yes   # a copy as it was
-   lab db records blog-before Posts --fields Slug,Title
-   lab db restore fn:blog --from before-import --yes                    # or put it all back
+   lemmas db restore fn:blog --from before-import --to blog-before --yes   # a copy as it was
+   lemmas db records blog-before Posts --fields Slug,Title
+   lemmas db restore fn:blog --from before-import --yes                    # or put it all back
    ```
 
-   `lab db snapshot fn:blog NAME --parquet` also writes the tables as
+   `lemmas db snapshot fn:blog NAME --parquet` also writes the tables as
    Parquet files, for DuckDB: views by tag, comments per day.
 
 ## Exercises

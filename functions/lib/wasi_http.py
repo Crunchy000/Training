@@ -1,6 +1,6 @@
-# Lab's wasi_http.py (core/guest/linux/python/cap/lib), for the functions
-# course: only its transport (_exchange) is the simulation's. Its env (Lab
-# PR 406) and wsgi (Lab PR 407, which drops PR 406's router) are Lab's.
+# Lab's wasi_http.py (core/guest/linux/python/cap/lib, main e1a7af0), for
+# the functions course: only its transport (_exchange) is the
+# simulation's, and env.ASSETS (a function's public/ files) is left out.
 """The request and response a handler sees: shaped after wasi:http 0.3's
 `handler.handle(request) -> response` (its `fields`, `request` and
 `response` resources), with plain Python values in place of streams: the
@@ -63,6 +63,29 @@ socket's methods are called as its messages come (a method may be async):
 `send(str | bytes)` sends a message (at most 1 MiB), `close(code=1000,
 reason="")` closes. A run that holds a socket lives as long as it does, and
 serves its other connections meanwhile.
+
+Event-driven WebSockets hold no run while they are idle: return one with
+`events=True` and the gateway keeps the connection, waking the app for
+each message with a request of its own (each may be a fresh run, so
+nothing in memory lasts from one to the next). `on_open` runs at the
+handshake as before; then the app's module-level functions are called:
+
+    def handle(request):
+        if request.websocket:
+            return WebSocket(events=True, attachment={"user": "ada", "n": 0})
+
+    def websocket_message(ws, message):    # str or bytes, whole
+        a = ws.attachment
+        a["n"] += 1
+        ws.attachment = a                  # kept with the socket
+        ws.send(f"{a['user']}: {message}")
+
+    def websocket_close(ws, code, reason): # 1006: it went with no close
+        pass
+
+`ws.attachment` is a JSON value the gateway keeps with the socket and
+gives back with each message (at most 2 KiB as JSON); `send` and `close`
+work while a handler runs. Sending to another socket is not done yet.
 """
 
 import json as _json
@@ -223,16 +246,36 @@ class WebSocket:
     record (FIN and opcode, a 4-byte length, the payload)."""
 
     MAX_MESSAGE = 1 << 20
+    MAX_ATTACHMENT = 2048
+    # Event-driven (above): no run holds the socket.
+    events = False
 
-    def __init__(self, protocol=None, headers=None, *, on_open=None, on_message=None, on_close=None):
+    def __init__(self, protocol=None, headers=None, *, on_open=None, on_message=None, on_close=None, events=None, attachment=None):
         self.protocol = protocol
         self.headers = Fields(headers)
         self.request = None
         self.closed = False
         self._out = None
+        self._attach = b""
+        if events is not None:
+            self.events = bool(events)
+        if attachment is not None:
+            self.attachment = attachment
         for name, f in (("on_open", on_open), ("on_message", on_message), ("on_close", on_close)):
             if f is not None:
                 setattr(self, name, f)
+
+    @property
+    def attachment(self):
+        """A JSON value kept with the socket (None if none)."""
+        return _json.loads(self._attach) if self._attach else None
+
+    @attachment.setter
+    def attachment(self, value):
+        b = b"" if value is None else _json.dumps(value, separators=(",", ":")).encode("utf-8")
+        if len(b) > self.MAX_ATTACHMENT:
+            raise ValueError(f"a WebSocket's attachment is at most {self.MAX_ATTACHMENT} bytes as JSON")
+        self._attach = b
 
     def on_open(self):
         pass
@@ -247,6 +290,8 @@ class WebSocket:
         """Send a message: text for a str, binary for bytes."""
         if self.closed:
             raise RuntimeError("the WebSocket is closed")
+        if self._out is None:
+            raise RuntimeError("an event-driven WebSocket sends only while one of its handlers runs")
         if isinstance(message, str):
             op, data = 1, message.encode("utf-8")
         elif isinstance(message, (bytes, bytearray, memoryview)):
@@ -262,6 +307,8 @@ class WebSocket:
         own) and a reason of at most 123 bytes."""
         if self.closed:
             return
+        if self._out is None:
+            raise RuntimeError("an event-driven WebSocket closes only while one of its handlers runs")
         r = reason.encode("utf-8")[:123]
         self._out(_record(8, int(code).to_bytes(2, "big") + r))
         self.closed = True
@@ -306,8 +353,8 @@ class _Tables:
         return self[name]
 
     def __getitem__(self, name):
-        import lab_db
-        return lab_db.table(name)
+        import lemmas_db
+        return lemmas_db.table(name)
 
     def __repr__(self):
         return "TABLES"
@@ -325,8 +372,8 @@ class _Databases:
         return self[name]
 
     def __getitem__(self, name):
-        import lab_db
-        return lab_db.database(name)
+        import lemmas_db
+        return lemmas_db.database(name)
 
     def __repr__(self):
         return "DATABASES"
@@ -338,8 +385,8 @@ class Env:
     bindings, which win over a variable of the same name:
 
         env.GREETING                      env["GREETING"], env.get("GREETING", "hi")
-        env.OBJECTS                       its object storage (lab_objects: get, put, ...)
-        env.DB                            its first database (lab_db.Database)
+        env.OBJECTS                       its object storage (lemmas_objects: get, put, ...)
+        env.DB                            its first database (lemmas_db.Database)
         env.DATABASES.shop                another its line names
         env.TABLES.Tasks                  a table of its first database
         env.SINGLETONS.counter("hits")    its first database's singletons
@@ -353,17 +400,17 @@ class Env:
 
     def _binding(self, name):
         if name == "OBJECTS":
-            import lab_objects
-            return lab_objects
+            import lemmas_objects
+            return lemmas_objects
         if name == "DB":
-            import lab_db
-            return lab_db.database()
+            import lemmas_db
+            return lemmas_db.database()
         if name == "DATABASES":
             return _Databases()
         if name == "TABLES":
             return _Tables()
-        import lab_db
-        return lab_db.Singletons()
+        import lemmas_db
+        return lemmas_db.Singletons()
 
     def __getattr__(self, name):
         try:
@@ -418,7 +465,7 @@ def _wants_env(f):
 def wsgi(app):
     """A WSGI app (PEP 3333: Flask's, or any other) as a handler:
     `handle = wsgi(app)`. Each request is one call of the app, its
-    response joined whole. The env is `environ["lab.env"]` (and
+    response joined whole. The env is `environ["lemmas.env"]` (and
     `wasi_http.env` anywhere). There are no threads: `wsgi.multithread`
     is false."""
     import io
@@ -446,7 +493,7 @@ def wsgi(app):
             "wsgi.multithread": False,
             "wsgi.multiprocess": True,
             "wsgi.run_once": False,
-            "lab.env": env,
+            "lemmas.env": env,
         }
         if request.body or "content-length" in request.headers:
             environ["CONTENT_LENGTH"] = str(len(request.body))
@@ -539,8 +586,11 @@ def _wire(method, url, headers, body):
     return ("\r\n".join(lines) + "\r\n\r\n").encode("utf-8") + (body or b"")
 
 
+_ENOSPC = 51
+
 _FETCH_REFUSED = {
     _EDQUOT: "too many subrequests: this request has made all its tenant allows (fetch=)",
+    _ENOSPC: "the tenant has used its egress for today (egress_mib=); outgoing requests are refused until the next UTC day",
     _ENOTCAPABLE: "this function may make no outgoing requests (no fetch= on its tenant's line)",
 }
 
@@ -568,10 +618,10 @@ def _dechunk(b):
 
 def _exchange(wire, timeout, callee=None, opener=None):
     """Write `wire` to the platform's device for it (a call, or `opener`'s:
-    lab_db's) and read its whole answer. (On Lab this is a link to a
+    lemmas_db's) and read its whole answer. (On Lab this is a link to a
     machine service; in the course's simulation, a device file.)"""
     # An outgoing request (fetch, send) goes to the course's egress device;
-    # a call to /dev/lab/call; lab_db's and lab_objects' to their own.
+    # a call to /dev/lab/call; lemmas_db's and lemmas_objects' to their own.
     dev = getattr(opener, "device", "/dev/lab/call" if callee is not None else "/dev/lab/fetch")
     with open(dev, "wb") as f:
         f.write(wire)
