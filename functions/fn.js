@@ -10,6 +10,10 @@ import { LESSONS as ALL, LANGS, PARTS } from "./lessons.js";
 const LESSONS = ALL.filter((l) => !l.hidden);
 import { loadProgram } from "../kubernetes/host.js";
 import { makeBrowser, jsonPage } from "../kubernetes/kube/browser.js";
+// Lab's console's own field code (console/, copied unchanged): a field's
+// kind, and how a cell shows a value of it.
+import { KINDS, fieldKind, display } from "./console/fields.js";
+import { el } from "./console/ui.js";
 
 const RUNTIME = "../kubernetes/";
 const LIMIT_MS = 15_000;
@@ -161,13 +165,69 @@ function logRequest(req, r, log, trace) {
   box.scrollTop = box.scrollHeight;
 }
 
+// The Databases tab: each table as a grid, as the Lab console's Tables
+// view shows it (its .sheet, in fn.css, and its cells, console/fields.js),
+// read-only here; then the singletons, in a grid of their own.
 async function showDatabases() {
+  const box = $("db-grids"), frame = $("db-frame");
   try {
     await deploy();
     const v = await send({ op: "inspect" });
-    const empty = !Object.keys(v).length;
-    $("db-frame").srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${CSP}">` + (empty ? `<p style="font:14px system-ui;margin:1rem;color:#57606a">This lesson's functions have no database or objects.</p>` : jsonPage(v, JSON.stringify(v, null, 2)));
-  } catch (e) { $("db-frame").srcdoc = `<p>${esc(e.message)}</p>`; }
+    const parts = [], rest = {};
+    for (const [label, d] of Object.entries(v)) {
+      const { tables, fields, singletons, ...more } = d && typeof d === "object" && !Array.isArray(d) ? d : { other: d };
+      for (const [name, records] of Object.entries(tables ?? {})) parts.push(tableGrid(label, name, records, fields?.[name] ?? [], tables));
+      if (singletons?.length) parts.push(singletonGrid(label, singletons));
+      if (Object.keys(more).length) rest[label] = more;
+    }
+    if (!parts.length && !Object.keys(rest).length) parts.push(el("p", { class: "muted db-none" }, "Nothing is stored yet. Press a request that adds something, and it appears here."));
+    box.replaceChildren(...parts);
+    // Anything else a database holds (none of the lessons' do) is shown as JSON.
+    frame.hidden = !Object.keys(rest).length;
+    if (!frame.hidden) frame.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${CSP}">` + jsonPage(rest, JSON.stringify(rest, null, 2));
+  } catch (e) { box.replaceChildren(el("p", { class: "muted db-none" }, e.message)); frame.hidden = true; }
+}
+// A linked record's name, as the console gives it: its Name, else its first text, else its id.
+const recLabel = (r) => (typeof r.fields?.Name === "string" ? r.fields.Name : Object.values(r.fields ?? {}).find((x) => typeof x === "string" && x.length < 200) ?? r.id);
+// Each field's kind, judged as the console judges it (its judgeKinds): by
+// its rule (a link, a lookup, a formula, a type), else by its values.
+function kindsOf(records, rules, tables) {
+  const names = [...new Set([...rules.map((r) => r.name), ...records.flatMap((r) => Object.keys(r.fields ?? {}))])];
+  const kinds = {};
+  for (const c of names) {
+    const r = rules.find((x) => x.name === c) ?? {}, values = records.map((x) => x.fields?.[c]);
+    kinds[c] = r.link ? { kind: "link", labels: new Map((tables[r.link.table] ?? []).map((x) => [x.id, recLabel(x)])) }
+      : r.auto ? { kind: "auto", auto: r.auto, of: { kind: r.auto.endsWith("Time") ? "datetime" : r.auto === "number" ? "number" : "text" } }
+      : typeof r.formula === "string" ? { kind: "formula", of: fieldKind(null, values) }
+      : r.lookup ? { kind: "lookup", of: fieldKind(null, values.flatMap((x) => (Array.isArray(x) ? x : [x]))) }
+      : fieldKind(r.schema, values);
+    kinds[c].rule = r;
+  }
+  return kinds;
+}
+const sheet = (title, count, head, rows) => el("section", { class: "db-table" },
+  el("h4", {}, title, el("span", { class: "muted small" }, count)),
+  el("div", { class: "grid-wrap" }, el("table", { class: "grid sheet" }, el("thead", {}, el("tr", {}, el("th", { class: "rownum" }, "#"), ...head, el("th", { class: "addcol" }))), el("tbody", {}, ...rows.map((cells, i) => el("tr", {}, el("td", { class: "rownum" }, String(i + 1)), ...cells, el("td", { class: "filler" })))))));
+const th = (name, kind, title, marks = "") => el("th", {}, el("span", { class: "th-in" }, el("span", { class: "ficon", title }, KINDS[kind].icon), el("span", { class: "th-name" }, name), marks));
+// A cell's value, shown by the console's display; a lookup through a link
+// of several records shows each of their values, not the list as JSON.
+const cell = (x, k) => (k.kind === "lookup" && Array.isArray(x) ? el("span", {}, ...x.flatMap((item, i) => [i ? ", " : "", display(item, k.of)])) : display(x, k));
+function tableGrid(label, name, records, rules, tables) {
+  const kinds = kindsOf(records, rules, tables), cols = Object.keys(kinds);
+  const about = (k) => KINDS[k.kind].label + (k.rule.formula ? `: ${k.rule.formula}` : k.rule.lookup ? `: ${k.rule.lookup.field} of ${k.rule.lookup.link}` : k.rule.link ? `: ${k.rule.link.table}` : k.inferred ? " (from its values)" : "");
+  // A field's rules beside its name, as in the console: * required, ¹ unique.
+  const marks = (r) => (r.required || r.unique ? el("span", { class: "rule-marks" }, r.required ? el("span", { title: "Required: every record has it" }, "*") : "", r.unique ? el("span", { title: "Unique: no two records the same" }, "¹") : "") : "");
+  const head = [...cols.map((c) => th(c, kinds[c].kind, about(kinds[c]), marks(kinds[c].rule))), th("id", "text", "The record's id"), th("createdTime", "datetime", "When the record was made")];
+  const rows = records.map((r) => [
+    ...cols.map((c) => { const x = r.fields?.[c]; return el("td", { class: `k-${kinds[c].kind}`, title: typeof x === "string" && x.length > 40 ? x.slice(0, 500) : null }, cell(x, kinds[c])); }),
+    el("td", { class: "id" }, r.id), el("td", { class: "id" }, display(r.createdTime, { kind: "datetime" })),
+  ]);
+  return sheet(name, ` ${records.length} record${records.length === 1 ? "" : "s"} · ${label}`, head, rows);
+}
+function singletonGrid(label, singletons) {
+  const head = [th("kind", "text", "The singleton's kind"), th("name", "text", "Its name"), th("state", "json", "What it holds")];
+  const rows = singletons.map((o) => [el("td", {}, o.kind), el("td", {}, o.name), el("td", { class: "state" }, JSON.stringify(o.state))]);
+  return sheet("Singletons", ` ${singletons.length} · ${label}`, head, rows);
 }
 
 // ---- the page ------------------------------------------------------------
@@ -309,4 +369,4 @@ try {
 } catch (e) {
   status(`the editor could not load (${e.message})`);
 }
-window.__fn = { open, tryIt, get lang() { return lang; }, get at() { return at; }, get editor() { return ed; }, get browser() { return browser; }, get busy() { return busy; }, get done() { return done; }, ready: () => ready };
+window.__fn = { open, tryIt, get lang() { return lang; }, get at() { return at; }, get editor() { return ed; }, get browser() { return browser; }, get busy() { return busy; }, get done() { return done; }, showDatabases, ready: () => ready };

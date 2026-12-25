@@ -91,6 +91,40 @@ body[data-lang="python"] #lesson-text .js, body[data-lang="javascript"] #lesson-
 .log .bad { color: var(--err); }
 .log .s2 { color: var(--ok); } .log .s4, .log .s5 { color: var(--err); }
 
+/* The Databases tab: a table as a grid. The .sheet rules, the chips and the tick are the Lab
+   console's (core/console/web/style.css), without what its editing needs, on its dark colours. */
+.dbview { --edge: #33363a; --sel: #3a2115; --accent-ink: #ff8a4c; --dbpanel: #1d1f21; background: var(--dbpanel); font-size: 14px; padding: 10px 12px; }
+.dbview iframe[hidden] { display: none; }
+.dbview iframe { min-height: 160px; margin-top: 10px; }
+.db-none { margin: 4px 0; }
+.db-table { margin: 0 0 14px; }
+.db-table h4 { margin: 0 0 6px; font-size: 14px; font-weight: 600; display: flex; gap: 8px; align-items: baseline; }
+.grid-wrap { overflow: auto; border: 1px solid var(--edge); border-radius: 10px; background: var(--dbpanel); }
+.sheet { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; }
+.sheet th, .sheet td { text-align: left; border-bottom: 1px solid var(--edge); border-right: 1px solid var(--edge); padding: 0 8px; height: 34px; line-height: 33px; vertical-align: middle; max-width: 300px; min-width: 110px; }
+.sheet th { z-index: 2; padding: 0; user-select: none; background: #222427; color: var(--ink); position: sticky; top: 0; font-weight: 600; font-size: 13px; }
+.sheet .th-in { display: flex; align-items: center; height: 33px; gap: 6px; padding: 0 8px; overflow: hidden; }
+.sheet .th-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ficon { display: inline-block; min-width: 16px; font-size: 11px; font-weight: 700; color: var(--muted); text-align: center; font-family: ui-monospace, Menlo, monospace; }
+.rule-marks { color: var(--muted); }
+.sheet .rownum { min-width: 40px; width: 40px; max-width: 40px; position: sticky; left: 0; z-index: 1; background: var(--dbpanel); color: var(--muted); font-size: 12px; padding: 0 8px; }
+.sheet th.rownum { z-index: 3; background: #222427; }
+.sheet tbody tr:hover td { background: #232528; }
+.sheet td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet td.filler, .sheet th.addcol { min-width: 12px; width: 100%; border-right: 0; }
+.sheet tbody tr:last-child td { border-bottom: 0; }
+.sheet .k-number { text-align: right; font-variant-numeric: tabular-nums; }
+.sheet .k-checkbox { text-align: center; }
+.sheet .id { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
+.sheet a { color: var(--accent-ink); }
+.tick { display: inline-grid; place-items: center; width: 18px; height: 18px; line-height: 16px; border: 1.5px solid var(--edge); border-radius: 4px; vertical-align: middle; font-size: 12px; font-weight: 700; }
+.tick.on { background: var(--ok); border-color: var(--ok); color: #111; }
+.chip { display: inline-block; padding: 0 8px; margin-right: 4px; border-radius: 10px; font-size: 12.5px; line-height: 20px; background: hsl(var(--h) 35% 28%); color: hsl(var(--h) 70% 88%); }
+.chip.link { background: var(--sel); color: var(--ink); padding: 0 8px; text-decoration: none; cursor: default; font-size: 12.5px; }
+.sheet td.state { max-width: none; font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.chip.file { background: var(--bg); color: var(--ink); border: 1px solid var(--edge); line-height: 18px; }
+.chips-in { display: inline; }
+
 @media (max-width: 1300px) { .fn { grid-template-columns: 300px minmax(0, 1fr); } .right { grid-column: 1 / -1; min-height: 640px; } }
 /* One column: the lesson's text, its code, the requests to try, then the browser with their answers. */
 @media (max-width: 800px) {

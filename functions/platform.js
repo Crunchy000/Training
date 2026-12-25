@@ -444,7 +444,8 @@ export function makePlatform({ programs, lib, saved = {} }) {
       return { ...r, log: ctx.log, trace: ctx.trace, save };
     },
     // Every database of the tenant: { label: { tables: { name: [record,
-    // ...] }, singletons: [...] }, each part only if it holds something.
+    // ...] }, fields: { name: [a field and its rule, ...] }, singletons:
+    // [...] }, each part only if it holds something.
     inspect() {
       const out = {};
       const keys = new Set();
@@ -462,7 +463,15 @@ export function makePlatform({ programs, lib, saved = {} }) {
             if (docs.every(isRec)) tables[c] = docs.map((d) => ({ id: d._id, createdTime: new Date(d.c).toISOString(), fields: d.f }));
             else colls[c] = docs;
           }
-          if (Object.keys(tables).length) v.tables = tables;
+          if (Object.keys(tables).length) {
+            v.tables = tables;
+            // Each table's field rules (a link, a lookup, a formula, a type), for the page's grid.
+            v.fields = {};
+            for (const t of Object.keys(tables)) {
+              const f = store.call({ op: "rest", db: key, method: "GET", target: `/v0/_/${encodeURIComponent(t)}/_fields`, body: "", by: "fn:course" });
+              v.fields[t] = f.status === 200 ? f.body?.fields ?? f.body ?? [] : [];
+            }
+          }
           if (Object.keys(colls).length) v.collections = colls;
           if (r.objects?.length) v.singletons = r.objects;
         }

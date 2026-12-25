@@ -12,6 +12,8 @@ cp site/* _site/
 (cd kubernetes/web && cp *.html *.js *.css *.wasm *.img.gz ../../_site/kubernetes/ && cp -r kube ../../_site/kubernetes/)
 cp playground/*.html playground/*.css playground/*.js _site/playground/
 cp functions/*.html functions/*.css functions/*.js functions/docstore.wasm _site/functions/ && cp functions/lib/* _site/functions/lib/
+# Lab's console's field code, for the Databases tab's grid (functions/docstore/update.sh copies it).
+mkdir -p _site/functions/console && cp functions/console/*.js _site/functions/console/
 # Pages caches every file for 10 minutes: version each reference so a
 # browser never mixes a new page with old modules.
 if [[ "${1:-dev}" == serve ]]; then

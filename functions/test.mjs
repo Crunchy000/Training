@@ -415,8 +415,28 @@ for (const lang of ["python", "javascript"]) {
   report(/singleton\/_\/game\/g1/.test(await page.textContent("#p-log")), "the Log shows a singleton's call", await page.textContent("#p-log"));
   await page.click(".ptabs [data-p='db']");
   await page.waitForTimeout(300);
-  const dbf = page.frameLocator("#db-frame");
-  report(/singletons/.test(await dbf.locator(".tree").textContent()) && /g1/.test(await dbf.locator(".tree").textContent()), "the Databases tab shows each singleton", await dbf.locator("body").textContent());
+  const grid = await page.locator("#db-grids").innerText();
+  report(/Singletons/.test(grid) && /g1/.test(grid) && /"score":2/.test(grid), "the Databases tab shows each singleton, in a grid", grid);
+  {
+    // A table is a grid, as the Lab console's: a column for each field, with its kind and its
+    // rules; a link's cell names the linked record, a lookup shows its value, a formula its number.
+    const cells = async (id, n) => {
+      await page.evaluate((k) => window.__fn.open("javascript", k), VISIBLE.findIndex((l) => l.id === id));
+      await page.click("#reset-data");
+      await page.waitForFunction(() => /empty again/.test(document.getElementById("status").textContent));
+      for (let k = 0; k < n; k++) await tryAt(k);
+      await page.evaluate(() => window.__fn.showDatabases());
+      return page.evaluate(() => [...document.querySelectorAll("#db-grids .db-table")].map((t) => ({ title: t.querySelector("h4").textContent, head: [...t.querySelectorAll("thead th")].map((x) => (x.querySelector(".th-name")?.textContent ?? x.textContent) + (x.querySelector(".rule-marks")?.textContent ?? "")).filter(Boolean), icons: [...t.querySelectorAll("thead .ficon")].map((x) => x.textContent), rows: [...t.querySelectorAll("tbody tr")].map((r) => [...r.querySelectorAll("td")].map((x) => x.textContent)) })));
+    };
+    const look = await cells("lookups", 2), orders = look.find((t) => /^Orders/.test(t.title));
+    const rules = await cells("rules", 1), users = rules[0];
+    const fx = await cells("formulas", 2), totals = fx[0];
+    report(look.length === 2 && orders.head.join() === "#,Customer,CustomerName,Item,id,createdTime" && orders.icons.slice(0, 2).join() === "⇢,⤷" && orders.rows[0][1] === "⇢ Ada Lovelace" && orders.rows[0][2] === "Ada Lovelace" && orders.rows[0][3] === "tea" && /^rec/.test(orders.rows[0][4])
+      && /^Users 1 record/.test(users.title) && users.head[1] === "Email*¹" && users.rows[0][1] === "ada@example.com"
+      && totals.icons[3] === "ƒ" && totals.rows.map((r) => r[4]).join() === "6,4",
+      "the Databases tab shows a table as a grid: a column for each field with its kind and rules, a link by its record's name, a lookup, a formula", JSON.stringify({ look, rules, fx }));
+    await page.evaluate((k) => window.__fn.open("python", k), objects);
+  }
   await page.waitForTimeout(500);
   await page.reload();
   await page.waitForFunction(() => window.__fn?.editor, null, { timeout: 30_000 });

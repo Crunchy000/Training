@@ -78,8 +78,15 @@ come back.
 Requests go through a browser (the Kubernetes course's, `../kubernetes/web/kube/browser.js`)
 with a method and a body for APIs; JSON answers are pretty-printed and fold,
 with a Raw view and the response headers. The Log tab shows what each
-function printed, the calls it made and each database call; the Databases
-tab shows each table's records and each singleton's state.
+function printed, the calls it made and each database call. The Databases
+tab shows each table as a grid, as the Lab console's Tables view does: a
+column for each field with its kind and rules, a link by its record's
+name, files and ticks as chips. The cells are drawn by the console's own
+field code (`console/fields.js` and `ui.js`, Lab's `core/console/web`
+copies, unchanged; `docstore/update.sh` brings them up to date), and the
+grid's styles are its `.sheet`. It is read-only here: the console's
+editing, sorting and filtering are not in the page. Singletons are a
+grid of their own (kind, name, state).
 
 ## How it works
 

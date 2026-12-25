@@ -16,3 +16,6 @@ sed -i 's|#\[path = "../../../../src/\([a-z0-9]*\.rs\)"\]|#[path = "../core/\1"]
 # Its Cargo.toml, without [workspace] (it is a dependency here).
 grep -v '^\[workspace\]$' "$lab"/core/guest/linux/docstore/Cargo.toml > lab/Cargo.toml
 echo "lab/ is Lab's $(git -C "$lab" rev-parse --short HEAD)" | tee lab/FROM
+# And the console's field code (a field's kind, and how a cell shows a value), for the page's grid of a table (../fn.js).
+mkdir -p ../console && cp "$lab"/core/console/web/{fields,ui}.js ../console/
+echo "console/ is Lab's core/console/web fields.js and ui.js, unchanged, at $(git -C "$lab" rev-parse --short HEAD)" | tee ../console/FROM
