@@ -22,19 +22,24 @@ def handle(request, env):
     body = {}
     if request.method == "POST":
         try:
-            body = request.json() or {}
+            body = request.json()
         except ValueError:
             pass
+    # What a request sends is checked before it is used: the body is an
+    # object, and a name or a buyer is text (never an object or a list,
+    # which a query would refuse and a record would keep as it came).
+    if not isinstance(body, dict):
+        body = {}
     if top != "events":
         return {"try": ["POST /events", "POST /events/NAME/tickets"]}, 404
 
     if not name and request.method == "POST":
-        seats = body.get("seats")
-        if not body.get("name") or not isinstance(seats, int) or seats < 1:
+        seats, called = body.get("seats"), text(body.get("name"))
+        if not called or not isinstance(seats, int) or isinstance(seats, bool) or seats < 1:
             return {"error": "an event has a name and a whole number of seats"}, 400
-        if event_named(env, body["name"]):
-            return {"error": f"{body['name']} exists"}, 409
-        ev = env.TABLES.Events.create({"Name": body["name"], "Seats": seats, "Left": seats})
+        if event_named(env, called):
+            return {"error": f"{called} exists"}, 409
+        ev = env.TABLES.Events.create({"Name": called, "Seats": seats, "Left": seats})
         return show(ev), 201
 
     ev = event_named(env, name) if name else None
@@ -45,11 +50,11 @@ def handle(request, env):
         return show(ev)
 
     if what == "tickets" and request.method == "GET":
-        tickets = env.TABLES.Tickets.all(filter={"Event": name})
+        tickets = env.TABLES.Tickets.where("Event", "=", name).all()
         return {"event": name, "tickets": [{"id": t["id"], "buyer": t["fields"]["Buyer"]} for t in tickets]}
 
     if what == "tickets" and request.method == "POST":
-        buyer = body.get("buyer")
+        buyer = text(body.get("buyer"))
         if not buyer:
             return {"error": "who is buying? give a buyer"}, 400
         try:
@@ -66,10 +71,15 @@ def handle(request, env):
         return {"ticket": ticket["records"][0]["id"], "buyer": buyer, "left": seat["records"][0]["fields"]["Left"]}, 201
 
     if what == "refund" and request.method == "POST":
-        found = env.TABLES.Tickets.all(filter={"Event": name, "Buyer": body.get("buyer", "")}, max_records=1)
-        if not found:
-            return {"error": f"{body.get('buyer')} has no ticket for {name}"}, 404
-        ticket = found[0]
+        # The buyer is text, and is only ever compared with: an object sent
+        # in its place ({"buyer": {"!=": ""}}) must not come to mean "any
+        # buyer" and refund someone else's ticket.
+        buyer = text(body.get("buyer"))
+        if not buyer:
+            return {"error": "whose ticket? give a buyer"}, 400
+        ticket = env.TABLES.Tickets.where("Event", "=", name).filter("Buyer", "=", buyer).first()
+        if not ticket:
+            return {"error": f"{buyer} has no ticket for {name}"}, 404
         try:
             # Delete the ticket and give the seat back, together. Two refunds at
             # once both find the ticket, but only one can delete it: the other's
@@ -88,8 +98,12 @@ def handle(request, env):
 
 
 def event_named(env, name):
-    found = env.TABLES.Events.all(filter={"Name": name}, max_records=1)
-    return found[0] if found else None
+    return env.TABLES.Events.where("Name", "=", name).first()
+
+
+def text(v):
+    """v if it is text of 1 to 200 characters, else None."""
+    return v if isinstance(v, str) and 0 < len(v) <= 200 else None
 
 
 def show(ev):

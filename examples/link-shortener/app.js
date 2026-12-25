@@ -67,7 +67,7 @@ async function claim(env, slug) {
 }
 
 async function bySlug(links, slug) {
-  const [link] = await links.select({ filter: { Slug: slug }, maxRecords: 1 }).firstPage();
+  const link = await links.where("Slug", "=", slug).first();
   return link;
 }
 

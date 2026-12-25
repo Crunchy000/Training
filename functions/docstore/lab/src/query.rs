@@ -63,6 +63,60 @@ pub fn parse_filter(v: &Value) -> Result<Filter, Error> {
     Ok(Filter::And(parts))
 }
 
+/// A filter that is given from outside in this layer's own form (a
+/// singleton's `when`), checked before it is parsed: no part of it is
+/// read two ways. A path's conditions are an object that names each one
+/// (`{"owner": {"$eq": "ada"}}`: a plain value there is refused, not read
+/// as `$eq`), and what a condition compares with is text, a number, true
+/// or false: never an object, which in that place would be conditions,
+/// nor a list, nor null (`{"$exists": false}` asks for what is not
+/// there). So a `when` made with a request's value in it,
+/// `{"owner": {"$eq": value}}`, holds if the owner is that value or is
+/// refused, whatever the request sent.
+pub fn check_named(v: &Value) -> Result<(), Error> {
+    let m = v.as_object().ok_or_else(|| bad("a filter is an object"))?;
+    for (k, v) in m {
+        match k.as_str() {
+            "$and" | "$or" | "$nor" => {
+                for f in v.as_array().ok_or_else(|| bad(format!("{k} takes an array")))? {
+                    check_named(f)?;
+                }
+            }
+            k if k.starts_with('$') => return Err(bad(format!("unknown operator {k}"))),
+            _ if is_op_object(v) => check_named_conds(k, v)?,
+            _ => {
+                let shown = if matches!(v, Value::String(_) | Value::Number(_) | Value::Bool(_)) { v.to_string() } else { "...".into() };
+                return Err(bad(format!("a condition names what it compares by: write {{{k:?}: {{\"$eq\": {shown}}}}} (a plain value is not read as $eq)")));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_named_conds(path: &str, v: &Value) -> Result<(), Error> {
+    let plain = |op: &str, x: &Value| match x {
+        Value::String(_) | Value::Number(_) | Value::Bool(_) => Ok(()),
+        Value::Null => Err(bad(format!("{path} {op} null: null is no value to compare with ({{{path:?}: {{\"$exists\": false}}}} holds where there is no {path})"))),
+        _ => Err(bad(format!("{path} {op} {}: {op} compares with text, a number, true or false", if x.is_array() { "a list" } else { "an object" }))),
+    };
+    for (op, a) in v.as_object().into_iter().flatten() {
+        match op.as_str() {
+            "$eq" | "$ne" | "$gt" | "$gte" | "$lt" | "$lte" => plain(op, a)?,
+            "$in" | "$nin" | "$all" => {
+                for x in a.as_array().ok_or_else(|| bad(format!("{op} takes an array")))? {
+                    plain(op, x)?;
+                }
+            }
+            "$not" if is_op_object(a) => check_named_conds(path, a)?,
+            "$not" => return Err(bad("$not takes conditions: {\"$not\": {\"$eq\": 1}}")),
+            "$elemMatch" if is_op_object(a) => check_named_conds(path, a)?,
+            "$elemMatch" => check_named(a)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn is_op_object(v: &Value) -> bool {
     v.as_object().is_some_and(|m| !m.is_empty() && m.keys().all(|k| k.starts_with('$')))
 }

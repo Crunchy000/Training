@@ -19,8 +19,8 @@ Code: [`app.js`](app.js) and [`app.py`](app.py), which do the same thing.
 - `env.TABLES.Links`: a **table of records** in Airtable's shape, `{id,
   createdTime, fields}`. There's no schema to declare, and the table comes
   to be on its first record.
-- `create`, `select({filter, sort, fields, maxRecords})` with a JSON
-  filter, and `firstPage()` and `all()`.
+- `create`, a query with `where(field, op, value)` and `first()`, and
+  `select({sort, fields})` with `all()`.
 - `increment(id, {Clicks: 1})`: adding to a number field in one step.
 - A **claim** with `get(kind, name).apply(update, {when})`: the pattern for
   "only one of these may exist" while tables have no unique indexes.
@@ -37,15 +37,17 @@ const link = await env.TABLES.Links.create({ Slug: slug, Url: url, Clicks: 0 });
 ```
 
 `create` answers the record with its `id` (`rec...`) and `createdTime`. The
-fields are any JSON. Finding a link by its slug is a select with a filter:
+fields are any JSON. Finding a link by its slug is a query:
 
 ```js
-const [link] = await links.select({ filter: { Slug: slug }, maxRecords: 1 }).firstPage();
+const link = await links.where("Slug", "=", slug).first();
 ```
 
-Filters are JSON, not Airtable's formula strings: `{"Slug": "training"}`
-is equality, and `{"Clicks": {">": 10}}` or `{"OR": [...]}` work as you'd
-expect. There are no indexes yet, so a filter reads the table. That's fine
+The slug came from the address, and `where` only ever compares with it: a
+value is text, a number, `true` or `false`, and anything else is refused
+before the query is sent. A filter written out as JSON names what it
+compares by, `{"Slug": {"=": "training"}}` or `{"Clicks": {">": 10}}`,
+and `{"OR": [...]}` works as you'd expect. There are no indexes yet, so a filter reads the table. That's fine
 for thousands of links. For millions, you'd keep slug → id in singletons
 too (exercise 3).
 

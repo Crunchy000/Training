@@ -106,7 +106,7 @@ def latest(env):
 
 
 def record_of(env, pid):
-    found = env.TABLES.Pastes.all(filter={"Paste": pid}, max_records=1)
+    found = env.TABLES.Pastes.where("Paste", "=", pid).limit(1).all()
     return found[0] if found else None
 
 

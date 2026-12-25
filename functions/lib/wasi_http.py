@@ -1,4 +1,4 @@
-# Lab's wasi_http.py (core/guest/linux/python/cap/lib, main e1a7af0), for
+# Lab's wasi_http.py (core/guest/linux/python/cap/lib, main 403b764), for
 # the functions course: only its transport (_exchange) is the
 # simulation's, and env.ASSETS (a function's public/ files) is left out.
 """The request and response a handler sees: shaped after wasi:http 0.3's
@@ -573,11 +573,36 @@ _MAX = int(_os.environ.get("PY_FETCH_MB", "32")) << 20
 _DROP = {"host", "content-length", "transfer-encoding", "connection"}
 
 
+_TOKEN = frozenset("!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+
+
+def _token(s):
+    return isinstance(s, str) and bool(s) and all(c in _TOKEN for c in s)
+
+
+def _clean(target):
+    """A path and query as one word of a request line: every character
+    outside visible ASCII (a space, a CR or LF among them) percent-encoded,
+    as a browser's URL has them. What a caller put in a path stays in the
+    path: it cannot end the line and begin a field of its own."""
+    return "".join(c if "!" <= c <= "~" else "".join(f"%{b:02X}" for b in c.encode("utf-8", "surrogatepass")) for c in target)
+
+
 def _wire(method, url, headers, body):
+    # Every part is checked, not only the values: a space, CR or LF in the
+    # method, the URL or a field's name would end that part for the egress
+    # task, and what follows would be read as fields the caller chose
+    # (ahead of the function's own).
+    if not _token(method):
+        raise HTTPError("HTTP-request-method-invalid", f"{method!r} is not a method")
+    if not isinstance(url, str) or not url or not all("!" <= c <= "~" for c in url):
+        raise HTTPError("HTTP-request-URI-invalid", "the URL has a space, a control character or a character outside ASCII: percent-encode it")
     lines = [f"{method} {url} HTTP/1.1"]
     for k, v in headers:
         if k.lower() in _DROP:
             continue
+        if not _token(k):
+            raise HTTPError("HTTP-request-denied", f"{k!r} is not a header's name")
         if any(c in str(v) for c in "\r\n\0"):
             raise HTTPError("HTTP-request-denied", f"header {k}: a CR, LF or NUL in its value")
         lines.append(f"{k}: {v}")
@@ -686,15 +711,20 @@ def call(name, path="/", method="GET", headers=None, body=None, *, timeout=60):
     """A call to another function of this tenant, `name`, which its line's
     `call=` names (CAPABI.md, "Calls between functions"): the node's
     egress task routes it to that function and retries what cannot have
-    reached it yet. `path` is the path and query it is asked for; `body`
-    as for `fetch`. Its response (redirects are not followed), or
-    `HTTPError`."""
+    reached it yet. `path` is the path and query it is asked for (a
+    space, a control character or one outside ASCII in it is sent
+    percent-encoded, so a value put into it stays in it; quote a value
+    that may hold `/`, `?` or `..` yourself, urllib.parse.quote(v,
+    safe="")); `body` as for `fetch`. Its response (redirects are not
+    followed), or `HTTPError`."""
     if not isinstance(name, str) or not 1 <= len(name) <= 64 or not all(c in "abcdefghijklmnopqrstuvwxyz0123456789-" for c in name):
         raise HTTPError("destination-not-found", f"{name!r} is not a function's name")
+    if not isinstance(path, str):
+        raise TypeError("call: the path is a str")
     if not path.startswith("/"):
         path = "/" + path
     hs, body = _body(headers, body)
-    url = f"http://{name}{path}"
+    url = f"http://{name}{_clean(path)}"
     return _answer(_exchange(_wire(method.upper(), url, hs, body or b""), timeout, name), url)
 
 
@@ -710,7 +740,7 @@ def fetch(url, method="GET", headers=None, body=None, *, redirect="follow", time
         url = u.geturl()
         if u.scheme not in ("http", "https") or not u.netloc:
             raise HTTPError("HTTP-request-URI-invalid", f"{url}: not an http or https URL")
-        path = (u.path or "/") + (f"?{u.query}" if u.query else "")
+        path = _clean((u.path or "/") + (f"?{u.query}" if u.query else ""))
         r = send(Request(method, path, hs, body or b"", scheme=u.scheme, authority=u.netloc), timeout)
         loc = r.headers.get("location")
         if r.status_code in (301, 302, 303, 307, 308) and loc and redirect != "manual":

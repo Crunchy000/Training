@@ -437,7 +437,7 @@ fn select_from_query(q: &[(String, String)]) -> Result<J, Fail> {
                 }
                 sorts.entry(n).or_default().insert(what.into(), J::String(v.clone()));
             }
-            "filterByFormula" => return Err(bad("filterByFormula is not taken: give filter, the conditions as JSON, as in filter={\"Status\":\"Done\"}")),
+            "filterByFormula" => return Err(bad("filterByFormula is not taken: give filter, the conditions as JSON, as in filter={\"Status\":{\"=\":\"Done\"}}")),
             "view" => return Err(bad("tables have no views: give filter and sort")),
             _ => return Err(bad(format!("{k} is not a parameter of a list (pageSize, offset, maxRecords, fields[], sort[N][field], sort[N][direction], filter, expand[])"))),
         }
@@ -498,11 +498,11 @@ mod tests {
 
     #[test]
     fn routes() {
-        let c = p("GET", "/v0/_/My%20Tasks?pageSize=5&fields%5B%5D=Name&fields[]=Points&sort[0][field]=Points&sort[0][direction]=desc&filter=%7B%22Done%22%3Atrue%7D&offset=itr5/", "");
+        let c = p("GET", "/v0/_/My%20Tasks?pageSize=5&fields%5B%5D=Name&fields[]=Points&sort[0][field]=Points&sort[0][direction]=desc&filter=%7B%22Done%22%3A%7B%22%3D%22%3Atrue%7D%7D&offset=itr5/", "");
         assert_eq!(c.base, None);
         assert_eq!(
             c.calls[0],
-            json!({"table": "My Tasks", "select": {"pageSize": 5, "fields": ["Name", "Points"], "sort": [{"field": "Points", "direction": "desc"}], "filter": {"Done": true}, "offset": "itr5/"}})
+            json!({"table": "My Tasks", "select": {"pageSize": 5, "fields": ["Name", "Points"], "sort": [{"field": "Points", "direction": "desc"}], "filter": {"Done": {"=": true}}, "offset": "itr5/"}})
         );
         assert_eq!(p("POST", "/v0/shop/T/listRecords", r#"{"pageSize": 3}"#).calls[0], json!({"table": "T", "select": {"pageSize": 3}}));
         assert_eq!(p("POST", "/v0/shop/T/listRecords", "").base.as_deref(), Some("shop"));
@@ -533,8 +533,8 @@ mod tests {
         assert_eq!(p("PUT", "/v0/_/_rollups/By%20month", r#"{"from": "Orders", "sum": ["Amount"]}"#).calls[0], json!({"rollup": "By month", "define": {"from": "Orders", "sum": ["Amount"]}}));
         assert_eq!(p("DELETE", "/v0/_/_rollups/Sales", "").calls[0], json!({"rollup": "Sales", "remove": true}));
         assert_eq!(
-            p("GET", "/v0/_/_rollups/Sales?filter=%7B%22Customer%22%3A%22ada%22%7D&sort[0][field]=sum.Amount&sort[0][direction]=desc&maxRecords=10&offset=20", "").calls[0],
-            json!({"rollup": "Sales", "select": {"filter": {"Customer": "ada"}, "sort": [{"field": "sum.Amount", "direction": "desc"}], "maxRecords": 10, "offset": 20}})
+            p("GET", "/v0/_/_rollups/Sales?filter=%7B%22Customer%22%3A%7B%22%3D%22%3A%22ada%22%7D%7D&sort[0][field]=sum.Amount&sort[0][direction]=desc&maxRecords=10&offset=20", "").calls[0],
+            json!({"rollup": "Sales", "select": {"filter": {"Customer": {"=": "ada"}}, "sort": [{"field": "sum.Amount", "direction": "desc"}], "maxRecords": 10, "offset": 20}})
         );
         assert_eq!(p("POST", "/v0/_/_rollups/Sales/totals", r#"{"maxRecords": 3}"#).calls[0], json!({"rollup": "Sales", "select": {"maxRecords": 3}}));
         for (m, t) in [("POST", "/v0/_/_rollups"), ("PATCH", "/v0/_/_rollups/Sales"), ("GET", "/v0/_/_rollups/Sales/totals"), ("POST", "/v0/_/_rollups/Sales/other"), ("GET", "/v0/_/_rollups/Sales?offset=x")] {

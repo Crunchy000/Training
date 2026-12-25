@@ -77,7 +77,7 @@ def claim(env, slug):
 
 
 def by_slug(links, slug):
-    found = links.all(filter={"Slug": slug}, max_records=1)
+    found = links.where("Slug", "=", slug).limit(1).all()
     return found[0] if found else None
 
 

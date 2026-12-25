@@ -85,7 +85,7 @@ async function latest(env) {
 }
 
 async function recordOf(env, id) {
-  const [r] = await env.TABLES.Pastes.select({ filter: { Paste: id }, maxRecords: 1 }).firstPage();
+  const r = await env.TABLES.Pastes.where("Paste", "=", id).first();
   return r;
 }
 

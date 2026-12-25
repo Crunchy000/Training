@@ -26,7 +26,7 @@ def handle(request, env):
         sites = [s for s in env.get("SITES", "").split(",") if s]
         out = []
         for site in sites:
-            last = env.TABLES.Checks.all(filter={"Site": site}, sort=[{"field": "At", "direction": "desc"}], max_records=20)
+            last = env.TABLES.Checks.all(filter={"Site": {"=": site}}, sort=[{"field": "At", "direction": "desc"}], max_records=20)
             if not last:
                 out.append({"site": site, "status": "not checked yet"})
                 continue

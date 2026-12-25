@@ -42,7 +42,7 @@ it.
 ```js
 const [seat, ticket] = await env.DB.transaction([
   { table: "Events", update: [{ id: ev.id, increment: { Left: -1 }, when: { Left: { ">": 0 } } }] },
-  { table: "Tickets", create: [{ fields: { Event: name, Buyer: body.buyer } }] },
+  { table: "Tickets", create: [{ fields: { Event: name, Buyer: buyer } }] },
 ]);
 ```
 
@@ -77,6 +77,26 @@ await env.DB.transaction([
 Two refunds of the same ticket at once both find it, but only one can
 delete it. The other's delete fails with `LEMMAS_NOT_FOUND`, so its whole
 transaction fails, and the seat isn't given back twice.
+
+### What a request sends is only a value
+
+A refund finds the buyer's ticket, and the buyer comes from the request:
+
+```js
+const buyer = text(body.buyer);          // text of 1 to 200 characters, or null
+if (!buyer) return json({ error: "whose ticket? give a buyer" }, 400);
+const ticket = await env.TABLES.Tickets.where("Event", "=", name).filter("Buyer", "=", buyer).first();
+```
+
+JSON lets a request send an object where you expected text, such as
+`{"buyer": {"!=": ""}}`. If that object reached a filter as it came, it
+could be read as a condition, "any buyer at all", and refund someone
+else's ticket. Two things stop it. The booth checks that the buyer is
+text before using it, and answers 400 if it isn't. And `where` and
+`filter` take the field, the operator and the value apart, and only
+ever compare with the value: an object or a list there is refused before
+the query is sent. The same check keeps an object out of the `Buyer`
+field when a ticket is made.
 
 ### Errors
 

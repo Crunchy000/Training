@@ -167,7 +167,7 @@ The front page asks for the published posts, newest first, and a tag
 page adds a filter on the array:
 
 ```python
-filter = {"Published": True}
+filter = {"Published": {"=": True}}
 if tag:
     filter["Tags"] = {"contains": tag}
 env.TABLES.Posts.all(filter=filter, sort=[{"field": "PublishedAt", "direction": "desc"}])
@@ -196,7 +196,7 @@ careless script rather than an attacker.
 ### Deleting a post with its comments
 
 ```python
-ids = [c["id"] for c in env.TABLES.Comments.all(filter={"Post": slug}, fields=[])]
+ids = [c["id"] for c in env.TABLES.Comments.where("Post", "=", slug).fields().all()]
 calls = [{"table": "Posts", "delete": [p["id"]]}]
 calls += [{"table": "Comments", "delete": ids[i:i + 10]} for i in range(0, len(ids), 10)]
 env.DB.transaction(calls)
@@ -264,7 +264,7 @@ ecosystem.
 ## Exercises
 
 1. Edit a post: a form on `/admin/posts/<slug>/edit` that updates its
-   title, body and tags, with `update(id, fields, when={"Slug": slug})`
+   title, body and tags, with `update(id, fields, when={"Slug": {"=": slug}})`
    so that an edit can't land on a post that was deleted and remade
    meanwhile.
 2. Flash messages: set `SECRET_KEY` from the `env=` file, then `flash()`

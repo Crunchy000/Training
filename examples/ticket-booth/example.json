@@ -2,7 +2,7 @@
   "id": "ex-ticket-booth",
   "order": 5,
   "title": "Ticket booth",
-  "summary": "<p>Selling a fixed number of seats, safely, however many people buy at once. A sale is one less seat and one more ticket in one <b>transaction</b> (<code>env.DB.transaction</code>), and the seat is taken with <code>increment</code> and a condition, <code>when: {Left: {\"&gt;\": 0}}</code>. When it fails, nothing of the sale is written. A refund deletes the ticket and gives the seat back, together, so it can't happen twice.</p>\n<p>Make an event with two seats, sell them to ada and grace, try to sell a third, refund ada (twice), and sell to alan.</p>",
+  "summary": "<p>Selling a fixed number of seats, safely, however many people buy at once. A sale is one less seat and one more ticket in one <b>transaction</b> (<code>env.DB.transaction</code>), and the seat is taken with <code>increment</code> and a condition, <code>when: {Left: {\"&gt;\": 0}}</code>. When it fails, nothing of the sale is written. A refund deletes the ticket and gives the seat back, together, so it can't happen twice.</p>\n<p>Make an event with two seats, sell them to ada and grace, try to sell a third, refund ada (twice), and sell to alan. The last tries send an object where the buyer's name goes: the booth answers 400, and no ticket is refunded or sold.</p>",
   "fns": [{ "name": "booth", "db": true }],
   "tries": [
     { "method": "POST", "url": "http://booth.lab.test/events", "body": "{\"name\": \"launch\", \"seats\": 2}" },
@@ -14,7 +14,10 @@
     { "method": "POST", "url": "http://booth.lab.test/events/launch/refund", "body": "{\"buyer\": \"ada\"}" },
     { "method": "POST", "url": "http://booth.lab.test/events/launch/tickets", "body": "{\"buyer\": \"alan\"}" },
     { "url": "http://booth.lab.test/events/launch/tickets" },
-    { "method": "POST", "url": "http://booth.lab.test/events", "body": "{\"name\": \"launch\", \"seats\": 5}" }
+    { "method": "POST", "url": "http://booth.lab.test/events", "body": "{\"name\": \"launch\", \"seats\": 5}" },
+    { "method": "POST", "url": "http://booth.lab.test/events/launch/refund", "body": "{\"buyer\": {\"!=\": \"\"}}" },
+    { "method": "POST", "url": "http://booth.lab.test/events/launch/tickets", "body": "{\"buyer\": {\"!=\": \"\"}}" },
+    { "url": "http://booth.lab.test/events/launch" }
   ],
-  "expect": [201, 201, 201, 409, 200, 200, 404, 201, 200, 409]
+  "expect": [201, 201, 201, 409, 200, 200, 404, 201, 200, 409, 400, 400, 200]
 }

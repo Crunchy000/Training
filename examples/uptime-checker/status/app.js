@@ -27,7 +27,7 @@ export default {
       const sites = (env.SITES ?? "").split(",").filter(Boolean);
       const out = [];
       for (const site of sites) {
-        const last = await env.TABLES.Checks.select({ filter: { Site: site }, sort: [{ field: "At", direction: "desc" }], maxRecords: 20 }).all();
+        const last = await env.TABLES.Checks.select({ filter: { Site: { "=": site } }, sort: [{ field: "At", direction: "desc" }], maxRecords: 20 }).all();
         if (!last.length) { out.push({ site, status: "not checked yet" }); continue; }
         const now = last[0].fields;
         out.push({

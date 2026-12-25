@@ -315,11 +315,12 @@ fn parse_trigger(t: &Value) -> Result<Trigger, Error> {
         let on = On::parse(m.get("on").and_then(|o| o.as_str()).ok_or_else(|| bad("say what of the table's records: \"on\": created, updated, deleted or matches"))?)?;
         let filter = m.get("filter").filter(|f| !f.is_null()).cloned();
         if let Some(f) = &filter {
-            // Checked as a select's filter is.
-            crate::query::parse_filter(&crate::tables::to_query(f)?)?;
+            // Checked as a select's filter is (as it was kept, for one
+            // that is: `define` reads what is given now as one is now).
+            crate::query::parse_filter(&crate::tables::to_query_kept(f, None)?)?;
         }
         if on == On::Matches && filter.is_none() {
-            return Err(bad("\"on\": \"matches\" gives the filter to match: {\"filter\": {\"Status\": \"Done\"}}"));
+            return Err(bad("\"on\": \"matches\" gives the filter to match: {\"filter\": {\"Status\": {\"=\": \"Done\"}}}"));
         }
         let fields = match m.get("fields") {
             None | Some(Value::Null) => Vec::new(),
@@ -684,7 +685,7 @@ fn parse_watch(v: &Value) -> Result<Watch, Error> {
     let name = v["name"].as_str().ok_or_else(|| corrupt("trigger"))?.to_string();
     let on = On::parse(v["on"].as_str().unwrap_or("")).map_err(|_| corrupt("trigger"))?;
     let filter = match v.get("filter").filter(|f| !f.is_null()) {
-        Some(f) => Some(crate::query::parse_filter(&crate::tables::to_query(f)?)?),
+        Some(f) => Some(crate::query::parse_filter(&crate::tables::to_query_kept(f, None)?)?),
         None => None,
     };
     let fields = v["fields"].as_array().map(|a| a.iter().filter_map(|f| f.as_str().map(String::from)).collect()).unwrap_or_default();
@@ -848,7 +849,19 @@ impl<E: Env> Automations<E> {
     /// Make or replace automation `name` of `s` (`Automation::parse`'s
     /// JSON); as it is stored. The function is the caller's to check.
     pub async fn define(&self, s: &Space, name: &str, body: &Value) -> Result<Value, Error> {
+        self.define_as(s, name, body, true).await
+    }
+
+    /// `define`; `given`: its trigger is given now (its filter is read as
+    /// one is now), not the one it has kept (`update` of its other parts).
+    async fn define_as(&self, s: &Space, name: &str, body: &Value, given: bool) -> Result<Value, Error> {
         let a = Automation::parse(name, body)?;
+        if let (true, Trigger::Record { filter: Some(f), .. }) = (given, &a.trigger) {
+            crate::tables::to_query(f).map_err(|e| match e {
+                Error::Invalid(m) => Error::Invalid(format!("an automation: {m}")),
+                e => e,
+            })?;
+        }
         // Listed before it is there, and again after (a sweep that found
         // the database without one meanwhile does not drop it).
         self.register(s).await?;
@@ -902,6 +915,7 @@ impl<E: Env> Automations<E> {
         // A new trigger or action replaces the old one whole.
         let trig = ["table", "on", "filter", "fields", "every", "cron", "alarm"];
         let act = ["function", "path", "webhook"];
+        let given = p.keys().any(|k| trig.contains(&k.as_str()) || k == "trigger");
         if p.keys().any(|k| trig.contains(&k.as_str())) {
             for k in trig {
                 j.as_object_mut().map(|m| m.remove(k));
@@ -915,7 +929,7 @@ impl<E: Env> Automations<E> {
         for (k, v) in p {
             j[k.as_str()] = v.clone();
         }
-        self.define(s, name, &j).await
+        self.define_as(s, name, &j, given).await
     }
 
     /// Delete automation `name`, its schedule and its run log. Its events

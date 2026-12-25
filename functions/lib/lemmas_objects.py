@@ -1,4 +1,4 @@
-# Lab's core/guest/linux/python/cap/lib/lemmas_objects.py (main, e1a7af0), with
+# Lab's core/guest/linux/python/cap/lib/lemmas_objects.py (main, 403b764), with
 # only its link to the objects task changed: the course's /dev/lab/obj.
 """The tenant's own object storage (CAPABI.md, "Object storage").
 

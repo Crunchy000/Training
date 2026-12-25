@@ -185,7 +185,49 @@ pub fn to_query(f: &Value) -> Result<Value, Error> {
 /// A filter, as the store's query on a table whose catalog has `fields`:
 /// a value compared with a `date-time` field is read as the field keeps
 /// it, in UTC (`fields`).
+///
+/// No part of a filter is read two ways. A field's conditions are an
+/// object that names each one (`{"Token": {"=": "abc"}}`: a plain value
+/// there is refused, not read as `=`), and what a condition compares with
+/// is text, a number, true or false (`operand`): never an object, which
+/// in that place would be conditions, nor a list, nor null. So a filter
+/// made with a request's value in it, `{"Token": {"=": value}}`, finds
+/// the records whose Token is that value or is refused, whatever the
+/// request sent; and one made as `{"Token": value}` does not work for
+/// any value, so it is not written. (db/src/injection.rs: every value of
+/// a universe of them, through this.)
 pub fn to_query_of(f: &Value, fields: Option<&Map<String, Value>>) -> Result<Value, Error> {
+    read_filter(f, fields, false)
+}
+
+/// A filter that a definition kept (a rollup's, an automation's), read
+/// as it was when it was given: before a condition had to name what it
+/// compares by, a plain value was `=`, and null and lists were compared.
+/// For what is already stored only: what is given now is `to_query_of`'s.
+pub fn to_query_kept(f: &Value, fields: Option<&Map<String, Value>>) -> Result<Value, Error> {
+    read_filter(f, fields, true)
+}
+
+/// What a condition compares with: text, a number, true or false.
+fn operand(name: &str, op: &str, x: &Value) -> Result<(), Error> {
+    match x {
+        Value::String(_) | Value::Number(_) | Value::Bool(_) => Ok(()),
+        Value::Null => Err(bad(format!("{name} {op} null: null is no value to compare with ({{{name:?}: {{\"empty\": true}}}} finds the records with no {name})"))),
+        Value::Array(_) => Err(bad(format!("{name} {op} a list: {op} compares with text, a number, true or false (in and notIn take a list of them)"))),
+        Value::Object(_) => Err(bad(format!("{name} {op} an object: {op} compares with text, a number, true or false"))),
+    }
+}
+
+/// The refusal of a field's plain value where its conditions go.
+pub(crate) fn unnamed(name: &str, x: &Value) -> Error {
+    let shown = match x {
+        Value::String(_) | Value::Number(_) | Value::Bool(_) => x.to_string(),
+        _ => "...".into(),
+    };
+    bad(format!("a condition names what it compares by: write {{{name:?}: {{\"=\": {shown}}}}} (a plain value is not read as =)"))
+}
+
+fn read_filter(f: &Value, fields: Option<&Map<String, Value>>, kept: bool) -> Result<Value, Error> {
     let Value::Object(m) = f else { return Err(bad("a filter is an object of fields")) };
     let mut all = Vec::new();
     for (k, v) in m {
@@ -195,10 +237,10 @@ pub fn to_query_of(f: &Value, fields: Option<&Map<String, Value>>) -> Result<Val
                 if fs.is_empty() {
                     return Err(bad(format!("{k} takes at least one filter")));
                 }
-                let qs = fs.iter().map(|f| to_query_of(f, fields)).collect::<Result<Vec<_>, _>>()?;
+                let qs = fs.iter().map(|f| read_filter(f, fields, kept)).collect::<Result<Vec<_>, _>>()?;
                 all.push(json!({ if k == "AND" { "$and" } else { "$or" }: qs }));
             }
-            "NOT" => all.push(json!({"$nor": [to_query_of(v, fields)?]})),
+            "NOT" => all.push(json!({"$nor": [read_filter(v, fields, kept)?]})),
             name => {
                 check_field(name)?;
                 // (A table's primary field is its records' ids.)
@@ -207,8 +249,24 @@ pub fn to_query_of(f: &Value, fields: Option<&Map<String, Value>>) -> Result<Val
                 let as_kept = |x: &Value| if utc { crate::fields::utc(x) } else { x.clone() };
                 let conds = match v {
                     Value::Object(c) => {
+                        // (None named: beneath, an object with no
+                        // operator would be a value to be equal to.)
+                        if c.is_empty() && !kept {
+                            return Err(bad(format!("{name} is given no condition: write {{{name:?}: {{\"=\": ...}}}}, or leave {name} out")));
+                        }
                         let mut q = Map::new();
                         for (op, x) in c {
+                            if !kept {
+                                match (op.as_str(), x) {
+                                    ("=" | "!=" | ">" | ">=" | "<" | "<=", x) => operand(name, op, x)?,
+                                    ("in" | "notIn", Value::Array(xs)) => {
+                                        for x in xs {
+                                            operand(name, op, x)?;
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
                             let (mop, val) = match op.as_str() {
                                 "=" => ("$eq", as_kept(x)),
                                 "!=" => ("$ne", as_kept(x)),
@@ -242,7 +300,8 @@ pub fn to_query_of(f: &Value, fields: Option<&Map<String, Value>>) -> Result<Val
                         }
                         Value::Object(q)
                     }
-                    x => json!({"$eq": as_kept(x)}),
+                    x if kept => json!({"$eq": as_kept(x)}),
+                    x => return Err(unnamed(name, x)),
                 };
                 all.push(json!({ path: conds }));
             }
@@ -351,12 +410,12 @@ impl Select {
 }
 
 /// A select's `where`, checked: one field (not AND, OR or NOT), and
-/// conditions an index reads by: `=` (a bare value too), `in`, or a
+/// conditions an index reads by: `=`, `in`, or a
 /// range of at most one lower and one upper bound. The field's name,
 /// and whether it is an equality.
 fn check_where(w: &Value, fields: Option<&Map<String, Value>>) -> Result<(String, bool), Error> {
     let elsewhere = "give the rest in filter";
-    let Value::Object(m) = w else { return Err(bad("where is one field's condition: {\"Status\": \"Done\"} or {\"Points\": {\">\": 3}}")) };
+    let Value::Object(m) = w else { return Err(bad("where is one field's condition: {\"Status\": {\"=\": \"Done\"}} or {\"Points\": {\">\": 3}}")) };
     if m.len() != 1 {
         return Err(bad(format!("where is one field's condition, read through its index: {elsewhere}")));
     }
@@ -390,7 +449,7 @@ fn check_where(w: &Value, fields: Option<&Map<String, Value>>) -> Result<(String
             }
             ops == ["="]
         }
-        _ => true,
+        x => return Err(unnamed(name, x)),
     };
     Ok((name.clone(), eq))
 }
@@ -917,6 +976,8 @@ impl<E: Env> Txn<E> {
                 let mut q = Map::new();
                 for m in merge_on {
                     match given.get(m) {
+                        // (As what a condition compares with: `operand`.)
+                        Some(v) if v.is_object() || v.is_array() => return Err(bad(format!("an upsert matches on text, a number, true or false: {m} is {}", if v.is_array() { "a list" } else { "an object" }))),
                         Some(v) if !v.is_null() => {
                             let v = if fields.as_ref().is_some_and(|f| crate::fields::is_date_time(f, m)) { crate::fields::utc(v) } else { v.clone() };
                             // (By its id, if on the table's primary field.)
@@ -1332,12 +1393,47 @@ mod tests {
 
     #[test]
     fn filters() {
-        let q = to_query(&json!({"Status": "Done", "Points": {">": 3, "<=": 9}})).unwrap();
+        let q = to_query(&json!({"Status": {"=": "Done"}, "Points": {">": 3, "<=": 9}})).unwrap();
         assert_eq!(q, json!({"$and": [{"f.Points": {"$gt": 3, "$lte": 9}}, {"f.Status": {"$eq": "Done"}}]}));
-        assert_eq!(to_query(&json!({"OR": [{"A": 1}, {"B": {"empty": true}}]})).unwrap(), json!({"$or": [{"f.A": {"$eq": 1}}, {"f.B": {"$eq": null}}]}));
+        assert_eq!(to_query(&json!({"OR": [{"A": {"=": 1}}, {"B": {"empty": true}}]})).unwrap(), json!({"$or": [{"f.A": {"$eq": 1}}, {"f.B": {"$eq": null}}]}));
         assert_eq!(to_query(&json!({"NOT": {"A": {"contains": "x"}}})).unwrap(), json!({"$nor": [{"f.A": {"$contains": "x"}}]}));
-        for b in [json!({"a.b": 1}), json!({"$where": 1}), json!({"A": {"~": 1}}), json!({"OR": []}), json!({"A": {"in": 3}})] {
+        for b in [json!({"a.b": {"=": 1}}), json!({"$where": {"=": 1}}), json!({"A": {"~": 1}}), json!({"OR": []}), json!({"A": {"in": 3}})] {
             assert!(to_query(&b).is_err(), "{b}");
         }
+        // No part of it is read two ways: a plain value is not `=`, and
+        // what a condition compares with is text, a number, true or
+        // false (never an object, which there would be conditions, nor a
+        // list, nor null).
+        for b in [
+            json!({"A": 1}),
+            json!({"A": "x"}),
+            json!({"A": true}),
+            json!({"A": null}),
+            json!({"A": [1]}),
+            json!({"NOT": {"A": 1}}),
+            json!({"OR": [{"A": {"=": 1}}, {"B": true}]}),
+            json!({"A": {}}),
+            json!({"NOT": {"A": {}}}),
+            json!({"A": {"=": null}}),
+            json!({"A": {"=": {"!=": ""}}}),
+            json!({"A": {"=": {}}}),
+            json!({"A": {"=": [1]}}),
+            json!({"A": {"!=": {"$ne": 1}}}),
+            json!({"A": {">": {"$gt": 1}}}),
+            json!({"A": {"<=": null}}),
+            json!({"A": {"in": [1, [2]]}}),
+            json!({"A": {"in": [{"=": 1}]}}),
+            json!({"A": {"notIn": [null]}}),
+        ] {
+            assert!(matches!(to_query(&b), Err(Error::Invalid(_))), "{b}");
+        }
+        for (ok, q) in [
+            (json!({"A": {"=": "x", "!=": 2, ">": false}}), json!({"f.A": {"$eq": "x", "$ne": 2, "$gt": false}})),
+            (json!({"A": {"in": [1, "x", true], "notIn": []}}), json!({"f.A": {"$in": [1, "x", true], "$nin": []}})),
+        ] {
+            assert_eq!(to_query(&ok).unwrap(), q);
+        }
+        // A filter that a definition kept is read as it was then.
+        assert_eq!(to_query_kept(&json!({"A": 1, "B": {"=": null}, "NOT": {"C": [1]}}), None).unwrap(), json!({"$and": [{"f.A": {"$eq": 1}}, {"f.B": {"$eq": null}}, {"$nor": [{"f.C": {"$eq": [1]}}]}]}));
     }
 }

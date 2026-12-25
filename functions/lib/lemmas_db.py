@@ -1,4 +1,4 @@
-# Lab's core/guest/linux/python/cap/lib/lemmas_db.py (main, e1a7af0), with
+# Lab's core/guest/linux/python/cap/lib/lemmas_db.py (main, 403b764), with
 # only its link to the db task changed: the course's /dev/lab/db.
 """The function's databases (DOCSTORE.md; CAPABI.md, "Databases"): tables
 of records in the shape of Airtable's API, and singletons.
@@ -260,28 +260,74 @@ def _transaction(calls, db=None):
 
 _WHERE_OPS = ("=", "in", ">", ">=", "<", "<=")
 _FILTER_OPS = ("=", "!=", ">", ">=", "<", "<=", "in", "notIn", "contains", "empty")
-_NONE = object()
 
 
-def _condition(what, ops, field, op, value):
-    """(field, op, value), (field, value) for =, or (field, {op: value, ...}): {field: conditions}."""
+def _field_name(what, field):
+    """A field's name as the store takes one (tables.rs, check_field): not
+    AND, OR or NOT, which a filter reads as combining filters."""
     if not isinstance(field, str) or not field:
         raise TypeError(f"db: {what} takes (field, op, value)")
-    if value is not _NONE:
-        if not isinstance(op, str):
-            raise TypeError(f"db: {what} takes (field, op, value): op is one of {' '.join(ops)}")
-        c = {op: value}
-    elif op is _NONE:
-        raise TypeError(f"db: {what} takes (field, op, value)")
+    if field in ("AND", "OR", "NOT") or field.startswith("$") or "." in field or "\0" in field or len(field.encode("utf-8")) > 255:
+        raise TypeError(f"db: {field!r} is not a field's name (1 to 255 bytes, no '.', not '$' first, not AND, OR or NOT)")
+    return field
+
+
+def _comparable(what, field, op, v):
+    """What a condition compares with: text, a number, True or False.
+    Never a dict (in that place the store would have read conditions),
+    nor a list, nor None: a request that sends one where a str was meant
+    is an error here, before anything is sent, and at the store, which
+    takes no other."""
+    if isinstance(v, (str, bool)) or (isinstance(v, (int, float)) and v == v and v not in (float("inf"), float("-inf"))):
+        return v
+    at = f"db: {what}({field!r}, {op!r}, value)"
+    if v is None:
+        raise TypeError(f"{at}: None is no value to compare with (.filter({field!r}, 'empty', True) finds the records without the field)")
+    if isinstance(v, dict):
+        raise TypeError(f"{at}: {op} compares with text, a number, True or False, and takes no dict as the value")
+    if isinstance(v, (list, tuple)):
+        raise TypeError(f"{at}: {op} compares with text, a number, True or False, and takes no list as the value ('in' and 'notIn' take a list of them)")
+    raise TypeError(f"{at}: {op} compares with text, a number, True or False")
+
+
+def _operand(what, field, op, v):
+    if op in ("in", "notIn"):
+        if not isinstance(v, (list, tuple)):
+            raise TypeError(f"db: {what}({field!r}, {op!r}, list): {op} takes a list of values")
+        return [_comparable(what, field, op, x) for x in v]
+    if op == "contains":
+        if not isinstance(v, str):
+            raise TypeError(f"db: {what}({field!r}, 'contains', text): contains takes text")
+        return v
+    if op == "empty":
+        if not isinstance(v, bool):
+            raise TypeError(f"db: {what}({field!r}, 'empty', True or False)")
+        return v
+    return _comparable(what, field, op, v)
+
+
+def _condition(what, ops, field, args):
+    """(field, op, value), (field, op, value, op, value) for a range, or
+    (field, value) for =: {field: conditions}. A value is only ever a
+    value (`_comparable`): what a request sends cannot be a condition of
+    its own."""
+    field = _field_name(what, field)
+    c = {}
+    if len(args) == 1:
+        c["="] = _comparable(what, field, "=", args[0])
+    elif len(args) in (2, 4):
+        for op, value in zip(args[::2], args[1::2]):
+            if not isinstance(op, str):
+                raise TypeError(f"db: {what} takes (field, op, value): op is one of {' '.join(ops)}")
+            if op not in ops:
+                if what == "where" and op in _FILTER_OPS:
+                    raise TypeError(f"db: where reads through an index, which {op} cannot: give it with .filter({field!r}, {op!r}, ...)")
+                raise TypeError(f"db: {op} is not one of {what}'s conditions ({' '.join(ops)})")
+            if op in c:
+                raise TypeError(f"db: {what} gives {field} two conditions the same way ({op})")
+            c[op] = _operand(what, field, op, value)
     else:
-        c = op if isinstance(op, dict) else {"=": op}
-    if not c:
-        raise TypeError(f"db: {what} gives {field} a condition")
-    for o in c:
-        if o not in ops:
-            if what == "where" and o in _FILTER_OPS:
-                raise TypeError(f"db: where reads through an index, which {o} cannot: give it with .filter({field!r}, {o!r}, ...)")
-            raise TypeError(f"db: {o} is not one of {what}'s conditions ({' '.join(ops)})")
+        raise TypeError(f"db: {what} takes (field, op, value), (field, op, value, op, value) for a range, or (field, value) for =")
     return {field: c}
 
 
@@ -295,17 +341,26 @@ class Query:
         orders = (db.table("Orders")
             .where("Status", "=", "Paid")       # one only, read through Status's index
             .filter("Amount", ">", 100)         # any number, checked on each record
-            .filter({"OR": [{"Notes": {"contains": "urgent"}}, {"Rush": True}]})
+            .filter({"OR": [{"Notes": {"contains": "urgent"}}, {"Rush": {"=": True}}]})
             .order("desc")                      # along where's field (an equality: the records' ids)
             .limit(50)
             .all())
 
     where takes =, in, or a range (>, >=, <, <=; both ends as
-    where("Points", {">=": 3, "<": 9})); filter any condition of a select's
+    where("Points", ">=", 3, "<", 9)); filter any condition of a select's
     filter, or a whole filter ({"OR": [...]}, {"NOT": {...}}). With no where
     the records are in the order they were made (a table with a primary
     field: its order). Sorting by another field, and totals, are the
-    function's, or a rollup's."""
+    function's, or a rollup's.
+
+    A value is only ever a value: where("Token", token) compares with =
+    and takes text, a number, True or False, so a request that sends
+    {"!=": ""} (or null, or a list) where a str was meant is an error,
+    never a condition of its own. A whole filter given to .filter({...}),
+    a select's filter and a when are the function's to build, and there a
+    condition names what it compares by: {"Token": {"=": token}} (the
+    store reads no plain value as =, and takes no object, list or null to
+    compare with)."""
 
     def __init__(self, table, q=None):
         self.table = table
@@ -314,16 +369,16 @@ class Query:
     def _with(self, **change):
         return Query(self.table, {**self._q, **change})
 
-    def where(self, field, op=_NONE, value=_NONE):
+    def where(self, field, *condition):
         if "where" in self._q:
             raise TypeError("db: a query has one where, read through its field's index: give the rest with .filter")
-        return self._with(where=_condition("where", _WHERE_OPS, field, op, value))
+        return self._with(where=_condition("where", _WHERE_OPS, field, condition))
 
-    def filter(self, field, op=_NONE, value=_NONE):
-        if isinstance(field, dict) and op is _NONE:
+    def filter(self, field, *condition):
+        if isinstance(field, dict) and not condition:
             f = field
         else:
-            f = _condition("filter", _FILTER_OPS, field, op, value)
+            f = _condition("filter", _FILTER_OPS, field, condition)
         return self._with(filters=(*self._q["filters"], f))
 
     def order(self, direction="asc"):
@@ -394,6 +449,18 @@ class Query:
         return f"Query({self.table!r}, {self.to_select()!r})"
 
 
+def _record_id(what, record_id):
+    """A record's id, where a call takes one: a str (what a request sent
+    in its place is not turned into one), and not one beginning with _,
+    which no record's does: _fields, _parquet and the like are the
+    table's own routes, and are not reached by an id."""
+    if not isinstance(record_id, str) or not record_id:
+        raise TypeError(f"db: {what} takes a record's id, a str")
+    if record_id[0] == "_":
+        raise TypeError(f"db: {what} takes a record's id, and none begins with _")
+    return record_id
+
+
 class Table:
     """A table of records: create, find, update, replace, upsert, delete,
     select (a page), iterate (every page) and all; and a query (`Query`):
@@ -409,8 +476,9 @@ class Table:
     def create(self, x):
         """create(fields) -> the record; create([fields, ...]) -> records (10 at most)."""
         if isinstance(x, list):
-            recs = [{"fields": r["fields"]} if isinstance(r, dict) and isinstance(r.get("fields"), dict) and len(r) == 1 else {"fields": r} for r in x]
-            return _rest("POST", self.path, {"records": recs})["records"]
+            if not all(isinstance(r, dict) for r in x):
+                raise TypeError("db: create takes a record's fields, or a list of them")
+            return _rest("POST", self.path, {"records": [{"fields": r} for r in x]})["records"]
         if not isinstance(x, dict):
             raise TypeError("db: create takes a record's fields, or a list of them")
         return _rest("POST", self.path, {"fields": x})
@@ -419,17 +487,22 @@ class Table:
         """The record. expand: link fields, whose linked records come with it
         (record["linked"]["Customer"])."""
         q = "?" + "&".join("expand[]=" + _quote(f) for f in expand) if expand else ""
-        return _rest("GET", f"{self.path}/{_quote(record_id)}{q}")
+        return _rest("GET", f"{self.path}/{_quote(_record_id('find', record_id))}{q}")
 
     def _change(self, method, a, b, when=None):
+        # (A list is the many-records form only when it is given alone: a
+        # list where (id, fields) has its id is refused, not taken for
+        # records of the sender's own choosing.)
         if isinstance(a, list):
+            if b is not None or when is not None:
+                raise TypeError("db: update takes (id, fields), where id is a record's id (a str), or a list of {id, fields} alone")
             return _rest(method, self.path, {"records": a})["records"]
-        if not isinstance(a, str) or not isinstance(b, dict):
+        if not isinstance(a, str) or not a or not isinstance(b, dict):
             raise TypeError("db: update takes (id, fields) or [{id, fields}, ...]")
         body = {"fields": b}
         if when is not None:
             body["when"] = when
-        return _rest(method, f"{self.path}/{_quote(a)}", body)
+        return _rest(method, f"{self.path}/{_quote(_record_id('update', a))}", body)
 
     def update(self, a, b=None, when=None):
         """update(id, fields, when=filter) -> the record; update([{"id", "fields", "increment", "when"}, ...]) -> records.
@@ -442,12 +515,12 @@ class Table:
     def increment(self, id, by, when=None):
         """increment(id, {"Field": n, ...}, when=filter) -> the record, with the new values: added in one
         transaction, so none is lost to another's (an empty field counts as 0)."""
-        if not isinstance(id, str) or not isinstance(by, dict) or not all(isinstance(n, (int, float)) and not isinstance(n, bool) for n in by.values()):
+        if not isinstance(id, str) or not id or not isinstance(by, dict) or not all(isinstance(n, (int, float)) and not isinstance(n, bool) for n in by.values()):
             raise TypeError("db: increment takes (id, {field: number, ...})")
         body = {"increment": by}
         if when is not None:
             body["when"] = when
-        return _rest("PATCH", f"{self.path}/{_quote(id)}", body)
+        return _rest("PATCH", f"{self.path}/{_quote(_record_id('increment', id))}", body)
 
     def upsert(self, records, fields_to_merge_on, replace=False):
         """-> {"records", "createdRecords", "updatedRecords"}"""
@@ -459,8 +532,8 @@ class Table:
         "field"}] (links cleared) and "alsoDeleted": [{"table", "id"}] (records deleted with it), as
         each link's onDelete says."""
         if isinstance(x, list):
-            return _rest("DELETE", self.path + "?" + "&".join("records[]=" + _quote(i) for i in x))["records"]
-        return _rest("DELETE", f"{self.path}/{_quote(x)}")
+            return _rest("DELETE", self.path + "?" + "&".join("records[]=" + _quote(_record_id("delete", i)) for i in x))["records"]
+        return _rest("DELETE", f"{self.path}/{_quote(_record_id('delete', x))}")
 
     def upload(self, record_id, field, data, filename, content_type=None):
         """Add a file (bytes, or str as UTF-8; 3 MB at most) to `field` of
@@ -515,7 +588,7 @@ class Table:
         "cascade"} makes the field a link: it holds the id of a record of that table, or a list of
         ids, and a write of an id with no record is refused (LEMMAS_RULE). A delete of a linked
         record is refused (the default), clears the links to it ("unlinked" in the delete's answer),
-        or deletes the linking records too ("alsoDeleted"). select(filter={"Customer": id}) finds
+        or deletes the linking records too ("alsoDeleted"). select(filter={"Customer": {"=": id}}) finds
         the records that link to one, and select(expand=["Customer"]) gives each record's linked
         records with it. lookup={"link": "Customer", "field": "Name"} makes the field a lookup: each
         record keeps the Name of the record its Customer link names (a list of them where the link
@@ -573,13 +646,13 @@ class Table:
     def all(self, **kw):
         return [r for page in self.iterate(**kw) for r in page]
 
-    def where(self, field, op=_NONE, value=_NONE):
+    def where(self, field, *condition):
         """A query (`Query`) whose one condition read through an index is this."""
-        return Query(self).where(field, op, value)
+        return Query(self).where(field, *condition)
 
-    def filter(self, field, op=_NONE, value=_NONE):
+    def filter(self, field, *condition):
         """A query (`Query`) with this condition checked on each record."""
-        return Query(self).filter(field, op, value)
+        return Query(self).filter(field, *condition)
 
     def order(self, direction="asc"):
         return Query(self).order(direction)
@@ -605,7 +678,7 @@ class Rollup:
 
         sales = db.rollup("Sales")
         sales.define({"from": "Orders", "by": ["Customer", {"month": "Date"}], "sum": ["Amount"]})
-        sales.totals(filter={"Customer": "ada"})
+        sales.totals(filter={"Customer": {"=": "ada"}})
         # [{"by": {"Customer": "ada", "Date": "2026-12"}, "count": 3, "sum": {"Amount": 120}}, ...]
         sales.totals(sort=[{"field": "sum.Amount", "direction": "desc"}], max_records=10)
         db.rollup("Seen").define({"from": "Orders", "by": ["Customer"], "min": ["Date"], "max": ["Date"], "distinct": ["Product"]})
@@ -784,7 +857,7 @@ def room(name):
 # have the database on its line.
 #
 #     db.automations().set("welcome", {"table": "Users", "on": "created", "function": "mailer"})
-#     db.automations().set("done", {"table": "Tasks", "on": "matches", "filter": {"Status": "Done"}, "function": "notify"})
+#     db.automations().set("done", {"table": "Tasks", "on": "matches", "filter": {"Status": {"=": "Done"}}, "function": "notify"})
 #     db.automations().set("nightly", {"cron": "0 2 * * *", "function": "report"})   # UTC
 #     db.automations().update("done", {"enabled": False})
 #     db.automations().get("done")      # with its latest runs

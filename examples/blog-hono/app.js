@@ -55,7 +55,7 @@ app.get("/posts/:slug", async (c) => {
   if (!post || !post.fields.Published) return c.html(page("Not found", html`<p>No post here. <a href="/">All posts</a></p>`), 404);
   // Atomic: two readers at once are both counted.
   const seen = await c.env.TABLES.Posts.increment(post.id, { Views: 1 });
-  const comments = await c.env.TABLES.Comments.select({ filter: { Post: post.fields.Slug } }).all();
+  const comments = await c.env.TABLES.Comments.where("Post", "=", post.fields.Slug).all();
   return c.html(page(post.fields.Title, html`
     <p class="meta">${day(post.fields.PublishedAt)} · ${seen.fields.Views} views ${tags(post)}</p>
     ${paragraphs(post.fields.Body)}
@@ -129,7 +129,7 @@ app.post("/admin/posts/:slug/:action{publish|unpublish|delete}", async (c) => {
   if (action === "delete") {
     // The post and its comments, all or nothing: one transaction of
     // deletes, 10 records a call.
-    const comments = await c.env.TABLES.Comments.select({ filter: { Post: post.fields.Slug }, fields: [] }).all();
+    const comments = await c.env.TABLES.Comments.where("Post", "=", post.fields.Slug).fields().all();
     const calls = [{ table: "Posts", delete: [post.id] }];
     for (let i = 0; i < comments.length; i += 10) calls.push({ table: "Comments", delete: comments.slice(i, i + 10).map((m) => m.id) });
     await c.env.DB.transaction(calls);
@@ -164,13 +164,13 @@ export default app;
 // ---- helpers ------------------------------------------------------------------
 
 async function published(env, tag) {
-  const filter = { Published: true, ...(tag ? { Tags: { contains: tag } } : {}) };
+  const filter = { Published: { "=": true }, ...(tag ? { Tags: { contains: tag } } : {}) };
   return env.TABLES.Posts.select({ filter, sort: [{ field: "PublishedAt", direction: "desc" }] }).all();
 }
 
 async function bySlug(env, slug) {
   if (!SLUG.test(slug)) return undefined;
-  const [post] = await env.TABLES.Posts.select({ filter: { Slug: slug }, maxRecords: 1 }).firstPage();
+  const post = await env.TABLES.Posts.where("Slug", "=", slug).first();
   return post;
 }
 

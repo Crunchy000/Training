@@ -30,7 +30,7 @@
       "url": "http://admin:lab@tables.lab.test/t/Books?sort=Year&dir=desc"
     },
     {
-      "url": "http://admin:lab@tables.lab.test/t/Books?filter=%7B%22Author%22%3A%20%22Ursula%20K.%20Le%20Guin%22%2C%20%22Year%22%3A%20%7B%22%3E%22%3A%201968%7D%7D"
+      "url": "http://admin:lab@tables.lab.test/t/Books?filter=%7B%22Author%22%3A%20%7B%22%3D%22%3A%20%22Ursula%20K.%20Le%20Guin%22%7D%2C%20%22Year%22%3A%20%7B%22%3E%22%3A%201968%7D%7D"
     },
     {
       "url": "http://admin:lab@tables.lab.test/t/Books?filter=nope"

@@ -79,7 +79,7 @@ def post(slug):
         abort(404)
     # Atomic: two readers at once are both counted.
     seen = env.TABLES.Posts.increment(p["id"], {"Views": 1})
-    comments = env.TABLES.Comments.all(filter={"Post": slug})
+    comments = env.TABLES.Comments.where("Post", "=", slug).all()
     return render_template("post.html", post=p, views=seen["fields"]["Views"], comments=comments)
 
 
@@ -141,7 +141,7 @@ def change(slug, action):
     if action == "delete":
         # The post and its comments, all or nothing: one transaction of
         # deletes, 10 records a call.
-        ids = [c["id"] for c in env.TABLES.Comments.all(filter={"Post": slug}, fields=[])]
+        ids = [c["id"] for c in env.TABLES.Comments.where("Post", "=", slug).fields().all()]
         calls = [{"table": "Posts", "delete": [p["id"]]}]
         calls += [{"table": "Comments", "delete": ids[i:i + 10]} for i in range(0, len(ids), 10)]
         env.DB.transaction(calls)
@@ -175,7 +175,7 @@ def not_found(e):
 
 
 def published(tag=None):
-    filter = {"Published": True}
+    filter = {"Published": {"=": True}}
     if tag:
         filter["Tags"] = {"contains": tag}
     return env.TABLES.Posts.all(filter=filter, sort=[{"field": "PublishedAt", "direction": "desc"}])
@@ -184,7 +184,7 @@ def published(tag=None):
 def by_slug(slug):
     if not SLUG.fullmatch(slug):
         return None
-    found = env.TABLES.Posts.all(filter={"Slug": slug}, max_records=1)
+    found = env.TABLES.Posts.where("Slug", "=", slug).limit(1).all()
     return found[0] if found else None
 
 

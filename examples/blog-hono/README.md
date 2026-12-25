@@ -111,7 +111,7 @@ the published ones, newest first, and a tag page adds a filter on the
 array:
 
 ```js
-const filter = { Published: true, ...(tag ? { Tags: { contains: tag } } : {}) };
+const filter = { Published: { "=": true }, ...(tag ? { Tags: { contains: tag } } : {}) };
 env.TABLES.Posts.select({ filter, sort: [{ field: "PublishedAt", direction: "desc" }] }).all();
 ```
 
@@ -199,7 +199,7 @@ this handles a post with up to 990 comments in one all-or-nothing step.
 ## Exercises
 
 1. Edit a post: a form on `/admin/posts/SLUG/edit` that updates its
-   title, body and tags. Use `update(id, fields, {when: {Slug: slug}})`,
+   title, body and tags. Use `update(id, fields, {when: {Slug: {"=": slug}}})`,
    so that an edit can't land on a post that was deleted and remade
    meanwhile.
 2. Moderate comments: new comments get `Approved: false` and only show

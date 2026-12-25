@@ -8,7 +8,7 @@
 //! ```text
 //! {"from": "Orders", "by": ["Customer", {"month": "Date"}],
 //!  "sum": ["Amount"], "average": ["Amount"], "filled": ["Paid"],
-//!  "filter": {"Status": "paid"}}
+//!  "filter": {"Status": {"=": "paid"}}}
 //! ```
 //!
 //! For each group of `from`'s records (those with the same values of the
@@ -236,7 +236,9 @@ impl Def {
         }
         let filter = v.get("filter").filter(|f| !f.is_null()).cloned();
         if let Some(f) = &filter {
-            crate::query::parse_filter(&crate::tables::to_query(f)?)?;
+            // (As it was kept, for one that is: `define` reads what is
+            // given now as a filter is read now.)
+            crate::query::parse_filter(&crate::tables::to_query_kept(f, None)?)?;
         }
         Ok(Def {
             name: name.to_string(),
@@ -297,7 +299,7 @@ impl Def {
 
     fn filter(&self, fields: Option<&Map<String, Value>>) -> Result<Option<Filter>, Error> {
         match &self.filter {
-            Some(f) => Ok(Some(crate::query::parse_filter(&crate::tables::to_query_of(f, fields)?)?)),
+            Some(f) => Ok(Some(crate::query::parse_filter(&crate::tables::to_query_kept(f, fields)?)?)),
             None => Ok(None),
         }
     }
@@ -727,6 +729,9 @@ async fn build_batch<E: Env>(t: &mut Txn<E>, s: &Space, def: &Def) -> Result<boo
 /// background, and the answer says `"building": true`.
 pub async fn define<E: Env>(t: &mut Txn<E>, name: &str, body: &Value) -> Result<Value, Error> {
     let mut def = Def::parse(name, body)?;
+    if let Some(f) = &def.filter {
+        crate::tables::to_query(f)?;
+    }
     let s = t.sp()?.clone();
     resume(t, &s).await?;
     if let Some(old) = def_of(t, &s, name).await? {
@@ -981,7 +986,7 @@ pub async fn select<E: Env>(t: &mut Txn<E>, name: &str, sel: &Value) -> Result<V
             check_filter(&def, f)?;
             // The groups its first fields' values name: one range of keys.
             for (name, _) in &def.by {
-                match f.get(name) {
+                match f.get(name).and_then(Value::as_object).filter(|c| c.len() == 1).and_then(|c| c.get("=")) {
                     Some(v @ (Value::String(_) | Value::Number(_) | Value::Bool(_))) => lead.push(v.clone()),
                     _ => break,
                 }
@@ -1383,8 +1388,8 @@ mod tests {
 
     #[test]
     fn definitions() {
-        let d = Def::parse("ByMonth", &json!({"from": "Orders", "by": ["Customer", {"month": "Date"}], "sum": ["Amount", "Amount"], "average": ["Amount"], "filled": ["Paid"], "count": true, "filter": {"Status": "paid"}})).unwrap();
-        assert_eq!(d.json(), json!({"name": "ByMonth", "from": "Orders", "by": ["Customer", {"month": "Date"}], "sum": ["Amount"], "average": ["Amount"], "filled": ["Paid"], "filter": {"Status": "paid"}}));
+        let d = Def::parse("ByMonth", &json!({"from": "Orders", "by": ["Customer", {"month": "Date"}], "sum": ["Amount", "Amount"], "average": ["Amount"], "filled": ["Paid"], "count": true, "filter": {"Status": {"=": "paid"}}})).unwrap();
+        assert_eq!(d.json(), json!({"name": "ByMonth", "from": "Orders", "by": ["Customer", {"month": "Date"}], "sum": ["Amount"], "average": ["Amount"], "filled": ["Paid"], "filter": {"Status": {"=": "paid"}}}));
         assert_eq!(Def::of_stored("ByMonth", &d.stored()).unwrap(), d);
         assert_eq!(Def::parse("All", &json!({"from": "Orders"})).unwrap().json(), json!({"name": "All", "from": "Orders"}));
         for (body, what) in [
@@ -1459,7 +1464,10 @@ mod tests {
         assert_eq!(json!(change[&value_key(&s, LOW, 0, &by, 0, &json!("2026-12-25"))].1), json!({"n": -1}));
         assert_eq!(json!(change[&value_key(&s, HIGH, 0, &by, 0, &json!("2026-12-26"))].1), json!({"n": 1}));
         assert!(less(a.clone(), a.clone()).is_empty());
-        assert!(d.parts(&s, &doc("2026-12-25", json!(7), json!("gift")), Def::parse("R", &json!({"from": "T", "filter": {"Amount": 8}})).unwrap().filter(None).unwrap().as_ref()).is_empty());
+        // (A definition kept from before a condition had to name what it
+        // compares by is read as it was then: `tables::to_query_kept`.)
+        let kept_as_it_was = json!({"Amount": 8});
+        assert!(d.parts(&s, &doc("2026-12-25", json!(7), json!("gift")), Def::parse("R", &json!({"from": "T", "filter": kept_as_it_was})).unwrap().filter(None).unwrap().as_ref()).is_empty());
         // Lowest first, and highest first: numbers before text, as a sort.
         let order = [json!(-3), json!(2), json!(2.5), json!(10), json!("2026-01-09"), json!("2026-01-10"), json!("b")];
         for w in order.windows(2) {

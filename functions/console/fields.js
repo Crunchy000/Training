@@ -356,6 +356,15 @@ export function parseCSV(text, sep) {
 const quote = (c) => (/[",\r\n]/.test(c) || /^\s|\s$/.test(c) ? `"${c.replace(/"/g, '""')}"` : c);
 export const toCSV = (rows) => rows.map((r) => r.map((c) => quote(String(c))).join(",")).join("\r\n") + "\r\n";
 
+/// A cell of text for a CSV that a spreadsheet will open: one that begins
+/// as a formula does (=, +, -, @, a tab or a line's end) gets a ' before
+/// it, so it opens as the text it is. What a form's visitor typed into a
+/// record (=HYPERLINK(...), =cmd|...) is then never run on the desk of
+/// whoever opens the export. For text only: a number's minus is a
+/// number's. `csvTextBack` takes that ' off again (an export read back).
+export const csvText = (s) => (/^'*[=+\-@\t\r]/.test(s) ? `'${s}` : s);
+export const csvTextBack = (s) => (/^'+[=+\-@\t\r]/.test(s) ? s.slice(1) : s);
+
 /// A CSV column's kind from its text.
 export function inferText(cells) {
   const vs = cells.map((c) => c.trim()).filter(Boolean);

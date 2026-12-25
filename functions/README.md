@@ -54,8 +54,8 @@ The **example apps** (`../examples/`) are no longer on the page: they are
 read on GitHub, each with a walkthrough. `test.mjs` still runs them on
 the simulated platform, from `../examples/examples.js`.
 
-Tables, singletons and automations follow Lab main (e1a7af0, after PR
-503) (`core/DOCSTORE.md`, "The API", "Field rules", "Links", "Formula
+Tables, singletons and automations follow Lab main (403b764, after PR
+510) (`core/DOCSTORE.md`, "The API", "Field rules", "Links", "Formula
 fields", "Rollups", "Attachments", "Singletons" and "Automations"): each
 call is a REST request on the db link (`/v0/BASE/TABLE[/RECORD]`,
 `/v0/BASE/batch`, `/attachments/BASE/ID`, `/singleton/BASE/KIND/NAME`,
@@ -63,7 +63,7 @@ call is a REST request on the db link (`/v0/BASE/TABLE[/RECORD]`,
 own `rest.rs` and `autos.rs` and run on Lab's native document store
 (`docstore/`, below), as on Lab. `lib/prelude.js` (its database part),
 `lib/lemmas_db.py`, `lib/lemmas_objects.py` and `lib/wasi_http.py` are
-Lab's (main e1a7af0), with only their transport changed. As on Lab
+Lab's (main 403b764), with only their transport changed. As on Lab
 since its PR 428, the names a function sees are Lemmas's: `lemmas_db`,
 `lemmas_objects`, error codes `LEMMAS_*`, headers `X-Lemmas-*` and the
 `lemmas` tool.

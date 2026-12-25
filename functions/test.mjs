@@ -119,16 +119,16 @@ for (const lang of ["python", "javascript"]) {
       const amounts = (rs) => rs.map((x) => x.fields.Amount);
       const out = {
         paid: amounts(await t.where("Status", "=", "Paid").filter("Amount", ">", 10).order("desc").limit(3).all()),
-        range: amounts(await t.where("Amount", { ">=": 30, "<": 70 }).order("desc").all()),
+        range: amounts(await t.where("Amount", ">=", 30, "<", 70).order("desc").all()),
         some: amounts(await t.where("Amount", "in", [50, 0, 20]).all()),
-        either: amounts(await t.filter({ OR: [{ Amount: 10 }, { Amount: 90 }] }).all()),
+        either: amounts(await t.filter({ OR: [{ Amount: { "=": 10 } }, { Amount: { "=": 90 } }] }).all()),
         newest: (await t.order("desc").first()).fields.Amount,
       };
       try { t.where("Status", "!=", "Paid"); } catch (e) { out.notIndexed = e instanceof TypeError; }
-      try { await t.select({ where: { Amount: 1 }, sort: [{ field: "Amount" }] }).all(); } catch (e) { out.withSort = e.code; }
+      try { await t.select({ where: { Amount: { "=": 1 } }, sort: [{ field: "Amount" }] }).all(); } catch (e) { out.withSort = e.code; }
       return Response.json(out);
     } };`;
-    const py = `import lemmas_db\ndef handle(request):\n    t = lemmas_db.database("qb").table("Orders")\n    a = lambda rs: [x["fields"]["Amount"] for x in rs]\n    out = {"paid": a(t.where("Status", "=", "Paid").filter("Amount", ">", 10).order("desc").limit(3).all()), "range": a(t.where("Amount", {">=": 30, "<": 70}).order("desc").all()), "some": a(t.where("Amount", "in", [50, 0, 20]).all()), "either": a(t.filter({"OR": [{"Amount": 10}, {"Amount": 90}]}).all()), "newest": t.order("desc").first()["fields"]["Amount"]}\n    try:\n        t.where("Status", "!=", "Paid")\n    except TypeError:\n        out["notIndexed"] = True\n    try:\n        lemmas_db.database("qb").transaction([{"table": "Orders", "select": {"where": {"Amount": 1}, "sort": [{"field": "Amount"}]}}])\n    except lemmas_db.DbError as e:\n        out["withSort"] = e.code\n    return out\n`;
+    const py = `import lemmas_db\ndef handle(request):\n    t = lemmas_db.database("qb").table("Orders")\n    a = lambda rs: [x["fields"]["Amount"] for x in rs]\n    out = {"paid": a(t.where("Status", "=", "Paid").filter("Amount", ">", 10).order("desc").limit(3).all()), "range": a(t.where("Amount", ">=", 30, "<", 70).order("desc").all()), "some": a(t.where("Amount", "in", [50, 0, 20]).all()), "either": a(t.filter({"OR": [{"Amount": {"=": 10}}, {"Amount": {"=": 90}}]}).all()), "newest": t.order("desc").first()["fields"]["Amount"]}\n    try:\n        t.where("Status", "!=", "Paid")\n    except TypeError:\n        out["notIndexed"] = True\n    try:\n        lemmas_db.database("qb").transaction([{"table": "Orders", "select": {"where": {"Amount": {"=": 1}}, "sort": [{"field": "Amount"}]}}])\n    except lemmas_db.DbError as e:\n        out["withSort"] = e.code\n    return out\n`;
     p.deploy("builder", [
       { name: "qj", lang: "javascript", databases: ["qb"], files: { "app.js": js } },
       { name: "qp", lang: "python", databases: ["qb"], files: { "app.py": py } },

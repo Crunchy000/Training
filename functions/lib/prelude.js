@@ -428,7 +428,7 @@ const OBJECTS = Object.freeze({
   },
 });
 
-// ---- DB: the function's databases (Lab's jsrt prelude, main e1a7af0,
+// ---- DB: the function's databases (Lab's jsrt prelude, main 403b764,
 // its transport the page's: /dev/lab/db): tables of records in the shape
 // of Airtable's API, rollups, attachments, singletons and automations,
 // each call one REST request on the db link, which the page's db task
@@ -492,7 +492,7 @@ const DATABASES = new Proxy(Object.freeze(Object.create(null)), {
 //   const r = await tasks.create({ Name: "ship", Points: 3 });
 //   await tasks.update(r.id, { Points: 5 });
 //   await tasks.increment(r.id, { Views: 1 });                               // atomic: none lost
-//   await tasks.update(r.id, { Status: "taken" }, { when: { Status: "open" } }); // else DbError LEMMAS_CONDITION
+//   await tasks.update(r.id, { Status: "taken" }, { when: { Status: { "=": "open" } } }); // else DbError LEMMAS_CONDITION
 //   await tasks.find(r.id);
 //   await tasks.where("Status", "=", "open").filter("Points", ">", 2).order("desc").limit(20).all();  // below
 //   await tasks.select({ filter: { Points: { ">": 2 } }, sort: [{ field: "Points", direction: "desc" }] }).all();
@@ -570,40 +570,88 @@ class Query {
 //   await env.DB.table("Orders")
 //     .where("Status", "=", "Paid")          // one only, read through Status's index
 //     .filter("Amount", ">", 100)            // any number, checked on each record
-//     .filter({ OR: [{ Notes: { contains: "urgent" } }, { Rush: true }] })
+//     .filter({ OR: [{ Notes: { contains: "urgent" } }, { Rush: { "=": true } }] })
 //     .order("desc")                         // along where's field (an equality: the records' ids)
 //     .limit(50)
 //     .all();
 //
 // where takes =, in, or a range (>, >=, <, <=; both ends as
-// where("Points", { ">=": 3, "<": 9 })); filter any condition of a
+// where("Points", ">=", 3, "<", 9)); filter any condition of a
 // select's filter, or a whole filter ({OR: [...]}, {NOT: {...}}). With
 // no where the records are in the order they were made (a table with
 // a primary field: its order). Sorting by another field, and totals,
 // are the function's, or a rollup's.
+//
+// A value is only ever a value: where("Token", token) compares with =
+// and takes text, a number, true or false, so a request that sends
+// {"!=": ""} (or null, or a list) where a string was meant is an
+// error, never a condition of its own. A whole filter given to
+// .filter({...}), a select's filter and a when are the function's to
+// build, and there a condition names what it compares by:
+// {Token: {"=": token}} (the store reads no plain value as =, and
+// takes no object, list or null to compare with).
 const WHERE_OPS = ["=", "in", ">", ">=", "<", "<="];
 const FILTER_OPS = ["=", "!=", ">", ">=", "<", "<=", "in", "notIn", "contains", "empty"];
-// (field, op, value), (field, value) for =, or (field, {op: value, ...}): {field: conditions}.
+// A field's name as the store takes one (tables.rs, check_field): not
+// AND, OR or NOT, which a filter reads as combining filters.
+const fieldName = (what, f) => {
+  if (typeof f !== "string" || f.length === 0) throw new TypeError(`db: ${what} takes (field, op, value)`);
+  if (f === "AND" || f === "OR" || f === "NOT" || f[0] === "$" || f.includes(".") || f.includes("\0") || new TextEncoder().encode(f).length > 255)
+    throw new TypeError(`db: ${JSON.stringify(f)} is not a field's name (1 to 255 bytes, no '.', not '$' first, not AND, OR or NOT)`);
+  return f;
+};
+// What a condition compares with: text, a number, true or false (a
+// Date as its ISO text). Never an object (in that place the store
+// would have read conditions), nor a list, nor null: a request that
+// sends one where a string was meant is an error here, before
+// anything is sent, and at the store, which takes no other.
+function comparable(what, field, op, v) {
+  if (v instanceof Date && !Number.isNaN(v.getTime())) return v.toISOString();
+  if (typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v))) return v;
+  const at = `db: ${what}(${JSON.stringify(field)}, ${JSON.stringify(op)}, value)`;
+  if (v === undefined) throw new TypeError(`${at}: the value is undefined`);
+  if (v === null) throw new TypeError(`${at}: null is no value to compare with (.filter(${JSON.stringify(field)}, "empty", true) finds the records without the field)`);
+  if (Array.isArray(v)) throw new TypeError(`${at}: ${op} compares with text, a number, true or false, and takes no list as the value ("in" and "notIn" take a list of them)`);
+  if (typeof v === "object") throw new TypeError(`${at}: ${op} compares with text, a number, true or false, and takes no object as the value`);
+  throw new TypeError(`${at}: ${op} compares with text, a number, true or false`);
+}
+function operand(what, field, op, v) {
+  if (op === "in" || op === "notIn") {
+    if (!Array.isArray(v)) throw new TypeError(`db: ${what}(${JSON.stringify(field)}, ${JSON.stringify(op)}, list): ${op} takes a list of values`);
+    return v.map((x) => comparable(what, field, op, x));
+  }
+  if (op === "contains") {
+    if (typeof v !== "string") throw new TypeError(`db: ${what}(${JSON.stringify(field)}, "contains", text): contains takes text`);
+    return v;
+  }
+  if (op === "empty") {
+    if (typeof v !== "boolean") throw new TypeError(`db: ${what}(${JSON.stringify(field)}, "empty", true or false)`);
+    return v;
+  }
+  return comparable(what, field, op, v);
+}
+// (field, op, value), (field, op, value, op, value) for a range, or
+// (field, value) for =: {field: conditions}.
 function condition(what, ops, args) {
-  const [field, a, b] = args;
-  if (typeof field !== "string" || field.length === 0) throw new TypeError(`db: ${what} takes (field, op, value)`);
-  let c;
-  if (args.length >= 3) {
-    if (typeof a !== "string") throw new TypeError(`db: ${what} takes (field, op, value): op is one of ${ops.join(" ")}`);
-    c = { [a]: b };
-  } else if (args.length === 2) {
-    c = isFields(a) ? a : { "=": a };
-  } else {
-    throw new TypeError(`db: ${what} takes (field, op, value)`);
-  }
-  for (const op of Object.keys(c)) {
-    if (!ops.includes(op)) {
-      throw new TypeError(what === "where" && FILTER_OPS.includes(op)
-        ? `db: where reads through an index, which ${op} cannot: give it with .filter(${JSON.stringify(field)}, ${JSON.stringify(op)}, ...)`
-        : `db: ${op} is not one of ${what}'s conditions (${ops.join(" ")})`);
+  const field = fieldName(what, args[0]);
+  const c = {};
+  if (args.length === 2) {
+    c["="] = comparable(what, field, "=", args[1]);
+  } else if (args.length === 3 || args.length === 5) {
+    for (let i = 1; i < args.length; i += 2) {
+      const op = args[i];
+      if (typeof op !== "string") throw new TypeError(`db: ${what} takes (field, op, value): op is one of ${ops.join(" ")}`);
+      if (!ops.includes(op)) {
+        throw new TypeError(what === "where" && FILTER_OPS.includes(op)
+          ? `db: where reads through an index, which ${op} cannot: give it with .filter(${JSON.stringify(field)}, ${JSON.stringify(op)}, ...)`
+          : `db: ${op} is not one of ${what}'s conditions (${ops.join(" ")})`);
+      }
+      if (Object.prototype.hasOwnProperty.call(c, op)) throw new TypeError(`db: ${what} gives ${field} two conditions the same way (${op})`);
+      c[op] = operand(what, field, op, args[i + 1]);
     }
+  } else {
+    throw new TypeError(`db: ${what} takes (field, op, value), (field, op, value, op, value) for a range, or (field, value) for =`);
   }
-  if (Object.keys(c).length === 0) throw new TypeError(`db: ${what} gives ${field} a condition`);
   return { [field]: c };
 }
 class TableQuery {
@@ -654,6 +702,15 @@ class TableQuery {
   async first() { return (await this.limit(1).firstPage())[0] ?? null; }
   [Symbol.asyncIterator]() { return this.select()[Symbol.asyncIterator](); }
 }
+// A record's id, where a call takes one: a string (what a request
+// sent in its place is not turned into one), and not one beginning
+// with _, which no record's does: _fields, _parquet and the like are
+// the table's own routes, and are not reached by an id.
+const recordId = (what, id) => {
+  if (typeof id !== "string" || id.length === 0) throw new TypeError(`db: ${what} takes a record's id, a string`);
+  if (id[0] === "_") throw new TypeError(`db: ${what} takes a record's id, and none begins with _`);
+  return id;
+};
 class Table {
   constructor(db, name) {
     if (typeof name !== "string" || name.length === 0 || name.length > 64 || name.includes("\0")) throw new TypeError("db: a table's name is 1 to 64 bytes");
@@ -661,9 +718,12 @@ class Table {
     this.name = name;
     this.path = `${basePath(db)}/${encodeURIComponent(name)}`;
   }
-  // create(fields) -> the record; create([fields or {fields}, ...]) -> records (10 at most)
+  // create(fields) -> the record; create([fields, ...]) -> records (10 at most)
   async create(x) {
-    if (Array.isArray(x)) return (await rest("POST", this.path, { records: x.map((r) => (isFields(r) && isFields(r.fields) ? { fields: r.fields } : { fields: r })) })).records;
+    if (Array.isArray(x)) {
+      if (!x.every(isFields)) throw new TypeError("db: create takes a record's fields, or a list of them");
+      return (await rest("POST", this.path, { records: x.map((r) => ({ fields: r })) })).records;
+    }
     if (!isFields(x)) throw new TypeError("db: create takes a record's fields, or a list of them");
     return rest("POST", this.path, { fields: x });
   }
@@ -671,21 +731,28 @@ class Table {
   // records its link fields name alongside (record.linked.Customer)
   async find(id, { expand } = {}) {
     const q = Array.isArray(expand) && expand.length ? `?${expand.map((f) => `expand[]=${encodeURIComponent(f)}`).join("&")}` : "";
-    return rest("GET", `${this.path}/${encodeURIComponent(id)}${q}`);
+    return rest("GET", `${this.path}/${encodeURIComponent(recordId("find", id))}${q}`);
   }
   // update(id, fields, {when}) -> the record; update([{id, fields, increment, when}, ...]) -> records
   async update(a, b, o) { return this.change("PATCH", a, b, o); }
   async replace(a, b, o) { return this.change("PUT", a, b, o); }
-  async change(m, a, b, { when } = {}) {
-    if (Array.isArray(a)) return (await rest(m, this.path, { records: a })).records;
-    if (typeof a !== "string" || !isFields(b)) throw new TypeError("db: update takes (id, fields) or [{id, fields}, ...]");
-    return rest(m, `${this.path}/${encodeURIComponent(a)}`, when === undefined ? { fields: b } : { fields: b, when });
+  async change(m, a, b, o) {
+    const { when } = o || {};
+    // (A list is the many-records form only when it is given alone: a
+    // list where (id, fields) has its id is refused, not taken for
+    // records of the sender's own choosing.)
+    if (Array.isArray(a)) {
+      if (b !== undefined || o !== undefined) throw new TypeError("db: update takes (id, fields), where id is a record's id (a string), or a list of {id, fields} alone");
+      return (await rest(m, this.path, { records: a })).records;
+    }
+    if (typeof a !== "string" || a.length === 0 || !isFields(b)) throw new TypeError("db: update takes (id, fields) or [{id, fields}, ...]");
+    return rest(m, `${this.path}/${encodeURIComponent(recordId("update", a))}`, when === undefined ? { fields: b } : { fields: b, when });
   }
   // increment(id, {Field: n, ...}, {when}) -> the record, with the new
   // values: added in one transaction, so none is lost to another's
   async increment(id, by, { when } = {}) {
-    if (typeof id !== "string" || !isFields(by) || !Object.values(by).every((n) => typeof n === "number")) throw new TypeError("db: increment takes (id, {Field: number, ...})");
-    return rest("PATCH", `${this.path}/${encodeURIComponent(id)}`, when === undefined ? { increment: by } : { increment: by, when });
+    if (typeof id !== "string" || id.length === 0 || !isFields(by) || !Object.values(by).every((n) => typeof n === "number")) throw new TypeError("db: increment takes (id, {Field: number, ...})");
+    return rest("PATCH", `${this.path}/${encodeURIComponent(recordId("increment", id))}`, when === undefined ? { increment: by } : { increment: by, when });
   }
   // upsert([{fields}, ...], {fieldsToMergeOn}) -> {records, createdRecords, updatedRecords}
   async upsert(records, { fieldsToMergeOn, replace = false } = {}) {
@@ -698,8 +765,8 @@ class Table {
   // cleared) and alsoDeleted: [{table, id}] (records deleted with it),
   // as each link's onDelete says.
   async destroy(x) {
-    if (Array.isArray(x)) return (await rest("DELETE", `${this.path}?${x.map((i) => `records[]=${encodeURIComponent(i)}`).join("&")}`)).records;
-    return rest("DELETE", `${this.path}/${encodeURIComponent(x)}`);
+    if (Array.isArray(x)) return (await rest("DELETE", `${this.path}?${x.map((i) => `records[]=${encodeURIComponent(recordId("destroy", i))}`).join("&")}`)).records;
+    return rest("DELETE", `${this.path}/${encodeURIComponent(recordId("destroy", x))}`);
   }
   select(opts = {}) { return new Query(this, opts); }
   // A query (TableQuery, above): where, filter, order, limit.
@@ -734,7 +801,7 @@ class Table {
   // or a list of ids, and a write of an id with no record is refused
   // (LEMMAS_RULE). A delete of a linked record is refused (the
   // default), clears the links to it, or deletes the linking records
-  // too. select({filter: {Customer: id}}) finds the records that link
+  // too. select({filter: {Customer: {"=": id}}}) finds the records that link
   // to one, and select({expand: ["Customer"]}) gives each record's
   // linked records with it (record.linked.Customer).
   // lookup: {link: "Customer", field: "Name"} makes the field a lookup:
@@ -822,7 +889,7 @@ async function transaction(db, calls) {
 //
 //   const sales = env.DB.rollup("Sales");
 //   await sales.define({ from: "Orders", by: ["Customer", { month: "Date" }], sum: ["Amount"] });  // once; the same again changes nothing
-//   await sales.totals({ filter: { Customer: "ada" } });
+//   await sales.totals({ filter: { Customer: { "=": "ada" } } });
 //     // -> [{ by: { Customer: "ada", Date: "2026-12" }, count: 3, sum: { Amount: 120 } }, ...]
 //   await sales.totals({ sort: [{ field: "sum.Amount", direction: "desc" }], maxRecords: 10 });    // the top ten
 //   await env.DB.rollup("Seen").define({ from: "Orders", by: ["Customer"], min: ["Date"], max: ["Date"], distinct: ["Product"] });
@@ -908,7 +975,7 @@ const SINGLETONS = singletons(undefined);
 // env.DATABASES.shop.automations.
 //
 //   await env.AUTOMATIONS.set("welcome", { table: "Users", on: "created", function: "mailer" });
-//   await env.AUTOMATIONS.set("done", { table: "Tasks", on: "matches", filter: { Status: "Done" }, function: "notify" });
+//   await env.AUTOMATIONS.set("done", { table: "Tasks", on: "matches", filter: { Status: { "=": "Done" } }, function: "notify" });
 //   await env.AUTOMATIONS.set("nightly", { cron: "0 2 * * *", function: "report" });   // UTC
 //   await env.AUTOMATIONS.set("tick", { every: "15m", function: "poll" });
 //   await env.AUTOMATIONS.update("done", { enabled: false });

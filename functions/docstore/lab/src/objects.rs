@@ -461,6 +461,8 @@ pub mod kinds {
                 s.value = json!({});
             }
             if let Some(w) = &when {
+                // (What a request sent into it is a value, or refused.)
+                crate::query::check_named(w)?;
                 let f = crate::query::parse_filter(w)?;
                 if !crate::query::matches(&f, &s.value) {
                     return Ok(json!({ "applied": false, "state": s.value }));
