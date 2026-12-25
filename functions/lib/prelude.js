@@ -529,6 +529,96 @@ class Query {
     } while (off !== undefined);
   }
 }
+// The query builder: one condition read through its field's index
+// (where), any number checked on each record that index gives
+// (filter), lowest or highest first along that index (order), and how
+// many (limit). Each call gives a new query; it is read as a select's
+// are (all(), first(), firstPage(), eachPage(fn), for await, page()).
+//
+//   await env.DB.table("Orders")
+//     .where("Status", "=", "Paid")          // one only, read through Status's index
+//     .filter("Amount", ">", 100)            // any number, checked on each record
+//     .filter({ OR: [{ Notes: { contains: "urgent" } }, { Rush: true }] })
+//     .order("desc")                         // along where's field (an equality: the records' ids)
+//     .limit(50)
+//     .all();
+//
+// where takes =, in, or a range (>, >=, <, <=; both ends as
+// where("Points", { ">=": 3, "<": 9 })); filter any condition of a
+// select's filter, or a whole filter ({OR: [...]}, {NOT: {...}}). With
+// no where the records are in the order they were made (a table with
+// a primary field: its order). Sorting by another field, and totals,
+// are the function's, or a rollup's.
+const WHERE_OPS = ["=", "in", ">", ">=", "<", "<="];
+const FILTER_OPS = ["=", "!=", ">", ">=", "<", "<=", "in", "notIn", "contains", "empty"];
+// (field, op, value), (field, value) for =, or (field, {op: value, ...}): {field: conditions}.
+function condition(what, ops, args) {
+  const [field, a, b] = args;
+  if (typeof field !== "string" || field.length === 0) throw new TypeError(`db: ${what} takes (field, op, value)`);
+  let c;
+  if (args.length >= 3) {
+    if (typeof a !== "string") throw new TypeError(`db: ${what} takes (field, op, value): op is one of ${ops.join(" ")}`);
+    c = { [a]: b };
+  } else if (args.length === 2) {
+    c = isFields(a) ? a : { "=": a };
+  } else {
+    throw new TypeError(`db: ${what} takes (field, op, value)`);
+  }
+  for (const op of Object.keys(c)) {
+    if (!ops.includes(op)) {
+      throw new TypeError(what === "where" && FILTER_OPS.includes(op)
+        ? `db: where reads through an index, which ${op} cannot: give it with .filter(${JSON.stringify(field)}, ${JSON.stringify(op)}, ...)`
+        : `db: ${op} is not one of ${what}'s conditions (${ops.join(" ")})`);
+    }
+  }
+  if (Object.keys(c).length === 0) throw new TypeError(`db: ${what} gives ${field} a condition`);
+  return { [field]: c };
+}
+class TableQuery {
+  constructor(t, q = {}) { this.t = t; this.q = { filters: [], ...q }; Object.freeze(this); }
+  with(change) { return new TableQuery(this.t, { ...this.q, ...change }); }
+  where(...args) {
+    if (this.q.where !== undefined) throw new TypeError("db: a query has one where, read through its field's index: give the rest with .filter");
+    return this.with({ where: condition("where", WHERE_OPS, args) });
+  }
+  filter(...args) {
+    const f = args.length === 1 && isFields(args[0]) ? args[0] : condition("filter", FILTER_OPS, args);
+    return this.with({ filters: [...this.q.filters, f] });
+  }
+  order(dir = "asc") {
+    if (dir !== "asc" && dir !== "desc") throw new TypeError(`db: order is "asc" or "desc", not ${JSON.stringify(dir)}`);
+    return this.with({ order: dir });
+  }
+  limit(n) {
+    if (!Number.isInteger(n) || n < 1) throw new TypeError("db: limit is a whole number, 1 or more");
+    return this.with({ limit: n });
+  }
+  // Only these fields of each record.
+  fields(...names) { return this.with({ fields: names.flat() }); }
+  // The select it is, as the db task takes it (a transaction's
+  // {table, select}).
+  toSelect() {
+    const q = this.q;
+    const s = { order: q.order || "asc" };
+    if (q.where !== undefined) s.where = q.where;
+    if (q.filters.length) s.filter = q.filters.length === 1 ? q.filters[0] : { AND: q.filters };
+    if (q.limit !== undefined) {
+      s.maxRecords = q.limit;
+      s.pageSize = Math.min(q.limit, 100);
+    }
+    if (q.fields) s.fields = q.fields;
+    return s;
+  }
+  toJSON() { return this.toSelect(); }
+  select() { return new Query(this.t, this.toSelect()); }
+  page(offset) { return this.select().page(offset); }
+  firstPage() { return this.select().firstPage(); }
+  eachPage(fn) { return this.select().eachPage(fn); }
+  all() { return this.select().all(); }
+  // The first record, or null.
+  async first() { return (await this.limit(1).firstPage())[0] ?? null; }
+  [Symbol.asyncIterator]() { return this.select()[Symbol.asyncIterator](); }
+}
 class Table {
   constructor(db, name) {
     if (typeof name !== "string" || name.length === 0 || name.length > 64 || name.includes("\0")) throw new TypeError("db: a table's name is 1 to 64 bytes");
@@ -568,6 +658,11 @@ class Table {
     return rest("DELETE", `${this.path}/${encodeURIComponent(x)}`);
   }
   select(opts = {}) { return new Query(this, opts); }
+  // A query (TableQuery, above): where, filter, order, limit.
+  where(...a) { return new TableQuery(this).where(...a); }
+  filter(...a) { return new TableQuery(this).filter(...a); }
+  order(d) { return new TableQuery(this).order(d); }
+  limit(n) { return new TableQuery(this).limit(n); }
 }
 const tbls = new Map();
 function table(db, name) {

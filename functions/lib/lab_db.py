@@ -51,7 +51,7 @@ import time as _time
 
 import wasi_http as _http
 
-__all__ = ["DbError", "Database", "Table", "database", "table", "transaction", "Singleton", "Singletons", "singleton", "counter", "sequence", "limiter", "lock", "room"]
+__all__ = ["DbError", "Database", "Table", "Query", "database", "table", "transaction", "Singleton", "Singletons", "singleton", "counter", "sequence", "limiter", "lock", "room"]
 
 _EAGAIN, _EBUSY, _EDQUOT, _ENOTCAPABLE = 6, 10, 19, 76
 
@@ -202,9 +202,141 @@ def _transaction(calls, db=None):
     return _rest("POST", _base(db) + "/batch", {"calls": calls})["results"]
 
 
+_WHERE_OPS = ("=", "in", ">", ">=", "<", "<=")
+_FILTER_OPS = ("=", "!=", ">", ">=", "<", "<=", "in", "notIn", "contains", "empty")
+_NONE = object()
+
+
+def _condition(what, ops, field, op, value):
+    """(field, op, value), (field, value) for =, or (field, {op: value, ...}): {field: conditions}."""
+    if not isinstance(field, str) or not field:
+        raise TypeError(f"db: {what} takes (field, op, value)")
+    if value is not _NONE:
+        if not isinstance(op, str):
+            raise TypeError(f"db: {what} takes (field, op, value): op is one of {' '.join(ops)}")
+        c = {op: value}
+    elif op is _NONE:
+        raise TypeError(f"db: {what} takes (field, op, value)")
+    else:
+        c = op if isinstance(op, dict) else {"=": op}
+    if not c:
+        raise TypeError(f"db: {what} gives {field} a condition")
+    for o in c:
+        if o not in ops:
+            if what == "where" and o in _FILTER_OPS:
+                raise TypeError(f"db: where reads through an index, which {o} cannot: give it with .filter({field!r}, {o!r}, ...)")
+            raise TypeError(f"db: {o} is not one of {what}'s conditions ({' '.join(ops)})")
+    return {field: c}
+
+
+class Query:
+    """A table's query: one condition read through its field's index
+    (where), any number checked on each record that index gives (filter),
+    lowest or highest first along that index (order), and how many (limit).
+    Each call gives a new query; all(), first(), pages() and iterating it
+    read it.
+
+        orders = (db.table("Orders")
+            .where("Status", "=", "Paid")       # one only, read through Status's index
+            .filter("Amount", ">", 100)         # any number, checked on each record
+            .filter({"OR": [{"Notes": {"contains": "urgent"}}, {"Rush": True}]})
+            .order("desc")                      # along where's field (an equality: the records' ids)
+            .limit(50)
+            .all())
+
+    where takes =, in, or a range (>, >=, <, <=; both ends as
+    where("Points", {">=": 3, "<": 9})); filter any condition of a select's
+    filter, or a whole filter ({"OR": [...]}, {"NOT": {...}}). With no where
+    the records are in the order they were made (a table with a primary
+    field: its order). Sorting by another field, and totals, are the
+    function's, or a rollup's."""
+
+    def __init__(self, table, q=None):
+        self.table = table
+        self._q = dict(q or {"filters": ()})
+
+    def _with(self, **change):
+        return Query(self.table, {**self._q, **change})
+
+    def where(self, field, op=_NONE, value=_NONE):
+        if "where" in self._q:
+            raise TypeError("db: a query has one where, read through its field's index: give the rest with .filter")
+        return self._with(where=_condition("where", _WHERE_OPS, field, op, value))
+
+    def filter(self, field, op=_NONE, value=_NONE):
+        if isinstance(field, dict) and op is _NONE:
+            f = field
+        else:
+            f = _condition("filter", _FILTER_OPS, field, op, value)
+        return self._with(filters=(*self._q["filters"], f))
+
+    def order(self, direction="asc"):
+        if direction not in ("asc", "desc"):
+            raise TypeError(f'db: order is "asc" or "desc", not {direction!r}')
+        return self._with(order=direction)
+
+    def limit(self, n):
+        if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+            raise TypeError("db: limit is a whole number, 1 or more")
+        return self._with(limit=n)
+
+    def fields(self, *names):
+        """Only these fields of each record."""
+        return self._with(fields=[n for x in names for n in ([x] if isinstance(x, str) else x)])
+
+    def to_select(self):
+        """The select it is, as the db task takes it (a transaction's {"table", "select"})."""
+        q = self._q
+        s = {"order": q.get("order", "asc")}
+        if "where" in q:
+            s["where"] = q["where"]
+        fs = q["filters"]
+        if fs:
+            s["filter"] = fs[0] if len(fs) == 1 else {"AND": list(fs)}
+        if "limit" in q:
+            s["maxRecords"] = q["limit"]
+            s["pageSize"] = min(q["limit"], 100)
+        if "fields" in q:
+            s["fields"] = q["fields"]
+        return s
+
+    def page(self, offset=None):
+        """One page: {"records", "offset" (none: the last), "cost"}."""
+        body = self.to_select()
+        if offset is not None:
+            body["offset"] = offset
+        return _rest("POST", self.table.path + "/listRecords", body)
+
+    def pages(self):
+        """Each page's records, in turn."""
+        off = None
+        while True:
+            p = self.page(off)
+            yield p["records"]
+            off = p.get("offset")
+            if off is None:
+                return
+
+    def __iter__(self):
+        for page in self.pages():
+            yield from page
+
+    def all(self):
+        return [r for page in self.pages() for r in page]
+
+    def first(self):
+        """The first record, or None."""
+        rs = self.limit(1).page()["records"]
+        return rs[0] if rs else None
+
+    def __repr__(self):
+        return f"Query({self.table!r}, {self.to_select()!r})"
+
+
 class Table:
     """A table of records: create, find, update, replace, upsert, delete,
-    select (a page), iterate (every page) and all."""
+    select (a page), iterate (every page) and all; and a query (`Query`):
+    where, filter, order, limit."""
 
     def __init__(self, name, db=None):
         if not isinstance(name, str) or not 0 < len(name.encode("utf-8")) <= 64 or "\0" in name:
@@ -283,6 +415,20 @@ class Table:
 
     def all(self, **kw):
         return [r for page in self.iterate(**kw) for r in page]
+
+    def where(self, field, op=_NONE, value=_NONE):
+        """A query (`Query`) whose one condition read through an index is this."""
+        return Query(self).where(field, op, value)
+
+    def filter(self, field, op=_NONE, value=_NONE):
+        """A query (`Query`) with this condition checked on each record."""
+        return Query(self).filter(field, op, value)
+
+    def order(self, direction="asc"):
+        return Query(self).order(direction)
+
+    def limit(self, n):
+        return Query(self).limit(n)
 
     def __repr__(self):
         return f"Table({self.name!r}{'' if self.db is None else ', db=' + repr(self.db)})"

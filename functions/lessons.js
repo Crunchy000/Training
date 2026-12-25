@@ -926,12 +926,16 @@ export default {
 <ul><li><code>create(fields)</code> makes a record and gives it back with its <code>id</code>; <code>find(id)</code> reads one (a missing one is a 404, code <code>LAB_NOT_FOUND</code>).</li>
 <li><code>update(id, fields)</code> changes only the fields given (<code>null</code> / <code>None</code> empties one); <code>replace</code> keeps only those given.</li>
 <li><code>upsert(records, fieldsToMergeOn)</code> updates the record whose fields match, or makes one if none does.</li>
-<li><code>select({ filter, sort, fields, maxRecords })</code> takes a filter as JSON: <code>{"Status": "Done"}</code>, <code>{"Points": {"&gt;": 3}}</code>, with <code>=</code>, <code>!=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>in</code>, <code>notIn</code>, <code>contains</code>, <code>empty</code>, and <code>AND</code>, <code>OR</code>, <code>NOT</code>. Pages hold up to 100; <code>all()</code> reads every page.</li>
+<li><b>Queries</b> are built a step at a time: <code>tasks.where("Points", "&gt;=", 4).filter("Status", "=", "Done").order("desc").limit(50).all()</code>.
+<ul><li><code>where(field, op, value)</code> is the one condition the store reads through that field's <b>index</b>: <code>=</code>, <code>in</code>, or a range (<code>&gt;</code>, <code>&gt;=</code>, <code>&lt;</code>, <code>&lt;=</code>; both ends as <code>where("Points", {"&gt;=": 3, "&lt;": 9})</code>). A query has one; a second, or one with <code>!=</code> or <code>contains</code>, is refused and tells you to use <code>filter</code>.</li>
+<li><code>filter(field, op, value)</code>, as many as you like, is checked on each record the index gives: any condition (<code>!=</code>, <code>notIn</code>, <code>contains</code>, <code>empty</code> too), or a whole filter such as <code>filter({ OR: [{ Status: "Done" }, { Votes: { "&gt;": 1 } }] })</code>. It still reads those records, but only the ones that pass come back to the function.</li>
+<li><code>order("asc" | "desc")</code> is lowest or highest first along that same index (with an equality, or no <code>where</code>, the order the records were made); <code>limit(n)</code> is how many. <code>all()</code> reads them, <code>first()</code> gives one or none. There is no sort by another field: the function sorts what it got, so nothing is quietly slow on a big table.</li></ul></li>
+<li><code>select({ filter, sort, fields, maxRecords })</code> is the call beneath, with the filter as JSON: <code>{"Status": "Done"}</code>, <code>{"Points": {"&gt;": 3}}</code>, and <code>AND</code>, <code>OR</code>, <code>NOT</code>. Pages hold up to 100; <code>all()</code> reads every page.</li>
 <li><code>increment(id, { Votes: 1 })</code> adds to number fields in one step, so two at once are both counted (an empty field counts as 0). For a very busy counter, a singleton (next lesson) is still better.</li>
 <li><code>update(id, fields, { when })</code> (<code>when=</code> in Python) changes the record only if it still matches a filter, checked and changed in one call; if not, it fails with <code>LAB_CONDITION</code>. <code>increment</code> takes <code>when</code> too: <code>increment(id, { Stock: -1 }, { when: { Stock: { "&gt;": 0 } } })</code>.</li>
 <li><code>env.DB.transaction([...])</code> / <code>lab_db.transaction([...])</code> runs several calls, on several tables, all or nothing. A write takes up to 10 records.</li></ul>
 <p>Each call is a REST request on the function's db link (<code>POST /v0/_/Tasks</code>, <code>GET /v0/_/Tasks/ID</code>, ...; <code>_</code> is its own database), which the Log shows with its answer. On Lab it is kept in Lab's <b>document store on object storage</b>: a log of commits and sorted runs on S3, every tenant's keys apart. The course runs that same store (Lab's code, built for the browser) on a bucket kept in your browser; the Databases tab shows each table's records. <b>This is a preview</b> of Lab's API, so its names may still change.</p>
-<p>Add two tasks, list the done ones and the big ones, give "ship" more points by its name, vote for it twice, let ada claim it and grace try to, ask for a task that isn't there, and try one without a name.</p>
+<p>Add two tasks, list the done ones and the big ones (biggest first: the query is in the answer), give "ship" more points by its name, vote for it twice, let ada claim it and grace try to, ask for a task that isn't there, and try one without a name.</p>
 <p>Outside a function, the <code>lab</code> tool keeps <b>snapshots</b> of a database and restores it to any moment since its oldest: <code>lab db snapshot DB</code>, <code>lab db restore DB --ago 10m --yes</code>, and writes a snapshot's tables as Parquet files for DuckDB or pyarrow: <code>lab db snapshot DB NAME --parquet</code>. A function has no snapshot calls.</p>`,
     fns: [{
       name: "tasks",
@@ -953,21 +957,21 @@ def handle(request):
         return tasks.create(fields), 201          # any fields: no schema
 
     if len(parts) == 1 and request.method == "GET":
-        filter = {}
+        # One condition read through Points' index, highest first (a task
+        # with no Points is in no range); the status checked on each.
+        q = tasks.where("Points", ">=", int(request.query.get("min_points", 0))).order("desc")
         if "status" in request.query:
-            filter["Status"] = request.query["status"]
-        if "min_points" in request.query:
-            filter["Points"] = {">=": int(request.query["min_points"])}
-        found = tasks.all(filter=filter, sort=[{"field": "Points", "direction": "desc"}])
-        return {"filter": filter, "count": len(found), "records": found}
+            q = q.filter("Status", "=", request.query["status"])
+        q = q.limit(50)
+        found = q.all()
+        return {"query": q.to_select(), "count": len(found), "records": found}
 
     key = parts[1]
     if len(parts) == 3 and request.method == "POST":
         # /tasks/NAME/vote and /tasks/NAME/claim?by=WHO, on the task called NAME.
-        found = tasks.all(filter={"Name": key}, max_records=1)
-        if not found:
+        task = tasks.where("Name", "=", key).first()
+        if task is None:
             return {"error": f"no task {key}"}, 404
-        task = found[0]
         if parts[2] == "vote":
             # Atomic: two votes at once are both counted (an empty field is 0).
             return tasks.increment(task["id"], {"Votes": 1})
@@ -1013,18 +1017,20 @@ export default {
     }
 
     if (parts.length === 1 && request.method === "GET") {
-      const filter = {};
+      // One condition read through Points' index, highest first (a task
+      // with no Points is in no range); the status checked on each.
       const status = url.searchParams.get("status"), min = url.searchParams.get("min_points");
-      if (status) filter.Status = status;
-      if (min) filter.Points = { ">=": Number(min) };
-      const found = await tasks.select({ filter, sort: [{ field: "Points", direction: "desc" }] }).all();
-      return json({ filter, count: found.length, records: found });
+      let q = tasks.where("Points", ">=", Number(min ?? 0)).order("desc");
+      if (status) q = q.filter("Status", "=", status);
+      q = q.limit(50);
+      const found = await q.all();
+      return json({ query: q.toSelect(), count: found.length, records: found });
     }
 
     const key = decodeURIComponent(parts[1]);
     if (parts.length === 3 && request.method === "POST") {
       // /tasks/NAME/vote and /tasks/NAME/claim?by=WHO, on the task called NAME.
-      const [task] = await tasks.select({ filter: { Name: key }, maxRecords: 1 }).firstPage();
+      const task = await tasks.where("Name", "=", key).first();
       if (!task) return json({ error: \`no task \${key}\` }, 404);
       if (parts[2] === "vote") {
         // Atomic: two votes at once are both counted (an empty field is 0).

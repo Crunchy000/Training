@@ -102,6 +102,35 @@ for (const lang of ["python", "javascript"]) {
     report(rr.big.join() === "9,8,7" && JSON.stringify(rr.u) === '{"Done":true,"Sku":"pear"}' && rr.d.deleted === true && rr.gone === "LAB_NOT_FOUND", "a shared table read and changed from JavaScript: filter, sort, update (null empties), destroy", JSON.stringify(rr));
     report(p.inspect()["shop"]?.tables?.Orders?.length === 9, "the Databases tab's view shows a table's records", JSON.stringify(p.inspect()).slice(0, 300));
   }
+  {
+    // The query builder (Lab's where, filter, order, limit), in both
+    // languages: the same answers, and refusals where an index cannot serve.
+    const js = `export default { async fetch(r, env) {
+      const t = env.DATABASES.qb.table("Orders");
+      if ((await t.select({ maxRecords: 1 }).firstPage()).length === 0) await t.create([...Array(10).keys()].map((i) => ({ Status: i % 2 ? "Open" : "Paid", Amount: i * 10 })));
+      const amounts = (rs) => rs.map((x) => x.fields.Amount);
+      const out = {
+        paid: amounts(await t.where("Status", "=", "Paid").filter("Amount", ">", 10).order("desc").limit(3).all()),
+        range: amounts(await t.where("Amount", { ">=": 30, "<": 70 }).order("desc").all()),
+        some: amounts(await t.where("Amount", "in", [50, 0, 20]).all()),
+        either: amounts(await t.filter({ OR: [{ Amount: 10 }, { Amount: 90 }] }).all()),
+        newest: (await t.order("desc").first()).fields.Amount,
+      };
+      try { t.where("Status", "!=", "Paid"); } catch (e) { out.notIndexed = e instanceof TypeError; }
+      try { await t.select({ where: { Amount: 1 }, sort: [{ field: "Amount" }] }).all(); } catch (e) { out.withSort = e.code; }
+      return Response.json(out);
+    } };`;
+    const py = `import lab_db\ndef handle(request):\n    t = lab_db.database("qb").table("Orders")\n    a = lambda rs: [x["fields"]["Amount"] for x in rs]\n    out = {"paid": a(t.where("Status", "=", "Paid").filter("Amount", ">", 10).order("desc").limit(3).all()), "range": a(t.where("Amount", {">=": 30, "<": 70}).order("desc").all()), "some": a(t.where("Amount", "in", [50, 0, 20]).all()), "either": a(t.filter({"OR": [{"Amount": 10}, {"Amount": 90}]}).all()), "newest": t.order("desc").first()["fields"]["Amount"]}\n    try:\n        t.where("Status", "!=", "Paid")\n    except TypeError:\n        out["notIndexed"] = True\n    try:\n        lab_db.database("qb").transaction([{"table": "Orders", "select": {"where": {"Amount": 1}, "sort": [{"field": "Amount"}]}}])\n    except lab_db.DbError as e:\n        out["withSort"] = e.code\n    return out\n`;
+    p.deploy("builder", [
+      { name: "qj", lang: "javascript", databases: ["qb"], files: { "app.js": js } },
+      { name: "qp", lang: "python", databases: ["qb"], files: { "app.py": py } },
+    ]);
+    const want = '{"paid":[80,60,40],"range":[60,50,40,30],"some":[0,20,50],"either":[10,90],"newest":90,"notIndexed":true,"withSort":"LAB_INVALID"}';
+    for (const f of ["qj", "qp"]) {
+      const r = ask(p, { url: `http://${f}.lab.test/` });
+      report(text(r) === want || JSON.stringify(JSON.parse(text(r))) === want, `${f === "qj" ? "javascript" : "python"}: the query builder: one where, filters, highest first, a limit; a where an index cannot serve refused`, text(r) + r.log.map((l) => l.text).join("\n"));
+    }
+  }
   // increment and when (Lab PR 403), in both languages.
   for (const lang of ["python", "javascript"]) {
     const T = LESSONS.find((l) => l.id === "tables");

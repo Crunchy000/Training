@@ -236,6 +236,12 @@ pub struct Select {
     pub max_records: Option<usize>,
     pub page_size: Option<usize>,
     pub offset: Option<String>,
+    /// The query builder's (Lab PR 503, backported): the one condition
+    /// read through an index (`.where`), a filter of one field with `=`,
+    /// `in` or a range; and the order along it (1 lowest first, -1
+    /// highest): where's field, or (an equality, or no where) the ids.
+    pub where_: Option<Value>,
+    pub order: Option<i32>,
 }
 
 impl Select {
@@ -258,8 +264,56 @@ impl Select {
             max_records: n("maxRecords")?,
             page_size: n("pageSize")?,
             offset: v.get("offset").and_then(|o| o.as_str()).map(String::from),
+            where_: v.get("where").filter(|f| !f.is_null()).cloned(),
+            order: match v.get("order") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(o)) if o == "asc" => Some(1),
+                Some(Value::String(o)) if o == "desc" => Some(-1),
+                Some(o) => return Err(bad(format!("order is \"asc\" or \"desc\", not {o}"))),
+            },
         })
     }
+}
+
+/// A select's `where`, checked (Lab PR 503, backported): one field, and
+/// conditions an index reads by: `=` (a bare value too), `in`, or a range
+/// of at most one lower and one upper bound. The field's name, and
+/// whether it is an equality.
+fn check_where(w: &Value) -> Result<(String, bool), Error> {
+    let elsewhere = "give the rest in filter";
+    let Value::Object(m) = w else { return Err(bad("where is one field's condition: {\"Status\": \"Done\"} or {\"Points\": {\">\": 3}}")) };
+    if m.len() != 1 {
+        return Err(bad(format!("where is one field's condition, read through its index: {elsewhere}")));
+    }
+    let (name, conds) = m.iter().next().unwrap_or_else(|| unreachable!());
+    if matches!(name.as_str(), "AND" | "OR" | "NOT") {
+        return Err(bad(format!("where is one field's condition, not {name}: give {name} in filter")));
+    }
+    check_field(name)?;
+    let eq = match conds {
+        Value::Object(c) => {
+            let ops: Vec<&str> = c.keys().map(|k| k.as_str()).collect();
+            if ops.is_empty() {
+                return Err(bad(format!("where gives {name} a condition")));
+            }
+            for op in &ops {
+                if !matches!(*op, "=" | "in" | ">" | ">=" | "<" | "<=") {
+                    return Err(bad(format!("{op:?} is not read through an index (where takes =, in, >, >=, <, <=): give it in filter")));
+                }
+            }
+            let lower = ops.iter().filter(|o| matches!(**o, ">" | ">=")).count();
+            let upper = ops.iter().filter(|o| matches!(**o, "<" | "<=")).count();
+            if ops.iter().any(|o| matches!(*o, "=" | "in")) && ops.len() > 1 {
+                return Err(bad(format!("where gives {name} one of =, in, or a range: {elsewhere}")));
+            }
+            if lower > 1 || upper > 1 {
+                return Err(bad(format!("where's range on {name} has at most one lower bound (> or >=) and one upper (< or <=)")));
+            }
+            ops == ["="]
+        }
+        _ => true,
+    };
+    Ok((name.clone(), eq))
 }
 
 /// A page cursor: how many records came before, and (unsorted) the last
@@ -463,6 +517,29 @@ impl<E: Env> Txn<E> {
             Some(f) => to_query(f)?,
             None => json!({}),
         };
+        // The query builder's (Lab PR 503, backported): where and filter
+        // together, in the order of where's field or the ids. (This copy
+        // of the store has no indexes to read by: on Lab only the where
+        // is read through one, and the filter checked on what it gives.)
+        let built = s.where_.is_some() || s.order.is_some();
+        let mut built_sort = None;
+        if built {
+            if s.sort.is_some() {
+                return Err(bad("a select with where or order takes no sort: it is in the order of the index it reads, lowest or highest first (order: \"asc\" or \"desc\")"));
+            }
+            let dir = s.order.unwrap_or(1);
+            built_sort = Some(json!([["_id", dir]]));
+            if let Some(w) = &s.where_ {
+                let (name, eq) = check_where(w)?;
+                q = json!({"$and": [to_query(w)?, q]});
+                if !eq {
+                    built_sort = Some(json!([[format!("f.{name}"), dir], ["_id", dir]]));
+                }
+            }
+            if dir == 1 && built_sort == Some(json!([["_id", 1]])) {
+                built_sort = None;
+            }
+        }
         let only: Option<BTreeSet<String>> = match &s.fields {
             Some(fs) => {
                 for f in fs {
@@ -474,9 +551,11 @@ impl<E: Env> Txn<E> {
         };
         // Unsorted, in id order: the next page from past the last id.
         // Sorted: past the records before (sorted again each page).
-        let (sort, skip) = match &s.sort {
-            Some(st) => (Some(to_sort(st)?), before),
-            None => {
+        let sorted = s.sort.is_some() || built_sort.is_some();
+        let (sort, skip) = match (&s.sort, built_sort) {
+            (_, Some(st)) => (Some(st), before),
+            (Some(st), None) => (Some(to_sort(st)?), before),
+            (None, None) => {
                 if let Some(l) = &last {
                     q = json!({"$and": [q, {"_id": {"$gt": l}}]});
                 }
@@ -489,7 +568,7 @@ impl<E: Env> Txn<E> {
         let recs: Vec<Value> = docs.iter().map(|d| record_json(d, only.as_ref())).collect();
         let next = more.then(|| {
             let n = before + recs.len();
-            if s.sort.is_some() {
+            if sorted {
                 cursor(n, None)
             } else {
                 cursor(n, docs.last().and_then(|d| d["_id"].as_str()))

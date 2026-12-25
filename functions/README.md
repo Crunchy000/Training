@@ -9,8 +9,9 @@ between functions", "Databases"), simulated in the browser. Six lessons, each in
 2. Routes, methods and status codes
 3. Calling another function: `call(...)` and `call=` on the tenant line
 4. Tables of records, in Airtable's shape (`env.TABLES.Tasks`,
-   `lab_db.table("Tasks")`: create, find, update, upsert, select with a
-   JSON filter)
+   `lab_db.table("Tasks")`: create, find, update, upsert, and queries
+   built with `where`, `filter`, `order` and `limit`, over a select
+   with a JSON filter)
 5. Singletons: counters, sequences, limiters (`env.SINGLETONS`,
    `lab_db.counter`, ...)
 6. Singletons: state (`get(kind, name).apply` with `when`), rooms and locks
@@ -27,7 +28,12 @@ Lab) (`core/DOCSTORE.md`, "The API" and
 (`/v0/BASE/TABLE[/RECORD]`, `/v0/BASE/batch`, `/singleton/BASE/KIND/NAME`),
 parsed by the db task's own `rest.rs` and run on Lab's native document
 store (`docstore/`, below), as on Lab. `lib/prelude.js` and `lib/lab_db.py`
-are Lab's (main 116e78e), with only their transport changed.
+are Lab's (main 116e78e), with only their transport changed, and with
+Lab PR 503's query builder (`where`, `filter`, `order`, `limit`; Lab's
+`core/DOCSTORE.md`, "The query builder") added to both and to the
+store's `select` (`docstore/lab/src/tables.rs`, the only change to
+Lab's source there: this copy has no indexes, so a `where` is read as
+a filter would be, in the same order as on Lab).
 
 Set aside, kept in `lessons.js` with `hidden: true`: the SQLite lessons
 (a function's own database, a to-do API, batches, shared D1-style
@@ -61,7 +67,8 @@ tab shows each table's records and each singleton's state.
   `Response`, `URL`, ...).
 * Tables and singletons are kept in Lab's native document store:
   `docstore/lab/` is Lab's `core/guest/linux/docstore` crate, its source
-  unchanged, with the db task's `rest.rs`, `native.rs`, `wire.rs` and
+  unchanged but for the query builder's `where` and `order` in
+  `src/tables.rs` (above; `lab/FROM` says so), with the db task's `rest.rs`, `native.rs`, `wire.rs` and
   `fail.rs` (`docstore/update.sh LAB` copies them, and the verified
   `dockeys.rs` and `sha256.rs` the store takes from Lab's `core/src/`).
   `docstore/src/lib.rs` runs them on the crate's in-memory `Bucket` (an S3
