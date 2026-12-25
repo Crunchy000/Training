@@ -3,23 +3,26 @@
 **Live:** <https://crunchy000.github.io/Training/functions/>
 
 A course on Lab's functions platform (Lab's `core/CAPABI.md`: "Calls
-between functions", "Databases"; `core/DOCSTORE.md`), simulated in the browser. Eight lessons, each in Python and in JavaScript:
+between functions", "Databases"; `core/DOCSTORE.md`), simulated in the browser. Short
+lessons, one idea each, every one a single function of 10 to 25 lines
+in Python and in JavaScript, with three to five requests to try:
 
 1. A function: `handle(request)` / `fetch(request, env, ctx)`
 2. Routes, methods and status codes
 3. Calling another function: `call(...)` and `call=` on the tenant line
-4. Tables of records, in Airtable's shape (`env.TABLES.Tasks`,
-   `lemmas_db.table("Tasks")`: create, find, update, upsert, and queries
-   built with `where`, `filter`, `order` and `limit`, over a select
-   with a JSON filter)
-5. Fields: rules (a type, required, unique), links and lookups, formulas
-   in CEL, record details, rollups (a table's totals) and attachments
-6. Singletons: counters, sequences, limiters (`env.SINGLETONS`,
-   `lemmas_db.counter`, ...)
-7. Singletons: state (`get(kind, name).apply` with `when`), rooms and locks
-8. Automations: a function run when records are created, change or come
-   to match a filter, or at a schedule (`env.AUTOMATIONS`,
-   `lemmas_db.automations()`), to its `automation(event)` handler
+4. Tables: records (`create`, `find`, `all`)
+5. Tables: queries (`where`, `filter`, `order`, `limit`)
+6. Tables: changing records (`update`, `increment`, `when`)
+7. Fields: rules (a type, required, unique)
+8. Fields: links and lookups
+9. Fields: formulas and totals (a rollup)
+10. Fields: attachments
+11. Singletons: counters and sequences
+12. Singletons: rate limits
+13. Singletons: state (`apply` with `when`)
+14. Singletons: rooms
+15. Singletons: locks
+16. Automations: a function's `automation(event)` run for each new record
 
 After them come the **example apps** (`../examples/`, built into
 `examples.js` by `../examples/build.mjs`): each a small app with a

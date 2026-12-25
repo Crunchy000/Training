@@ -28,9 +28,11 @@ const report = (ok, what, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
 
 // What each lesson's tries should answer, in order.
 const EXPECT = {
-  hello: [200, 200], routes: [200, 200, 404, 201, 400], calls: [200, 200, 200], tables: [201, 201, 200, 200, 200, 200, 200, 200, 200, 409, 404, 400],
-  singletons: [200, 201, 201, 200, 200, 200, 429], singletons2: [200, 200, 200, 409, 200, 200, 200, 200, 409, 200, 200],
-  fields: [200, 201, 409, 201, 201, 422, 200, 200, 200, 200, 200, 422], automations: [200, 201, 201, 200, 200, 200, 403],
+  hello: [200, 200], routes: [200, 200, 404, 201, 400], calls: [200, 200, 200],
+  tables: [201, 201, 200, 404], queries: [201, 200, 200, 200], changes: [201, 200, 200, 200, 409],
+  rules: [201, 422, 422, 422, 200], links: [201, 201, 201, 200], totals: [201, 201, 201, 200], attachments: [404, 201, 200],
+  singletons: [200, 200, 201, 201], limits: [200, 200, 200, 429], singletons2: [200, 200, 200, 409], lobby: [200, 200, 200, 200], locks: [200, 409, 200, 200],
+  automations: [201, 201, 200],
 };
 const KEY = { python: "py", javascript: "js" }, FILE = { python: "app.py", javascript: "app.js" };
 
@@ -132,37 +134,25 @@ for (const lang of ["python", "javascript"]) {
       report(text(r) === want || JSON.stringify(JSON.parse(text(r))) === want, `${f === "qj" ? "javascript" : "python"}: the query builder: one where, filters, highest first, a limit; a where an index cannot serve refused`, text(r) + r.log.map((l) => l.text).join("\n"));
     }
   }
-  // increment and when (Lab PR 403), in both languages.
+  // What the table, field and automation lessons' answers say, in both languages.
   for (const lang of ["python", "javascript"]) {
-    const T = LESSONS.find((l) => l.id === "tables");
-    p.deploy(`inc-${lang}`, fnsOf(T, lang));
-    const got = T.tries.map((t) => ask(p, t));
-    const v = JSON.parse(text(got[7])), c = JSON.parse(text(got[8]));
-    report(v.fields.Votes === 2 && c.fields.Owner === "ada" && /ada has it/.test(text(got[9])), `${lang}: increment counts each vote; update with when lets one claim win`, text(got[7]) + text(got[8]) + text(got[9]));
-  }
-
-  // Fields' rules, links, lookups, formulas, details, rollups and
-  // attachments (Lab PRs 476 to 495), and automations (Lab PR 475), in
-  // both languages: what the lessons' answers say.
-  for (const lang of ["python", "javascript"]) {
-    const F = LESSONS.find((l) => l.id === "fields");
-    p.deploy(`fields-${lang}`, fnsOf(F, lang));
-    const got = F.tries.map((t) => ask(p, t));
-    const j = (i) => { try { return JSON.parse(text(got[i])); } catch { return {}; } };
-    const orders = p.inspect()["shop (its own)"]?.tables?.Orders ?? [];
-    report(j(3).fields?.Total === 12 && j(3).fields?.By === "fn:shop" && j(4).fields?.Number === 2 && j(2).code === "LEMMAS_DUPLICATE" && j(5).code === "LEMMAS_RULE"
-      && j(6).orders?.[0]?.linked?.Customer?.[0]?.fields?.Name === "ada" && orders.every((o) => o.fields.Who?.[0] === "ada lovelace")
-      && JSON.stringify(j(8).totals) === '[{"by":{"Who":"ada lovelace"},"count":2,"sum":{"Total":22}}]'
-      && text(got[10]).startsWith("<svg") && got[10].headers.some(([k, v]) => k === "content-type" && v === "image/svg+xml") && j(11).code === "LEMMAS_RULE",
-      `${lang}: field rules, a link and its lookup (kept up to date), a formula, record details, a rollup's totals, an attachment, a linked record's delete refused`, got.map((r) => `${r.status} ${text(r).slice(0, 200)}`).join("\n") + JSON.stringify(orders));
-    const A = LESSONS.find((l) => l.id === "automations");
-    p.deploy(`autos-${lang}`, fnsOf(A, lang));
-    const ag = A.tries.map((t) => ask(p, t));
-    const log = JSON.parse(text(ag[4])).log ?? [];
-    const runs = JSON.parse(text(ag[5]));
-    report(ag.slice(1, 4).every((r) => r.trace.some((x) => x.kind === "automation" && x.fn === "notify" && x.status === 204)) && log.map((l) => `${l.Automation} ${l.Item}`).join() === "new-order kettle,new-order teapot,paid kettle"
-      && runs["new-order"]?.length === 2 && runs.paid?.[0]?.status === "done" && JSON.parse(text(ag[6]))["notify answered"] === 403,
-      `${lang}: automations: an event for each new order and for a paid one, each to notify's automation handler and done; a made-up event refused`, ag.map((r) => `${r.status} ${text(r).slice(0, 200)}`).join("\n"));
+    const run = (id) => { const L = LESSONS.find((l) => l.id === id); p.deploy(`${id}-${lang}`, fnsOf(L, lang)); return L.tries.map((t) => { const r = ask(p, t); try { r.json = JSON.parse(text(r)); } catch { r.json = null; } return r; }); };
+    const q = run("queries");
+    const c = run("changes");
+    const r = run("rules");
+    const l = run("links");
+    const s = run("totals");
+    const a = run("attachments");
+    const au = run("automations");
+    report(JSON.stringify(q[1].json) === '["Klara and the Sun (2021)","Piranesi (2020)","Earthsea (1968)"]' && JSON.stringify(q[3].json) === '["Klara and the Sun (2021)"]'
+      && c[2].json.fields.Votes === 2 && c[3].json.fields.Owner === "ada" && /ada has it/.test(text(c[4]))
+      && r[1].json.code === "LEMMAS_DUPLICATE" && r[2].json.code === "LEMMAS_RULE" && r[3].json.code === "LEMMAS_RULE" && r[4].json[0].unique === true
+      && l[1].json.fields.Who[0] === "ada" && l[3].json[1].linked.Customer[0].fields.Name === "ada"
+      && JSON.stringify(s[3].json) === '[{"by":{"Item":"cake"},"count":1,"sum":{"Total":4}},{"by":{"Item":"tea"},"count":2,"sum":{"Total":9}}]'
+      && text(a[2]).startsWith("<svg") && a[2].headers.some(([k, v]) => k === "content-type" && v === "image/svg+xml")
+      && au.slice(0, 2).every((x) => x.trace.some((t) => t.kind === "automation" && t.status === 204)) && JSON.stringify(au[2].json) === '[{"Text":"Welcome, ada!","To":"ada"},{"Text":"Welcome, grace!","To":"grace"}]',
+      `${lang}: queries, increment and when, field rules, a link and its lookup, a formula and a rollup, an attachment, an automation`,
+      [q, c, r, l, s, a, au].map((g) => g.map((x) => `${x.status} ${text(x).slice(0, 160)}`).join("\n")).join("\n--\n"));
   }
   {
     // An automation's function must have the database on its line; a
@@ -385,12 +375,12 @@ for (const lang of ["python", "javascript"]) {
   await page.evaluate((k) => window.__fn.open("python", k), objects);
   await page.click("#reset-data");
   await page.waitForFunction(() => /empty again/.test(document.getElementById("status").textContent));
-  await tryAt(0); await tryAt(1); await tryAt(4);
+  await tryAt(0); await tryAt(1);
   report(/singleton\/_\/game\/g1/.test(await page.textContent("#p-log")), "the Log shows a singleton's call", await page.textContent("#p-log"));
   await page.click(".ptabs [data-p='db']");
   await page.waitForTimeout(300);
   const dbf = page.frameLocator("#db-frame");
-  report(/singletons/.test(await dbf.locator(".tree").textContent()) && /lobby/.test(await dbf.locator(".tree").textContent()), "the Databases tab shows each singleton", await dbf.locator("body").textContent());
+  report(/singletons/.test(await dbf.locator(".tree").textContent()) && /g1/.test(await dbf.locator(".tree").textContent()), "the Databases tab shows each singleton", await dbf.locator("body").textContent());
   await page.waitForTimeout(500);
   await page.reload();
   await page.waitForFunction(() => window.__fn?.editor, null, { timeout: 30_000 });
