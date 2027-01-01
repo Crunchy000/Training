@@ -11,6 +11,7 @@ Hands-on courses that run in the browser.
 | Playgrounds: Python, Ruby and JavaScript | <https://crunchy000.github.io/Training/playground/> | [`playground/`](playground/) |
 | 3D in the page: fifteen models that build themselves or come apart as you scroll | <https://crunchy000.github.io/Training/3d/> | [`3d/`](3d/README.md) |
 | A globe of dots, with the places of a table on it | <https://crunchy000.github.io/Training/globe/> | [`globe/`](globe/README.md) |
+| A launch page of animated emoji | <https://crunchy000.github.io/Training/liftoff/> | [`liftoff/`](liftoff/README.md) |
 | Example apps for Lab functions | On GitHub only: [`examples/`](examples/README.md) | [`examples/`](examples/README.md) |
 
 The Kubernetes course is a simulated three-node cluster with real Python,
