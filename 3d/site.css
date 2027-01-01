@@ -23,6 +23,7 @@ html:not(.live) .models { display: none; }
 .set.amber { --ground: #ffcf70; }
 .set.rose { --ground: #ffc1cc; }
 .set.dusk { --ground: #27315e; color: #fff; }
+.set.slate { --ground: #1f232d; color: #fff; }
 .set.space { --ground: #0c1230; color: #fff; }
 .live .set { height: calc((var(--steps, 4) + 1.4) * 100svh); touch-action: pan-y; }
 .behind { position: sticky; top: 0; height: 0; }
