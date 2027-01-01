@@ -300,7 +300,7 @@ async function start() {
     const yaw = (m.words ? -0.95 + p * 1.2 : m.build ? -0.7 + p * 1.5 : 0.5 + p * 1.1) + m.turn + (hover && mouse.x < 2 ? mouse.x * 0.06 : 0);
     const loose = m.grow ? 1 - ease(clamp((p - 0.04) / 0.3)) : m.build ? 1 - ease(clamp((p - 0.14) / 0.36)) : all;
     const tilt = m.grow ? 0.5 - p * 0.14 : m.build ? 0.3 - loose * 0.1 : 0.52 - p * 0.2;
-    const far = (phone ? 17.5 * (1 + m.flat * (0.3 + 0.4 * (m.build ? 1 - loose : 1 - all))) : m.build ? 12 : 11.2) * (m.words ? (phone ? 1.42 : 1.02) : 1) + (m.grow ? 0 : m.build ? loose * 2 : all * 7);
+    const far = (phone ? 17.5 * (1 + m.flat * (0.3 + 0.55 * (m.build ? 1 - loose : 1 - all))) : m.build ? 12 : 11.2) * (m.words ? (phone ? 1.42 : 1.02) : 1) + (m.grow ? 0 : m.build ? loose * 2 : all * 7);
     const eye = m.grow ? m.height * 0.3 : m.build ? 1.15 + loose * 1.5 : m.height * 0.33;
     camera.position.set(Math.sin(yaw) * Math.cos(tilt) * far, eye + Math.sin(tilt) * far, Math.cos(yaw) * Math.cos(tilt) * far);
     camera.lookAt(0, eye, 0);
