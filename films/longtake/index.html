@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Longtake, a film studio</title>
+  <meta name="description" content="A film studio of nine people who would rather wait for the light than fix it later.">
+  <meta name="theme-color" content="#f5b31c">
+  <link rel="preload" href="fonts/instrument-serif.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="site.css">
+  <script src="motion.js" type="module"></script>
+  <script src="films.js" type="module"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the page</a>
+  <header class="top">
+    <a class="name" href="./">Longtake</a>
+    <nav aria-label="Main">
+      <a href="./#films">Films</a>
+      <a href="./#studio">Studio</a>
+      <a href="mailto:hello@longtake.example">Write</a>
+    </nav>
+  </header>
+  <main id="main">
+
+<section class="reel" data-scroll="pin">
+  <div class="stage">
+    <h1><span>We hold</span> <span>the shot.</span></h1>
+    <p class="intro">A film studio of nine people who would rather wait for the light than fix it later.</p>
+    <div class="window" aria-hidden="true">
+      <video class="film" data-film muted loop playsinline preload="metadata" poster="media/att0VfSPzfl2dfW9y.jpg" src="media/att0VfSPzaKFDQkJ3.mp4" tabindex="-1"></video>
+    </div>
+    <p class="over">Six films, and not one cut that we could not explain.</p>
+    <button class="pause" type="button" data-film-toggle></button>
+  </div>
+</section>
+
+<section class="films" id="films" aria-label="Films" data-films>
+  <div class="screen" aria-hidden="true">
+    <video class="film" data-film="held" muted loop playsinline preload="none" poster="media/att0VfSPzgu23PnBg.jpg" src="media/att0VfSPzgW1NK6Ix.mp4" tabindex="-1"></video><video class="film" data-film="held" muted loop playsinline preload="none" poster="media/att0VfSPziI5LXw4M.jpg" src="media/att0VfSPzhm1ca3Yw.mp4" tabindex="-1"></video><video class="film" data-film="held" muted loop playsinline preload="none" poster="media/att0VfSPzji71Astz.jpg" src="media/att0VfSPzj9Ao9CSI.mp4" tabindex="-1"></video><video class="film" data-film="held" muted loop playsinline preload="none" poster="media/att0VfSPzlA3j73FO.jpg" src="media/att0VfSPzkdAqUkA4.mp4" tabindex="-1"></video><video class="film" data-film="held" muted loop playsinline preload="none" poster="media/att0VfSPzz9FDoeKd.jpg" src="media/att0VfSPzyX8jji1S.mp4" tabindex="-1"></video><video class="film" data-film="held" muted loop playsinline preload="none" poster="media/att0VfSQ00M2yjKE1.jpg" src="media/att0VfSPzzw41gGbF.mp4" tabindex="-1"></video>
+  </div>
+  <ul>
+    
+    <li>
+      <a href="films/tide/">
+        <span class="title">Tide</span>
+        <span class="facts">Halden Radio<br>Short film, 11 min</span>
+      </a>
+    </li>
+    
+    <li>
+      <a href="films/cold-engine/">
+        <span class="title">Cold Engine</span>
+        <span class="facts">Orrin Watches<br>Advertisement, 60 sec</span>
+      </a>
+    </li>
+    
+    <li>
+      <a href="films/eight-minutes/">
+        <span class="title">Eight Minutes</span>
+        <span class="facts">The Open Observatory<br>Documentary, 8 min</span>
+      </a>
+    </li>
+    
+    <li>
+      <a href="films/seep/">
+        <span class="title">Seep</span>
+        <span class="facts">Karsten and Daughter<br>Title sequence, 95 sec</span>
+      </a>
+    </li>
+    
+    <li>
+      <a href="films/nobody-asleep/">
+        <span class="title">Nobody Asleep</span>
+        <span class="facts">Vanta Choir<br>Music video, 4 min</span>
+      </a>
+    </li>
+    
+    <li>
+      <a href="films/the-last-hour/">
+        <span class="title">The Last Hour</span>
+        <span class="facts">Slow Bus Company<br>Advertisement, 90 sec</span>
+      </a>
+    </li>
+    
+  </ul>
+</section>
+
+<section class="studio" id="studio" data-scroll>
+  <p class="says" data-words>Most films are made in the edit. We like to make ours on the day: one place, one idea, and enough time to let it happen in front of the camera.</p>
+  <div class="does"><ul><li><p>Write</p></li><li><p>Direct</p></li><li><p>Shoot</p></li><li><p>Cut</p></li><li><p>Grade</p></li><li><p>Sound</p></li></ul></div>
+</section>
+</main>
+  <footer class="foot">
+    <p class="closing">Tell us what you would like to look at.</p>
+    <p class="mail"><a data-fit href="mailto:hello@longtake.example">hello@longtake.example</a></p>
+    <p class="fine"><a href="../">The other films</a> · A made-up studio. Films: NASA and U.S. National Park Service.</p>
+  </footer>
+</body>
+</html>

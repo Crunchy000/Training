@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Three pages with a film behind the title</title>
+  <meta name="description" content="Three site templates whose first screen is a film: an expedition company, a product page and a film studio. The films are in the public domain.">
+  <style>
+    @font-face { font-family: "Instrument Serif"; src: url(longtake/fonts/instrument-serif.woff2) format("woff2"); font-display: swap; }
+    @font-face { font-family: "Instrument Sans"; src: url(longtake/fonts/instrument-sans.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
+    * { box-sizing: border-box; margin: 0; }
+    body { background: #0f0f0e; color: #f3efe6; font: 18px/1.5 "Instrument Sans", system-ui, sans-serif; padding: clamp(20px, 4vw, 64px); }
+    h1 { font: 400 clamp(46px, 8vw, 124px)/0.95 "Instrument Serif", Georgia, serif; letter-spacing: -0.02em; max-width: 12ch; }
+    .lead { max-width: 52ch; margin: 24px 0 clamp(36px, 5vw, 72px); color: #c9c3b6; }
+    ul { list-style: none; padding: 0; display: grid; gap: clamp(28px, 3vw, 44px); grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+    a { color: inherit; }
+    li a { display: grid; gap: 6px; text-decoration: none; }
+    img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; margin-bottom: 12px; transition: opacity 0.25s; }
+    li a:hover img { opacity: 0.75; }
+    .name { font: 400 40px/1 "Instrument Serif", Georgia, serif; }
+    .what, .fine { color: #c9c3b6; font-size: 16px; }
+    .fine { margin-top: clamp(48px, 7vw, 96px); }
+  </style>
+</head>
+<body>
+  <main>
+  <h1>A film behind the title</h1>
+  <p class="lead">Three site templates whose first screen is a film. Each is a whole small site: follow its links to the trips, the changes and the films.</p>
+  <ul>
+    <li><a href="longshadow/"><img src="longshadow/media/att0VfSPzQtFjXrOH.jpg" alt="" width="1280" height="720"><span class="name">Long Shadow</span><span class="what">An expedition company. A film of the canyon is behind the name, and a second one plays as you scroll.</span></a></li>
+    <li><a href="northwatch/"><img src="northwatch/media/att0VfSPzWfDAwaNU.jpg" alt="" width="1280" height="720"><span class="name">Northwatch</span><span class="what">A product page over the northern lights, filmed from orbit. A night of alerts arrives as you scroll.</span></a></li>
+    <li><a href="longtake/"><img src="longtake/media/att0VfSPzfl2dfW9y.jpg" alt="" width="1280" height="720"><span class="name">Long Take</span><span class="what">A film studio. Six films, and the one you point at plays behind the list.</span></a></li>
+  </ul>
+  <p class="fine"><a href="../">Training</a> · Made-up companies. The films are by NASA and the U.S. National Park Service, and are in the public domain.</p>
+  </main>
+</body>
+</html>

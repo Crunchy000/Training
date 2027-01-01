@@ -3,8 +3,8 @@
 # page (site/) at the root, the Kubernetes course at /kubernetes/ and the
 # playgrounds at /playground/, the functions course at /functions/, the 3D
 # pages at /3d/, the globe at /globe/, the page of animated emoji at
-# /liftoff/ and the header of tiled emoji at /emoji/. Run kubernetes/build.sh and
-# functions/docstore/build.sh first.
+# /liftoff/, the header of tiled emoji at /emoji/ and the sites with films at
+# /films/. Run kubernetes/build.sh and functions/docstore/build.sh first.
 #   ./site.sh [version]     stage (version: the cache-busting stamp, default "dev")
 #   ./site.sh serve         stage, then serve on http://localhost:8000
 set -euo pipefail
@@ -24,6 +24,8 @@ cp -r globe _site/globe && rm _site/globe/README.md
 cp -r liftoff _site/liftoff && rm _site/liftoff/README.md
 # And the header of tiled emoji (emoji/README.md).
 cp -r emoji _site/emoji && rm _site/emoji/README.md
+# And the three sites with a film behind the title (films/README.md).
+cp -r films _site/films && rm _site/films/README.md
 # Pages caches every file for 10 minutes: version each reference so a
 # browser never mixes a new page with old modules.
 if [[ "${1:-dev}" == serve ]]; then

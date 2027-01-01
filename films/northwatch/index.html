@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Northwatch: Sleep through the night shift</title>
+  <meta name="description" content="Northwatch holds the alerts that can wait, fixes the ones it has seen before, and wakes one person only when it must.">
+  <meta name="theme-color" content="#04080a">
+  <link rel="preload" href="fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="site.css">
+  <script src="motion.js" type="module"></script>
+  <script src="night.js" type="module"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the page</a>
+  <header class="top">
+    <a class="name" href="./"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M2 17C6 7 18 7 22 17" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><circle cx="12" cy="4" r="2.2" fill="currentColor"/></svg>
+Northwatch</a>
+    <nav aria-label="Main">
+      <a href="./#night">A night</a>
+      <a href="./#plans">Plans</a>
+      <a href="changes/">Changes</a>
+      <a class="button small" href="mailto:hello@northwatch.example">Start free</a>
+    </nav>
+  </header>
+  <main id="main">
+
+<section class="hero" data-scroll="pin">
+  <div class="stage">
+    <video class="film" data-film muted loop playsinline preload="metadata" poster="media/att0VfSPzWfDAwaNU.jpg" src="media/att0VfSPzVt5C5OrI.mp4" aria-hidden="true" tabindex="-1"></video>
+    <div class="opening">
+      <h1>Sleep through the night shift</h1>
+      <p>Northwatch holds the alerts that can wait, fixes the ones it has seen before, and wakes one person only when it must.</p>
+      <div class="go">
+        <a class="button" href="mailto:hello@northwatch.example">Start free</a>
+        <a class="button quiet" href="#night">See a night</a>
+      </div>
+    </div>
+    <div class="board" aria-hidden="true">
+      <div class="who">
+        <p class="face">I</p>
+        <p><b>Ines Okafor</b><br>On call, asleep since 23:10</p>
+        <ul class="week"><li>M</li><li>T</li><li class="now">W</li><li>T</li><li>F</li><li>S</li><li>S</li></ul>
+      </div>
+      <div class="log">
+        <p class="chart"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></p>
+        <ul>
+          
+          <li class="held"><span>21:40</span><b>Disk at 80% on db-3</b><em>Held</em></li>
+          
+          <li class="held"><span>23:15</span><b>Nightly import is late</b><em>Held</em></li>
+          
+          <li class="fixed"><span>01:02</span><b>Checkout is slow</b><em>Fixed</em></li>
+          
+          <li class="fixed"><span>02:30</span><b>Certificate ends in 9 days</b><em>Fixed</em></li>
+          
+          <li class="called"><span>04:12</span><b>Payments are failing in Frankfurt</b><em>Called</em></li>
+          
+          <li class="fixed"><span>04:31</span><b>Payments are back</b><em>Fixed</em></li>
+          
+          <li class="written"><span>07:00</span><b>Good morning</b><em>Written</em></li>
+          
+        </ul>
+      </div>
+    </div>
+    <button class="pause" type="button" data-film-toggle></button>
+  </div>
+</section>
+
+<section class="night" id="night" data-scroll="pin">
+  <div class="stage">
+    <div class="sun"></div>
+    <div class="time">
+      <h2>One Wednesday night</h2>
+      <p class="clock" data-clock aria-hidden="true">21:40</p>
+    </div>
+    <ol class="events" data-each>
+      
+      <li class="held" data-time="21:40">
+        <p class="when"><time>21:40</time> <span>Held</span></p>
+        <h3>Disk at 80% on db-3</h3>
+        <p>It has been at 80% every Wednesday since spring. It goes on tomorrow&#39;s list.</p>
+      </li>
+      
+      <li class="held" data-time="23:15">
+        <p class="when"><time>23:15</time> <span>Held</span></p>
+        <h3>Nightly import is late</h3>
+        <p>Late, but moving. Nobody reads the report before nine.</p>
+      </li>
+      
+      <li class="fixed" data-time="01:02">
+        <p class="when"><time>01:02</time> <span>Fixed</span></p>
+        <h3>Checkout is slow</h3>
+        <p>The same shape as in May. The two oldest workers are restarted, and it is quick again in 48 seconds.</p>
+      </li>
+      
+      <li class="fixed" data-time="02:30">
+        <p class="when"><time>02:30</time> <span>Fixed</span></p>
+        <h3>Certificate ends in 9 days</h3>
+        <p>Renewed, checked from outside, and written down.</p>
+      </li>
+      
+      <li class="called" data-time="04:12">
+        <p class="when"><time>04:12</time> <span>Called</span></p>
+        <h3>Payments are failing in Frankfurt</h3>
+        <p>New, and it costs money. Ines gets one call, with what changed and what was tried.</p>
+      </li>
+      
+      <li class="fixed" data-time="04:31">
+        <p class="when"><time>04:31</time> <span>Fixed</span></p>
+        <h3>Payments are back</h3>
+        <p>Ines rolled back one release from the phone, and went back to bed.</p>
+      </li>
+      
+      <li class="written" data-time="07:00">
+        <p class="when"><time>07:00</time> <span>Written</span></p>
+        <h3>Good morning</h3>
+        <p>One page for the team: what was held, what was fixed, and the one that rang.</p>
+      </li>
+      
+    </ol>
+  </div>
+</section>
+
+<section class="features">
+  <h2>Three things can happen to an alert</h2>
+  <ul>
+    
+    <li class="hold" data-in>
+      <div class="picture" aria-hidden="true">
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        
+      </div>
+      <h3>It waits until morning</h3>
+      <p>Most alerts are true and can still wait. Northwatch holds them, groups the ones that are about the same thing, and puts them on one page at seven.</p>
+    </li>
+    
+    <li class="fix" data-in>
+      <div class="picture" aria-hidden="true">
+        <ul><li><p>Checkout is slow</p></li><li><p>Same as 3 May and 9 June</p></li><li><p>Restart the two oldest workers</p></li><li><p>Back to normal in 48 seconds</p></li></ul>
+        
+      </div>
+      <h3>It is fixed the way you fixed it</h3>
+      <p>Write down what you did last time, once. When the same shape comes back, those steps are run and checked.</p>
+    </li>
+    
+    <li class="call" data-in>
+      <div class="picture" aria-hidden="true">
+        <b></b><b></b><b></b><span>I</span>
+      </div>
+      <h3>It rings one person</h3>
+      <p>Never the whole team. Whoever is on call hears what broke, what changed just before, and what has been tried.</p>
+    </li>
+    
+  </ul>
+</section>
+
+<blockquote class="quote">
+  <p data-words>I still keep the phone by the bed. It has rung twice since March, and both times I was glad that it did.</p>
+  <footer>A customer you have yet to win. Change me in the table.</footer>
+</blockquote>
+
+<section class="plans" id="plans" data-plans>
+  <div class="head">
+    <h2>Pay for people, not for alerts</h2>
+    <div class="switch" role="group" aria-label="How you pay">
+      <button type="button" data-per="month" aria-pressed="false">Monthly</button>
+      <button type="button" data-per="year" aria-pressed="true">Yearly</button>
+    </div>
+  </div>
+  <ul>
+    
+    <li >
+      <h3>Small</h3>
+      <p class="price">$<span data-month="0" data-year="0">0</span></p>
+      <p class="per">for up to three people</p>
+      <div class="has"><ul><li><p>One rota</p></li><li><p>Ten written fixes</p></li><li><p>Calls and texts in one country</p></li></ul></div>
+      <a class="button line" href="mailto:hello@northwatch.example">Start free</a>
+    </li>
+    
+    <li class="best">
+      <h3>Team</h3>
+      <p class="price">$<span data-month="18" data-year="14">14</span></p>
+      <p class="per">a person, each month</p>
+      <div class="has"><ul><li><p>As many rotas as you need</p></li><li><p>Fixes that run by themselves</p></li><li><p>Calls and texts anywhere</p></li><li><p>The morning page, by mail or in chat</p></li></ul></div>
+      <a class="button " href="mailto:hello@northwatch.example">Try it for 30 days</a>
+    </li>
+    
+    <li >
+      <h3>Company</h3>
+      <p class="price">$<span data-month="42" data-year="35">35</span></p>
+      <p class="per">a person, each month</p>
+      <div class="has"><ul><li><p>Everything in Team</p></li><li><p>Your own sign-in</p></li><li><p>A record of every step, kept for seven years</p></li><li><p>A person to ring, too</p></li></ul></div>
+      <a class="button line" href="mailto:hello@northwatch.example">Talk to us</a>
+    </li>
+    
+  </ul>
+</section>
+
+<section class="questions">
+  <h2>Asked before</h2>
+  <div>
+    
+    <details name="questions"><summary>What if it holds something it should not have?</summary><p>Anything that touches money, sign-in or people&#39;s data is never held, unless you say so. For the rest you set the line, and the morning page shows what was held so you can move it.</p></details>
+    
+    <details name="questions"><summary>Does it change things in our systems?</summary><p>Only by the steps you have written down, with the access you gave it for them. Each run is recorded with what it did and what it saw.</p></details>
+    
+    <details name="questions"><summary>What does it work with?</summary><p>Anything that can send a web request or a mail. Most teams have their first alert in within ten minutes.</p></details>
+    
+    <details name="questions"><summary>Can we leave?</summary><p>Yes, at any time, with your rotas, your written fixes and your history in plain files.</p></details>
+    
+  </div>
+</section>
+</main>
+  <footer class="foot" data-scroll>
+    <img class="film" src="media/att0VfSPzWfDAwaNU.jpg" alt="" loading="lazy" width="1600" height="900">
+    <div class="close">
+      <p class="huge">Good night.</p>
+      <a class="button" href="mailto:hello@northwatch.example">Start free</a>
+    </div>
+    <p class="fine"><a href="../">The other films</a> · A made-up company. Film of the aurora from the International Space Station: NASA.</p>
+  </footer>
+</body>
+</html>
