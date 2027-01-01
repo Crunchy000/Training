@@ -300,14 +300,22 @@ async function start() {
     const yaw = (m.words ? -0.95 + p * 1.2 : m.build ? -0.7 + p * 1.5 : 0.5 + p * 1.1) + m.turn + (hover && mouse.x < 2 ? mouse.x * 0.06 : 0);
     const loose = m.grow ? 1 - ease(clamp((p - 0.04) / 0.3)) : m.build ? 1 - ease(clamp((p - 0.14) / 0.36)) : all;
     const tilt = m.grow ? 0.5 - p * 0.14 : m.build ? 0.3 - loose * 0.1 : 0.52 - p * 0.2;
-    const far = (phone ? 17.5 * (1 + m.flat * (0.3 + 0.55 * (m.build ? 1 - loose : 1 - all))) : m.build ? 12 : 11.2) * (m.words ? (phone ? 1.42 : 1.02) : 1) + (m.grow ? 0 : m.build ? loose * 2 : all * 7);
-    const eye = m.grow ? m.height * 0.3 : m.build ? 1.15 + loose * 1.5 : m.height * 0.33;
+    const far = (phone ? 17.5 * (1 + m.flat * (0.65 + 0.2 * (m.build ? 1 - loose : 1 - all))) : m.build ? 12 : 11.2) * (m.words ? (phone ? 1.42 : 1.02) : 1) + (m.grow ? 0 : m.build ? loose * 2 : all * 7);
+    // How far it has gone to its place beside the words, from under the name.
+    const beside = 1 - (m.section.classList.contains("first") ? 1 - ease(clamp((p - 0.04) / 0.2)) : 0);
+    // (A stack is looked at in the middle of what it is now, from its lowest layer to its highest part,
+    // or from above that while the name is over it.)
+    let low = Infinity, high = -Infinity;
+    if (!m.grow) for (const q of m.parts) if (q.lift !== null) {
+      const u = clamp((all * 1.28 - q.at) / 0.28), y = q.home.y + (q.away.y - q.home.y) * (m.build ? 1 - out(u, 3) : ease(u));
+      low = Math.min(low, y); high = Math.max(high, y);
+    }
+    const eye = high > low ? (low + high) / 2 + (phone ? 0 : 1.1 * (1 - beside)) : m.grow ? m.height * 0.3 : m.build ? 1.15 + loose * 1.5 : m.height * 0.33;
     camera.position.set(Math.sin(yaw) * Math.cos(tilt) * far, eye + Math.sin(tilt) * far, Math.cos(yaw) * Math.cos(tilt) * far);
     camera.lookAt(0, eye, 0);
     camera.aspect = w / h;
     // The model is beside the words, or above them on a phone, and goes up
     // and down with its section.
-    const beside = 1 - (m.section.classList.contains("first") ? 1 - ease(clamp((p - 0.04) / 0.2)) : 0);
     camera.setViewOffset(w, h, phone ? 0 : -w * 0.17 * beside, -shift + (phone ? h * 0.13 * beside : 0), w, h);
     camera.updateMatrixWorld();
     mouse.x < 2 && mouse.drag !== m ? ray.set(camera.position, near.set(mouse.x, mouse.y, 0.5).unproject(camera).sub(camera.position).normalize()) : ray.direction.set(0, 0, 0);
