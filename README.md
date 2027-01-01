@@ -13,7 +13,7 @@ Hands-on courses that run in the browser.
 | A globe of dots, with the places of a table on it | <https://crunchy000.github.io/Training/globe/> | [`globe/`](globe/README.md) |
 | A launch page of animated emoji | <https://crunchy000.github.io/Training/liftoff/> | [`liftoff/`](liftoff/README.md) |
 | A header of tiled emoji: a wallpaper of emoji and words you choose, alive under the pointer | <https://crunchy000.github.io/Training/emoji/> | [`emoji/`](emoji/README.md) |
-| A film behind the title: three small sites | <https://crunchy000.github.io/Training/films/> | [`films/`](films/README.md) |
+| A film behind the title: three small sites, and ten pages each built around one film | <https://crunchy000.github.io/Training/films/> | [`films/`](films/README.md) |
 | Example apps for Lab functions | On GitHub only: [`examples/`](examples/README.md) | [`examples/`](examples/README.md) |
 
 The Kubernetes course is a simulated three-node cluster with real Python,

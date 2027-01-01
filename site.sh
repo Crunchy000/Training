@@ -24,7 +24,7 @@ cp -r globe _site/globe && rm _site/globe/README.md
 cp -r liftoff _site/liftoff && rm _site/liftoff/README.md
 # And the header of tiled emoji (emoji/README.md).
 cp -r emoji _site/emoji && rm _site/emoji/README.md
-# And the three sites with a film behind the title (films/README.md).
+# And the sites with a film behind the title (films/README.md).
 cp -r films _site/films && rm _site/films/README.md
 # Pages caches every file for 10 minutes: version each reference so a
 # browser never mixes a new page with old modules.
