@@ -16,6 +16,9 @@
 .look-stars { --paper: #0e1716; --ink: #eef3e8; --mark: #d2ea6b; --veil: 6 14 13; }
 .look-cider { --paper: #1e4db3; --ink: #fff3d6; --mark: #ffc247; --veil: 16 40 100; }
 .look-tea { --paper: #d3dfea; --ink: #1c2c28; --mark: #9a4a12; --veil: 20 34 44; }
+.look-salt { --paper: #2b1830; --ink: #ffe6d0; --mark: #ff9a6b; --veil: 30 14 30; }
+.look-floe { --paper: #e3eef4; --ink: #14263f; --mark: #b93248; --veil: 10 22 44; --lit: #ffc9be; --dusk: 0.85; }
+.look-wool { --paper: #9c3c1a; --ink: #ffedd8; --mark: #ffd27a; --veil: 40 16 8; }
 
 /* ---- a face: the large words, and the small */
 :root { --large: "Instrument Serif", Georgia, serif; --small: "Instrument Sans", system-ui, sans-serif; --heavy: 400; --set: 100%; --tight: -0.03em; --lead: 0.92; --case: none; }
@@ -73,6 +76,8 @@ html:not(.js) .pause { display: none; }
 .window.circle { clip-path: circle(calc(min(33vw, 31svh) + var(--o) * 90vmax) at 50% calc(44% + var(--o) * 6%)); }
 .window.arch { --s: calc((1 - var(--o)) * max(8vw, 50vw - 31svh)); clip-path: inset(calc((1 - var(--o)) * 11svh) var(--s) calc((1 - var(--o)) * 27svh) round calc((1 - var(--o)) * 50vw) calc((1 - var(--o)) * 50vw) 0 0); }
 .is-window .opening { grid-template-columns: 1fr minmax(0, min(25rem, 50vw - 34svh - var(--gut))); }
+/* (Whoever wears the hat is left of the middle.) */
+.look-wool .film { object-position: 34% 50%; }
 .window .film { transform: scale(calc(1.14 - var(--p, 0) * 0.14)); }
 .is-window .window::after { background: rgb(var(--veil) / clamp(0, (var(--p, 0) - 0.3) * 4, 0.6)); }
 .is-window .stage > .statement { color: #fff; }
@@ -91,13 +96,14 @@ html:not(.js) .pause { display: none; }
 /* ---- a film moved by the page, and its steps in their turn */
 .is-scroll .hero { height: auto; }
 .is-scroll .stage { position: relative; height: auto; min-height: 100svh; padding: 96px var(--gut) 60px; display: grid; gap: 60px; align-content: end; }
-.is-scroll .stage::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 40%, rgb(var(--veil) / 0.55)); }
+.is-scroll .stage::after { content: ""; position: absolute; inset: 0; background: linear-gradient(rgb(var(--veil) / 0.5), transparent 17%, transparent 36%, rgb(var(--veil) / var(--dusk, 0.55))); }
 .is-scroll .step { position: relative; z-index: 2; max-width: 34rem; }
 .is-scroll .opening { inset: auto; display: block; opacity: 1; transform: none; }
 .is-scroll .opening .mark { font-size: clamp(84px, 15.5vw, 270px); margin-left: -0.04em; line-height: 0.84; }
 .is-scroll .opening .tagline { margin: 26px 0 14px; }
 .step h2 { font-size: clamp(44px, 6.2vw, 104px); margin: 10px 0 18px; }
 .step p { max-width: 26em; }
+.step .line { color: var(--lit, var(--mark)); }
 @media (orientation: landscape) { .step p { max-width: min(26em, 34vw); } }
 .line { color: var(--mark); font-weight: 600; }
 .reeling .film { opacity: 0; transition: opacity 0.5s; }
@@ -152,6 +158,7 @@ html:not(.js) .pause { display: none; }
 .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 34px 24px; padding: 0 var(--gut) clamp(90px, 11vw, 190px); }
 .facts div { display: flex; flex-direction: column-reverse; justify-content: start; gap: 4px; }
 .facts dd { font-size: clamp(50px, 7.6vw, 132px); line-height: 1; white-space: nowrap; color: var(--mark); text-transform: none; }
+.face-wide .facts dd { font-size: clamp(40px, 4.9vw, 92px); }
 .is-split .facts { grid-template-columns: 1fr; }
 .foot { background: var(--mark); color: var(--paper); padding: clamp(70px, 9vw, 150px) var(--gut) 22px; }
 .closing { font-size: clamp(44px, 7.4vw, 128px); max-width: 13ch; }
@@ -168,7 +175,7 @@ html:has(.lost) { --over: var(--ink); }
 @media (max-width: 760px) {
   body { font-size: 17px; }
   .opening, .is-window .opening { grid-template-columns: 1fr; }
-  .is-scroll .opening .mark { font-size: 29vw; }
+  .is-scroll .opening .mark { font-size: 29vw; white-space: normal; }
   .opening .mark { grid-row: auto; }
   .window.circle { clip-path: circle(calc(39vw + var(--o) * 90vmax) at 50% calc(36% + var(--o) * 14%)); }
   .window.arch { --s: calc((1 - var(--o)) * 9vw); clip-path: inset(calc((1 - var(--o)) * 10svh) var(--s) calc((1 - var(--o)) * 40svh) round calc((1 - var(--o)) * 50vw) calc((1 - var(--o)) * 50vw) 0 0); }
@@ -186,6 +193,7 @@ html:has(.lost) { --over: var(--ink); }
   .cards ul { grid-template-columns: 1fr 1fr; }
   .facts { grid-template-columns: 1fr; }
   .facts dd { font-size: 20vw; }
+  .face-wide .facts dd { font-size: 14vw; }
 }
 /* With no script, and for who asks for less motion: the first screen as it
    opens, and its second words under it. */

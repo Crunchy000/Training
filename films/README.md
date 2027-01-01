@@ -2,7 +2,7 @@
 
 **Live:** <https://crunchy000.github.io/Training/films/>
 
-Three small sites whose first screen is a film, and ten pages each built
+Three small sites whose first screen is a film, and thirteen pages each built
 around one. For who asks for less
 motion, each shows a still in its place.
 
@@ -21,12 +21,15 @@ motion, each shows a still in its place.
 | [`darkcountry/`](https://crunchy000.github.io/Training/films/darkcountry/) | A stargazing camp. The Milky Way goes over the trees |
 | [`windfall/`](https://crunchy000.github.io/Training/films/windfall/) | A cider maker. A golden maple stays beside the words |
 | [`sorrel/`](https://crunchy000.github.io/Training/films/sorrel/) | A tea maker. Leaves in front of a waterfall, beside the words |
+| [`saltlight/`](https://crunchy000.github.io/Training/films/saltlight/) | A salt maker. Your scroll brings the sun up over the tide pools |
+| [`hardwater/`](https://crunchy000.github.io/Training/films/hardwater/) | Winter tours on the sea ice. Each step of the day is another shot |
+| [`longyarn/`](https://crunchy000.github.io/Training/films/longyarn/) | A knitwear maker. A woollen hat against a low sun, over the whole screen |
 
-The films and photographs are by NASA, the U.S. National Park Service
-and [Free Nature Stock](https://freenaturestock.com), and are in the public
-domain. The companies are made up.
+The films and photographs are by NASA, the U.S. National Park Service,
+[Free Nature Stock](https://freenaturestock.com) and Distill, and are in the
+public domain. The companies are made up.
 
 These are site templates of [Lab](https://github.com/Crunchy000Org/Lab)
 (`core/aws/samples/sites/`: `longshadow`, `northwatch` and `longtake`, and
-`onereel` in its ten kinds),
+`onereel` in its thirteen kinds),
 saved as files: every page, and its films and pictures in `media/`.
