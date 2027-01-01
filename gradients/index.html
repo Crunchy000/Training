@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pages lit by a gradient</title>
+  <meta name="description" content="A site template whose first screen is a gradient drawn live, with a chooser of 167 gradients. The gradients are free to use.">
+  <style>
+    @font-face { font-family: Geist; src: url(studio/fonts/geist.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+    * { box-sizing: border-box; margin: 0; }
+    body { background: #0d0a12; color: #f5f2f8; font: 18px/1.5 Geist, system-ui, sans-serif; padding: clamp(20px, 4vw, 64px); }
+    h1 { font-weight: 500; font-size: clamp(46px, 8vw, 124px); line-height: 0.95; letter-spacing: -0.05em; max-width: 11ch; background: linear-gradient(120deg, #f83600, #f9d423); -webkit-background-clip: text; background-clip: text; color: transparent; padding-bottom: 0.08em; }
+    .lead { max-width: 56ch; margin: 24px 0 clamp(36px, 5vw, 72px); color: #c9c2d6; }
+    ul { list-style: none; padding: 0; display: grid; gap: clamp(28px, 3vw, 44px); grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+    a { color: inherit; text-decoration: none; display: block; }
+    img { display: block; width: 100%; height: auto; border-radius: 14px; }
+    .name { display: block; margin-top: 14px; font-weight: 500; font-size: 30px; letter-spacing: -0.04em; }
+    .what { display: block; color: #c9c2d6; max-width: 40ch; }
+    a:hover .name { text-decoration: underline; text-underline-offset: 5px; }
+    a:focus-visible { outline: 3px solid #f9d423; outline-offset: 6px; }
+    .fine { margin-top: clamp(64px, 9vw, 140px); color: #c9c2d6; font-size: 15px; max-width: 70ch; }
+    .fine a { display: inline; text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <h1>Pages lit by a gradient</h1>
+  <p class="lead">One site template, as three made-up businesses. The gradient is drawn live and follows your pointer, the page glides when you scroll, and it comes over the first screen as a wave. Press the button in the corner of each to choose another of 167 gradients, another form of light, a dark or a light page, or colours of your own: the whole page takes its colours from what you choose.</p>
+  <ul>
+    <li><a href="studio/"><img src="studio.jpg" alt="" width="1280" height="720"><span class="name">Afterglow</span><span class="what">A design studio, on a dark page. A glow that rises from under the title and follows your pointer.</span></a></li>
+    <li><a href="app/"><img src="app.jpg" alt="" width="1280" height="720"><span class="name">Halfday</span><span class="what">A calendar app, on a light page. The same light seen through ribbed glass.</span></a></li>
+    <li><a href="label/"><img src="label.jpg" alt="" width="1280" height="720"><span class="name">Night Bus</span><span class="what">A record label. A halo, and a sleeve of light for each record.</span></a></li>
+  </ul>
+  <p class="fine"><a href="../">All of the training site</a> · The gradients are from <a href="https://webgradients.com">WebGradients</a> (MIT). The three companies are made up.</p>
+</body>
+</html>
