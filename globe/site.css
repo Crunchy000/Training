@@ -19,6 +19,16 @@ h1, h2, p, ul { margin: 0; }
 .globe { position: fixed; z-index: 1; inset: 0; width: 100%; height: 100svh; pointer-events: none; }
 .chips { position: fixed; z-index: 3; inset: 0; height: 100svh; overflow: hidden; pointer-events: none; }
 html:not(.live) .globe, html:not(.live) .chips { display: none; }
+/* Where the globe is not drawn (no script, or nothing that draws), a still
+   picture of it, where the globe starts: it comes after a moment, so that it
+   is not seen and gone where the globe is only late. The picture is one
+   colour: it is the mask of the theme's, where there are masks. */
+.globe-still { --r: min(36vw, 40svh); position: absolute; z-index: 1; left: 50%; top: 55svh; width: calc(var(--r) * 2.2222); aspect-ratio: 1; translate: -50% -50%; pointer-events: none; background: url(globe.webp) center / contain no-repeat; animation: still-in 0.5s 1.2s both; }
+@supports (mask-image: url(globe.webp)) or (-webkit-mask-image: url(globe.webp)) {
+  .globe-still { background: var(--dot); -webkit-mask: url(globe.webp) center / contain no-repeat; mask: url(globe.webp) center / contain no-repeat; }
+}
+.live .globe-still { display: none; }
+@keyframes still-in { from { opacity: 0; } }
 .chip { position: absolute; left: 0; top: 0; display: inline-flex; align-items: center; gap: 0.55em; padding: 0.32em 0.7em 0.32em 0.5em; font-size: 11.5px; font-weight: 600; letter-spacing: 0.1em; line-height: 1.3; text-transform: uppercase; text-decoration: none; white-space: nowrap; color: var(--text); background: color-mix(in srgb, var(--ground) 72%, transparent); border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); backdrop-filter: blur(5px); pointer-events: auto; transition: opacity 0.3s, background-color 0.3s, color 0.3s; will-change: transform; }
 .chip::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--pin); animation: ping 2.6s ease-out infinite; }
 .chip.far { opacity: 0; pointer-events: none; }
@@ -65,6 +75,7 @@ html:not(.live) .card { max-width: 40rem; }
 .fine { font-size: 13px; opacity: 0.75; }
 
 @media (max-width: 760px) {
+  .globe-still { --r: min(45vw, 30svh); top: 50svh; }
   /* The globe above, and the words under it. */
   html.live { scroll-snap-type: y proximity; }
   .chips { z-index: 1; }

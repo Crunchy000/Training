@@ -8,8 +8,11 @@
 // The colours are the page's: --dot for the land and --pin for the lines
 // (site.css). It is drawn with WebGL; where there is none, or it fails, or
 // the browser takes it away, the same globe is drawn on a plain canvas, a
-// little less finely. The class "live" on <html> is this script's: with no
-// script the page has its words and pictures and no globe.
+// little less finely. Once the globe is whole, the script looks for what it
+// drew: a browser may say yes to all of it and draw nothing. If nothing is
+// there either way, it stops. The class "live" on <html> is this script's,
+// for as long as it draws: without it the page has its words, its pictures
+// and a still picture of the globe (.globe-still, site.css).
 import { STEP, LAND } from "./land.js";
 
 const root = document.documentElement;
@@ -121,8 +124,12 @@ function lined() {
   return { points: new Float32Array(l), spans, arcs };
 }
 
+// The square at the globe's middle, half as wide as the globe, in the
+// canvas's own pixels: [left, top, side].
+const middle = (view, ratio) => { const s = Math.max(8, Math.round(view.r * ratio)); return [Math.round(view.x * ratio - s / 2), Math.round(view.y * ratio - s / 2), s]; };
+
 // ---- drawn with WebGL. A way of drawing is { size(w, h, ratio), draw(view,
-// shown, time) }: view is where the globe's middle is, how large it is, and
+// shown, time), any(view) }: view is where the globe's middle is, how large it is, and
 // the longitude and latitude that face who looks.
 function fine(dotList, lineList, dot, pin) {
   const gl = canvas.getContext("webgl", { alpha: true, antialias: true, premultipliedAlpha: true }) || canvas.getContext("experimental-webgl");
@@ -184,6 +191,13 @@ function fine(dotList, lineList, dot, pin) {
         gl.drawArrays(gl.LINE_STRIP, first, n);
       });
     },
+    // Whether anything is there, in the square at the globe's middle. (Asked
+    // straight after draw: WebGL keeps what it drew for one frame.)
+    any(view) {
+      const [x, y, s] = middle(view, ratio), px = new Uint8Array(s * s * 4);
+      gl.readPixels(x, canvas.height - y - s, s, s, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return px.some((v, i) => i % 4 === 3 && v > 0);
+    },
   };
 }
 
@@ -244,6 +258,10 @@ function plain(dotList, lineList, dot, pin) {
       });
       c.globalAlpha = 1;
     },
+    any(view) {
+      const [x, y, s] = middle(view, ratio);
+      return c.getImageData(x, y, s, s).data.some((v, i) => i % 4 === 3 && v > 0);
+    },
   };
 }
 
@@ -294,9 +312,15 @@ function start() {
   // should be, and gets there slowly.
   const view = { lon: -0.4, lat: 0.3, x: 0, y: 0, r: 0, free: 0, set: false };
   const wrap = (a) => a - Math.PI * 2 * Math.round(a / (Math.PI * 2));
-  let last = 0, shown = 0, now = -1, odd = false;
+  let last = 0, shown = 0, now = -1, odd = false, sure = false, over = false, since = 0;
+  // Nothing can be drawn here: the still picture has the place again.
+  const stop = (why) => { over = true; root.classList.remove("live", "drawn"); console.warn(`globe: ${why}; the still picture is shown`); };
   function frame(time) {
+    if (over) return;
     requestAnimationFrame(frame);
+    since ||= time;
+    // (A canvas with no size, a frame that never comes whole: long enough.)
+    if (!sure && time - since > 8000) return stop("nothing was drawn in eight seconds");
     const dt = Math.min(0.05, (time - last) / 1000 || 0);
     last = time;
     size();
@@ -327,7 +351,14 @@ function start() {
     // (On a plain canvas every other frame is enough, and kinder.)
     odd = !odd;
     if (!rough || odd || !root.classList.contains("drawn")) {
-      try { painter.draw(view, shown, still.matches ? 0 : time / 1000); } catch (e) { if (rough) throw e; simply(e.message); return; }
+      try {
+        painter.draw(view, shown, still.matches ? 0 : time / 1000);
+        if (!sure && shown >= 1 && !(sure = painter.any(view))) throw new Error("nothing came of drawing it");
+      } catch (e) {
+        if (rough) return stop(e.message);
+        simply(e.message);
+        return;
+      }
     }
 
     // The names go with their places, and are gone behind the globe.

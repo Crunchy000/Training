@@ -5,7 +5,8 @@
 Two pages whose globe is drawn live: the land as dots, a name on each place,
 and lines between them. It turns to each place as the page is scrolled, a
 drag turns it by hand, and a name on it goes to that place's words. Without
-WebGL the page has its words and pictures and no globe.
+WebGL the same globe is drawn on a plain canvas, and where nothing can be
+drawn, or with no script, the first screen has a still picture of it.
 
 | Page | What it shows |
 |---|---|
@@ -24,6 +25,7 @@ Change it there, and copy it again:
 | `KIND/index.html` | a page |
 | `site.css` | how they look; a theme is four colours |
 | `globe.js` | draws the globe (WebGL, and nothing else) and moves the names |
+| `globe.webp` | the still picture of the globe, for where it cannot be drawn |
 | `land.js` | which dots are on land, from [Natural Earth](https://www.naturalearthdata.com) (public domain) |
 | `motion.js` | the heading as wide as the page, and what comes in as it is reached |
 | `*.jpg` | the places from orbit: astronauts' photographs, from NASA (public domain) |
