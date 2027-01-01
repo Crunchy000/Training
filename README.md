@@ -9,7 +9,7 @@ Hands-on courses that run in the browser.
 | Kubernetes: a cluster in your browser | <https://crunchy000.github.io/Training/kubernetes/> | [`kubernetes/`](kubernetes/README.md) |
 | Lab functions, in three parts: Functions, Tables, Singletons | <https://crunchy000.github.io/Training/functions/> | [`functions/`](functions/README.md) |
 | Playgrounds: Python, Ruby and JavaScript | <https://crunchy000.github.io/Training/playground/> | [`playground/`](playground/) |
-| 3D in the page: five models that build themselves or come apart as you scroll | <https://crunchy000.github.io/Training/3d/> | [`3d/`](3d/README.md) |
+| 3D in the page: six models that build themselves or come apart as you scroll | <https://crunchy000.github.io/Training/3d/> | [`3d/`](3d/README.md) |
 | A globe of dots, with the places of a table on it | <https://crunchy000.github.io/Training/globe/> | [`globe/`](globe/README.md) |
 | A launch page of animated emoji | <https://crunchy000.github.io/Training/liftoff/> | [`liftoff/`](liftoff/README.md) |
 | A header of tiled emoji: a wallpaper of emoji and words you choose, alive under the pointer | <https://crunchy000.github.io/Training/emoji/> | [`emoji/`](emoji/README.md) |
