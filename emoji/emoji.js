@@ -7,7 +7,7 @@
 //   data-spacing   close, roomy or wide: how far each is from the next
 //   data-paint     "theme": in the colours of the theme; else in their own
 //   data-animated  each emoji that Google has animated is that animation
-//                  (its first frame, while it is not playing); the page
+//                  (one frame of it, while it is not playing); the page
 //                  must have loaded lottie-canvas.js first
 //
 // The colours are the theme's: --bg, --deep and --light, where the canvas is.
@@ -115,17 +115,32 @@ class Wallpaper {
     for (const p of this.pictures ?? []) p.anim?.destroy();
     const lot = ++this.lot;
     this.pictures = things(d.emoji || "🙂").map((text, i) => {
-      const c = document.createElement("canvas"), x = c.getContext("2d", { willReadFrequently: true }), px = Math.round(this.size * 1.5 * ratio);
+      let c = document.createElement("canvas"), x = c.getContext("2d", { willReadFrequently: true });
+      const px = Math.round(this.size * 1.5 * ratio);
       const word = /^[\p{L}\p{N}\p{P}]+$/u.test(text);
       const font = word ? `${px * 0.72}px "Bagel Fat One", system-ui` : `${px * 0.78}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
       x.font = font;
       const long = x.measureText(text).width;
-      c.width = Math.max(px, Math.ceil(long * 1.08)); c.height = px;
+      c.width = word ? Math.max(px, Math.ceil(long * 1.08)) : px * 2; c.height = word ? px : px * 2;
       x.font = font; x.textAlign = "center"; x.textBaseline = "alphabetic";
-      const m = x.measureText(text), y = px / 2 + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+      const m = x.measureText(text), y = word ? px / 2 + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2 : px * 1.28;
       const own = [deep, light][i % 2];
       x.fillStyle = `rgb(${own.slice(0, 3)})`;
       x.fillText(text, c.width / 2, y);
+      if (!word) {
+        // An emoji is drawn with room to spare and then cut to what was
+        // drawn: what its font says of its size is not always so.
+        const p = x.getImageData(0, 0, c.width, c.height).data, n = c.width;
+        let l = n, t = n, r = -1, b = -1;
+        for (let k = 3, at = 0; k < p.length; k += 4, at++) if (p[k] > 8) { const u = at % n, v = (at - u) / n; if (u < l) l = u; if (u > r) r = u; if (v < t) t = v; if (v > b) b = v; }
+        const cut = document.createElement("canvas"), cx = cut.getContext("2d", { willReadFrequently: true });
+        cut.width = cut.height = px;
+        if (r >= l) {
+          const wide = r - l + 1, tall = b - t + 1, fit = Math.min(1, (px * 0.96) / Math.max(wide, tall));
+          cx.drawImage(c, l, t, wide, tall, (px - wide * fit) / 2, (px - tall * fit) / 2, wide * fit, tall * fit);
+        }
+        c = cut; x = cx;
+      }
       if (!word && themed) tint(x, c, deep, light, range(x.getImageData(0, 0, c.width, c.height).data));
       const pic = { c, wide: c.width / px, i, big: 1, px: Math.round(this.size * ({ prism: 2, lotus: 1.5 }[this.pattern] ?? 1.1) * ratio) };
       // Its animation, if it has one: nothing of it is drawn until that is known.
@@ -210,9 +225,9 @@ class Wallpaper {
   }
 
   // One animation for each kind of emoji, drawn on a canvas of its own. It
-  // plays from its first frame to its last, and then rests; the ones of the
-  // kind that play it are chosen as it starts, and the others show its first
-  // frame, which is what all of them show while it rests.
+  // plays once round, and then rests; the ones of the kind that play it are
+  // chosen as it starts, and the others show the frame it rests at, which
+  // is what all of them show while it rests.
   play(p, now) {
     const mine = (o) => o.i % this.pictures.length === p.i;
     if (!p.anim) {
@@ -220,20 +235,53 @@ class Wallpaper {
       c.width = c.height = p.px;
       try {
         p.anim = window.lottie.loadAnimation({ renderer: "canvas", loop: false, autoplay: false, animationData: structuredClone(p.data), rendererSettings: { context: x, clearCanvas: true } });
-        p.show = (frame) => { if (frame === p.shown) return; p.shown = frame; p.anim.goToAndStop(frame, true); if (this.paint) tint(x, c, this.paint.deep, this.paint.light, p.range ??= range(x.getImageData(0, 0, p.px, p.px).data)); };
-        p.show(0);
+        // Where it rests: its first frame, unless little of it is there yet
+        // (a dragon flies in from the side), and then the frame with most.
+        // One that passes the edge of its square fades there, not cut.
+        const frames = Math.floor(p.anim.totalFrames), px = p.px;
+        let most = -1, best = 0, first = 0, edge = false;
+        for (let q = 0; q < 5; q++) {
+          const frame = Math.floor((frames * q) / 5);
+          p.anim.goToAndStop(frame, true);
+          const d = x.getImageData(0, 0, px, px).data;
+          let on = 0;
+          for (let k = 3, at = 0; k < d.length; k += 4, at++) if (d[k] > 8) { on++; const u = at % px; edge ||= u < 2 || u > px - 3 || at < px * 2 || at >= px * (px - 2); }
+          if (!q) first = on;
+          if (on > most) { most = on; best = frame; }
+        }
+        if (edge) {
+          const mask = document.createElement("canvas"), mx = mask.getContext("2d"), soft = 0.1;
+          mask.width = mask.height = px;
+          for (const [a, b] of [[px, 0], [0, px]]) {
+            const g = mx.createLinearGradient(0, 0, a, b);
+            g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(soft, "#000"); g.addColorStop(1 - soft, "#000"); g.addColorStop(1, "rgba(0,0,0,0)");
+            mx.fillStyle = g; mx.fillRect(0, 0, px, px);
+            mx.globalCompositeOperation = "destination-in";
+          }
+          p.mask = mask;
+        }
+        p.show = (frame) => {
+          if (frame === p.shown) return;
+          p.shown = frame;
+          p.anim.goToAndStop(frame, true);
+          if (p.mask) { x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = "destination-in"; x.drawImage(p.mask, 0, 0); x.restore(); }
+          if (this.paint) tint(x, c, this.paint.deep, this.paint.light, p.range ??= range(x.getImageData(0, 0, px, px).data));
+        };
+        Object.assign(p, { frames, home: first >= most * 0.6 ? 0 : best });
+        p.show(p.home);
       } catch { p.data = null; p.wait = false; return; }
       const first = document.createElement("canvas");
       first.width = first.height = p.px;
       first.getContext("2d").drawImage(c, 0, 0);
-      Object.assign(p, { c: first, live: c, wide: 1, big: 0.96, wait: false, frames: p.anim.totalFrames, rate: p.anim.frameRate, rest: now + 600 + Math.random() * 2400 });
+      Object.assign(p, { c: first, live: c, wide: 1, big: 0.96, wait: false, rate: p.anim.frameRate, rest: now + 600 + Math.random() * 2400 });
       this.items.filter(mine).forEach((o, k) => { o.age = undefined; o.born = (k % 30) * 16; });
     }
     if (still) return;
     const frame = p.on ? ((now - p.from) / 1000) * p.rate : 0;
     if (p.on && frame < p.frames - 1) {
-      // Thirty pictures a second are enough, and half the work.
-      if (Math.floor(frame / 2) !== p.last) { p.last = Math.floor(frame / 2); p.show(Math.floor(frame)); }
+      // Thirty pictures a second are enough, and half the work. It goes
+      // once round, from where it rests and back to there.
+      if (Math.floor(frame / 2) !== p.last) { p.last = Math.floor(frame / 2); p.show((p.home + Math.floor(frame)) % p.frames); }
       return;
     }
     if (p.on) { p.on = false; p.rest = now + 500 + Math.random() * 2600; }
@@ -306,8 +354,9 @@ const PATTERNS = {
     }
     return out;
   },
-  stacks({ w, h, size }, _, n) {
-    const out = [], gap = size * 0.5, many = Math.ceil((h + size * 2) / gap), cols = Math.ceil(w / (size * 1.42)), wide = w / cols;
+  // (Close, each is half over the one behind it; wide, none touches another.)
+  stacks({ w, h, size, gap: far }, _, n) {
+    const out = [], gap = (size / far) * (0.5 + (far - 1) * 2.2), many = Math.ceil((h + size * 2) / gap), cols = Math.ceil(w / (size * 1.42)), wide = w / cols;
     for (let c = 0; c < cols; c++) for (let j = 0; j < many; j++) out.push({ i: c % n, move: (t) => {
       const all = many * gap, y = (((j * gap + (c % 2 ? 1 : 1) * t * (9 + (c * 7) % 11)) % all) + all) % all;
       return { x: (c + 0.5) * wide + Math.sin(t * 0.7 + y * 0.012 + c) * size * 0.1, y: y - size, turn: Math.sin(t * 0.5 + y * 0.01 + c) * 0.12, s: 1.12, z: y };

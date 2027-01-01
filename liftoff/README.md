@@ -17,9 +17,10 @@ words are written into the page. Change it there, and copy it again:
 | File | What it is |
 |---|---|
 | `index.html` | the page |
+| `dragon/index.html` | the same page with other words, emoji and colours: a noodle house, whose dragon flies through |
 | `site.css` | how it looks; a theme is the ground, the words and four tones |
 | `play.js` | fetches each animation and plays it: in view, once, under the pointer, or while its step is on |
 | `lottie-web.js` | the player, [lottie-web](https://github.com/airbnb/lottie-web)'s light build (MIT) |
 | `motion.js` | what comes in as it is reached, and where the pointer is |
-| `rocket.json` | the rocket, one of Google's [animated emoji](https://googlefonts.github.io/noto-emoji-animation/) (CC BY 4.0); the others are fetched from Google's server |
+| `rocket.json`, `dragon-flies.json` | the rocket and the dragon, two of Google's [animated emoji](https://googlefonts.github.io/noto-emoji-animation/) (CC BY 4.0); the others are fetched from Google's server |
 | `fonts/` | Gabarito and Onest (SIL Open Font License) |

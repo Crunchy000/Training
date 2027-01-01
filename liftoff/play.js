@@ -11,6 +11,8 @@
 //   data-plays="step"    plays while its step is the one that is on: see
 //                        "the steps", below
 //   data-boost           a click makes it hurry for a second
+//   data-soft            one that passes the edge of its square (a dragon,
+//                        which flies through it) fades there, and is not cut
 //
 // For who asks for less motion each is one still frame, from its middle.
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -53,6 +55,14 @@ async function draw(el) {
   // (The player writes in what it is given: each gets its own.)
   const a = lottie.loadAnimation({ container: el, renderer: "svg", loop: plays === "loop", autoplay: false, animationData: structuredClone(data) });
   Object.assign(el, { player: a, plays });
+  // (Whether any of it is ever far outside its square, seen or not.)
+  const all = "soft" in el.dataset && el.querySelector("svg > g");
+  for (let q = 0; all && q < 5 && !el.classList.contains("through"); q++) {
+    a.goToAndStop(Math.floor((a.totalFrames * q) / 5), true);
+    const b = all.getBBox();
+    if (b.width && Math.max(-b.x, -b.y, b.x + b.width - data.w, b.y + b.height - data.h) > data.w * 0.06) el.classList.add("through");
+  }
+  if (all) a.goToAndStop(0, true);
   el.classList.add("drawn");
   if (still) return a.goToAndStop(Math.round(a.totalFrames / 2), true);
   if (plays === "step") return el.dispatchEvent(new Event("drawn", { bubbles: true }));
