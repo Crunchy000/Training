@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en" class="tangerine">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Juno Vale, designer of playful things</title>
+  <meta name="description" content="Juno Vale designs toys, apps and packaging that people can&#39;t leave alone.">
+  <link rel="preload" href="fonts/bagel.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="site.css">
+  <script src="motion.js" type="module"></script>
+  <script src="emoji.js" type="module"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the page</a>
+  <header class="top">
+    <a class="name" href="./" data-clear>Juno Vale</a>
+    <nav aria-label="Main" data-clear>
+      <a href="#work">Work</a>
+      <a href="#about">About</a>
+      <a href="mailto:juno@vale.example">Say hi</a>
+    </nav>
+  </header>
+  <main id="main">
+
+<section class="hero">
+  <canvas data-emoji="🍋 🌵 🎈 🐙 🍄 hey" data-pattern="mosaic" data-size="large" data-spacing="roomy" data-paint="Theme" aria-hidden="true"></canvas>
+  <h1 data-clear>I make things you want to poke</h1>
+  
+  <form class="play" data-play data-clear aria-label="Change the wallpaper">
+    <label>Your emoji, or a word <input name="emoji" value="🍋 🌵 🎈 🐙 🍄 hey" autocomplete="off" maxlength="80"></label>
+    <fieldset class="patterns"><legend>Pattern</legend>
+      
+      <label><input type="radio" name="pattern" value="mosaic" checked><span>Mosaic</span></label><label><input type="radio" name="pattern" value="lotus" ><span>Lotus</span></label><label><input type="radio" name="pattern" value="stacks" ><span>Stacks</span></label><label><input type="radio" name="pattern" value="sprinkle" ><span>Sprinkle</span></label><label><input type="radio" name="pattern" value="prism" ><span>Prism</span></label><label><input type="radio" name="pattern" value="pile" ><span>Pile</span></label>
+    </fieldset>
+    <fieldset class="patterns"><legend>Spacing</legend>
+      
+      <label><input type="radio" name="spacing" value="close" ><span>Close</span></label><label><input type="radio" name="spacing" value="roomy" checked><span>Roomy</span></label><label><input type="radio" name="spacing" value="wide" ><span>Wide</span></label>
+    </fieldset>
+    <fieldset class="themes"><legend>Colour</legend>
+      
+      <label class="tangerine"><input type="radio" name="theme" value="tangerine" checked><span>Tangerine</span></label><label class="butter"><input type="radio" name="theme" value="butter" ><span>Butter</span></label><label class="moss"><input type="radio" name="theme" value="moss" ><span>Moss</span></label><label class="lagoon"><input type="radio" name="theme" value="lagoon" ><span>Lagoon</span></label><label class="lilac"><input type="radio" name="theme" value="lilac" ><span>Lilac</span></label><label class="bubblegum"><input type="radio" name="theme" value="bubblegum" ><span>Bubblegum</span></label><label class="cherry"><input type="radio" name="theme" value="cherry" ><span>Cherry</span></label><label class="midnight"><input type="radio" name="theme" value="midnight" ><span>Midnight</span></label>
+    </fieldset>
+  </form>
+  
+</section>
+
+<section class="work" id="work">
+  <h2>Things, poked</h2>
+  <ul>
+    
+    <li class="moss" data-in>
+      <a href="work/pickle-radio/">
+        <span class="cover">
+          <canvas data-emoji="🥒 📻 🎵" data-pattern="lotus" data-size="medium" data-spacing="roomy" data-paint="Theme" aria-hidden="true"></canvas>
+        </span>
+        <span class="title">Pickle Radio</span>
+        <span class="line">A kitchen radio with one knob, which everyone turns.</span>
+      </a>
+    </li>
+    
+    <li class="bubblegum" data-in>
+      <a href="work/snail-mail/">
+        <span class="cover">
+          <canvas data-emoji="🐌 💌" data-pattern="stacks" data-size="medium" data-spacing="roomy" data-paint="Theme" aria-hidden="true"></canvas>
+        </span>
+        <span class="title">Snail Mail</span>
+        <span class="line">An app that takes three days to send a message, on purpose.</span>
+      </a>
+    </li>
+    
+    <li class="lagoon" data-in>
+      <a href="work/yes-umbrella/">
+        <span class="cover">
+          <canvas data-emoji="☔ 🌈 💧" data-pattern="sprinkle" data-size="medium" data-spacing="roomy" data-paint="Theme" aria-hidden="true"></canvas>
+        </span>
+        <span class="title">Yes Umbrella</span>
+        <span class="line">An umbrella that is plain until it rains.</span>
+      </a>
+    </li>
+    
+    <li class="lilac" data-in>
+      <a href="work/dentist-for-dragons/">
+        <span class="cover">
+          <canvas data-emoji="🐲 🦷 🔥" data-pattern="prism" data-size="medium" data-spacing="roomy" data-paint="Theme" aria-hidden="true"></canvas>
+        </span>
+        <span class="title">Dentist for Dragons</span>
+        <span class="line">A waiting room that children ask to go back to.</span>
+      </a>
+    </li>
+    
+  </ul>
+</section>
+
+<section class="about" id="about">
+  <p class="says">I have spent eleven years finding out why people press one button and not the other. Mostly, it is because it looks like it would be fun.</p>
+  <div class="facts"><ul><li><p>Toys, packaging, apps, signs</p></li><li><p>Small teams, or just you</p></li><li><p>Two new projects at a time, never three</p></li><li><p>Free from March</p></li></ul></div>
+</section>
+</main>
+  <footer class="foot">
+    <canvas data-emoji="🍋 🌵 🎈 🐙 🍄 hey" data-pattern="pile" data-size="large" data-paint="Theme" aria-hidden="true"></canvas>
+    <p class="bye"><a data-fit href="mailto:juno@vale.example">Poke me back</a></p>
+    <p class="fine"><a href="../">Training</a> · juno@vale.example<br>A made-up designer.</p>
+  </footer>
+</body>
+</html>

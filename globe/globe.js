@@ -6,12 +6,15 @@
 // drawn with none given), "route" (each to the next) or "none".
 //
 // The colours are the page's: --dot for the land and --pin for the lines
-// (site.css). Without WebGL the page has its words and pictures and no
-// globe (the class "live" on <html> is this script's).
+// (site.css). It is drawn with WebGL; where there is none, or it fails, or
+// the browser takes it away, the same globe is drawn on a plain canvas, a
+// little less finely. The class "live" on <html> is this script's: with no
+// script the page has its words and pictures and no globe.
 import { STEP, LAND } from "./land.js";
 
 const root = document.documentElement;
-const canvas = document.querySelector("canvas.globe"), chips = document.querySelector(".chips");
+let canvas = document.querySelector("canvas.globe");
+const chips = document.querySelector(".chips");
 const RAD = Math.PI / 180;
 const places = [...document.querySelectorAll("[data-lat][data-lon]")]
   .map((e) => ({ e, name: e.dataset.place, lat: parseFloat(e.dataset.lat), lon: parseFloat(e.dataset.lon) }))
@@ -54,7 +57,7 @@ const DOTS = [`
   precision mediump float;
   uniform vec3 colour; varying float face, land, come;
   void main() {
-    float round = smoothstep(0.5, 0.36, length(gl_PointCoord - 0.5));
+    float round = 1.0 - smoothstep(0.36, 0.5, length(gl_PointCoord - 0.5));
     // The far side shows through, faintly; the sea more faintly still.
     float a = (face > 0.0 ? 0.16 + 0.84 * smoothstep(0.0, 0.5, face) : 0.13 * (1.0 + face * 0.6)) * (0.12 + 0.88 * land);
     gl_FragColor = vec4(colour, 1.0) * round * a * come;
@@ -77,29 +80,15 @@ const LINES = [`
     gl_FragColor = vec4(colour, 1.0) * a;
   }`];
 
-function start() {
-  const gl = canvas.getContext("webgl", { alpha: true, antialias: true, premultipliedAlpha: true });
-  if (!gl) throw new Error("no WebGL");
-  const program = ([vs, fs]) => {
-    const p = gl.createProgram();
-    for (const [type, text] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
-      const s = gl.createShader(type);
-      gl.shaderSource(s, text.replace(/NEAR/g, NEAR.toFixed(2)));
-      gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-      gl.attachShader(p, s);
-    }
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-    const at = {};
-    for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const u = gl.getActiveUniform(p, i); at[u.name] = gl.getUniformLocation(p, u.name); }
-    for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_ATTRIBUTES); i++) { const a = gl.getActiveAttrib(p, i); at[a.name] = gl.getAttribLocation(p, a.name); }
-    return { p, at };
-  };
-  const buffer = (list) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(list), gl.STATIC_DRAW); return b; };
-  const dots = program(DOTS), lines = program(LINES);
+const clamp = (v) => Math.min(1, Math.max(0, v));
+const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+const still = matchMedia("(prefers-reduced-motion: reduce)"), small = matchMedia("(max-width: 760px)");
+const colour = (name) => { const c = getComputedStyle(root).getPropertyValue(name).trim().match(/^#(..)(..)(..)$/); return c ? c.slice(1).map((h) => parseInt(h, 16)) : [153, 179, 255]; };
 
-  // ---- the dots: rings from the south, as land.mjs laid them
+// ---- what is drawn, for either way of drawing it
+// The dots, five numbers each: where (x, y, z), whether on land, and when it
+// comes, from 0 to 1. Rings from the south, as land.mjs laid them.
+function dotted() {
   const land = Uint8Array.from(atob(LAND), (c) => c.charCodeAt(0)), rows = Math.round(180 / STEP), d = [];
   let count = 0;
   for (let r = 0; r < rows; r++) {
@@ -112,10 +101,12 @@ function start() {
       d.push(...point(lat, lon), on, ((lon + 180) / 360) * 0.8 + Math.abs(Math.sin(count * 12.9898) * 43758.5453 % 1) * 0.2);
     }
   }
-  const dotted = buffer(d), dotCount = d.length / 5;
-
-  // ---- the lines: from a place to another over the shortest way, higher the
-  // further it is; and a ring round all of it
+  return new Float32Array(d);
+}
+// The lines, five numbers a point: where, how far along (0 to 1), and the
+// line's own number. From a place to another over the shortest way, higher
+// the further it is; and last a ring round all of it. spans: [first, points].
+function lined() {
   const l = [], spans = [];
   const span = (make, n, seed) => { spans.push([l.length / 5, n + 1]); for (let i = 0; i <= n; i++) l.push(...make(i / n), i / n, seed); };
   const mode = canvas.dataset.lines || "hub";
@@ -127,7 +118,147 @@ function start() {
   });
   const arcs = spans.length;
   span((t) => [Math.cos(t * Math.PI * 2) * 1.09, Math.sin(t * Math.PI * 2) * 1.09, 0], 160, 0);
-  const lined = buffer(l);
+  return { points: new Float32Array(l), spans, arcs };
+}
+
+// ---- drawn with WebGL. A way of drawing is { size(w, h, ratio), draw(view,
+// shown, time) }: view is where the globe's middle is, how large it is, and
+// the longitude and latitude that face who looks.
+function fine(dotList, lineList, dot, pin) {
+  const gl = canvas.getContext("webgl", { alpha: true, antialias: true, premultipliedAlpha: true }) || canvas.getContext("experimental-webgl");
+  if (!gl) throw new Error("no WebGL");
+  const program = ([vs, fs]) => {
+    const p = gl.createProgram();
+    for (const [type, text] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, text.replace(/NEAR/g, NEAR.toFixed(2)));
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || "a shader did not compile");
+      gl.attachShader(p, s);
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || "a program did not link");
+    const at = {};
+    for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const u = gl.getActiveUniform(p, i); at[u.name] = gl.getUniformLocation(p, u.name); }
+    for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_ATTRIBUTES); i++) { const a = gl.getActiveAttrib(p, i); at[a.name] = gl.getAttribLocation(p, a.name); }
+    return { p, at };
+  };
+  const buffer = (list) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, list, gl.STATIC_DRAW); return b; };
+  const dots = program(DOTS), lines = program(LINES);
+  const dotBuffer = buffer(dotList), lineBuffer = buffer(lineList.points);
+  // (A dot is a point, and some drivers draw no point larger than a pixel or two.)
+  const most = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)?.[1] ?? 1;
+  if (most < 24) throw new Error(`points of ${most} pixels at most`);
+  const rgb = (c) => c.map((v) => v / 255);
+  let w = 1, h = 1, ratio = 1;
+  return {
+    size(cw, ch, r) { w = cw; h = ch; ratio = r; gl.viewport(0, 0, canvas.width, canvas.height); },
+    draw(view, shown, time) {
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      const common = (g) => {
+        gl.useProgram(g.p);
+        gl.uniform2f(g.at.turn, view.lon, view.lat);
+        gl.uniform2f(g.at.centre, (view.x / w) * 2 - 1, 1 - (view.y / h) * 2);
+        gl.uniform2f(g.at.scale, (view.r / w) * 2, (view.r / h) * 2);
+        gl.uniform1f(g.at.shown, shown);
+      };
+      const feed = (g, b, fields, stride) => {
+        gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        let off = 0;
+        for (const [name, n] of fields) { if (g.at[name] >= 0) { gl.enableVertexAttribArray(g.at[name]); gl.vertexAttribPointer(g.at[name], n, gl.FLOAT, false, stride * 4, off * 4); } off += n; }
+      };
+      common(dots);
+      gl.uniform3fv(dots.at.colour, rgb(dot));
+      gl.uniform1f(dots.at.size, Math.max(1.6, view.r * STEP * RAD * 0.62) * ratio);
+      feed(dots, dotBuffer, [["at", 3], ["kind", 2]], 5);
+      gl.drawArrays(gl.POINTS, 0, dotList.length / 5);
+      common(lines);
+      gl.uniform1f(lines.at.time, time);
+      feed(lines, lineBuffer, [["at", 4], ["seed", 1]], 5);
+      lineList.spans.forEach(([first, n], i) => {
+        gl.uniform1f(lines.at.plain, i < lineList.arcs ? 0 : 1);
+        gl.uniform3fv(lines.at.colour, rgb(i < lineList.arcs ? pin : dot));
+        gl.drawArrays(gl.LINE_STRIP, first, n);
+      });
+    },
+  };
+}
+
+// ---- drawn on a plain canvas: the same dots and lines, by the same sums as
+// the shaders above, with the dots in a few strengths and not one each.
+function plain(dotList, lineList, dot, pin) {
+  const c = canvas.getContext("2d");
+  if (!c) throw new Error("no canvas");
+  const STRENGTHS = 7, paths = Array.from({ length: STRENGTHS }, () => []);
+  let ratio = 1;
+  return {
+    size(cw, ch, r) { ratio = r; },
+    draw(view, shown, time) {
+      c.setTransform(ratio, 0, 0, ratio, 0, 0);
+      c.clearRect(0, 0, canvas.width, canvas.height);
+      const cl = Math.cos(view.lon), sl = Math.sin(view.lon), ca = Math.cos(view.lat), sa = Math.sin(view.lat);
+      const turned = (x, y, z) => { const x1 = x * cl - z * sl, z1 = x * sl + z * cl, z2 = y * sa + z1 * ca, k = view.r / (1 - z2 * NEAR); return [view.x + x1 * k, view.y - (y * ca - z1 * sa) * k, z2]; };
+      const size = Math.max(1.6, view.r * STEP * RAD * 0.62);
+      for (const p of paths) p.length = 0;
+      for (let i = 0; i < dotList.length; i += 5) {
+        const land = dotList[i + 3], come = clamp((shown * 1.3 - dotList[i + 4]) / 0.3);
+        if (!come) continue;
+        const [x, y, z] = turned(dotList[i], dotList[i + 1], dotList[i + 2]);
+        const a = (z > 0 ? 0.16 + 0.84 * smooth(0, 0.5, z) : 0.13 * (1 + z * 0.6)) * (0.12 + 0.88 * land) * come;
+        const s = Math.max(1, size * (0.45 + 0.55 * land) * (z > 0 ? 1 : 0.72) * (0.45 + 0.55 * smooth(0, 0.55, Math.abs(z))) / (1 - z * NEAR)) * 0.42;
+        paths[Math.min(STRENGTHS - 1, Math.floor(Math.sqrt(a) * STRENGTHS))].push(x, y, s);
+      }
+      c.fillStyle = `rgb(${dot})`;
+      paths.forEach((p, k) => {
+        if (!p.length) return;
+        c.globalAlpha = ((k + 0.5) / STRENGTHS) ** 2;
+        c.beginPath();
+        for (let i = 0; i < p.length; i += 3) { c.moveTo(p[i] + p[i + 2], p[i + 1]); c.arc(p[i], p[i + 1], p[i + 2], 0, 6.2832); }
+        c.fill();
+      });
+      // The lines: each in pieces, since something travels along it.
+      const { points, spans, arcs } = lineList;
+      c.lineWidth = 1;
+      c.lineCap = "round";
+      spans.forEach(([first, n], k) => {
+        if (k >= arcs) {
+          c.strokeStyle = `rgb(${dot})`; c.globalAlpha = 0.16;
+          c.beginPath(); c.arc(view.x, view.y, view.r * 1.09, 0, 6.2832); c.stroke();
+          return;
+        }
+        c.strokeStyle = `rgb(${pin})`;
+        const seed = points[first * 5 + 4];
+        let from = turned(points[first * 5], points[first * 5 + 1], points[first * 5 + 2]);
+        for (let i = 1; i < n; i += 2) {
+          const j = (first + Math.min(i + 1, n - 1)) * 5, along = points[(first + i) * 5 + 3], to = turned(points[j], points[j + 1], points[j + 2]);
+          if (along <= shown * 1.6 - seed * 0.6) {
+            const tail = (1 - ((((along - time * 0.16 - seed) % 1) + 1) % 1)) ** 5;
+            c.globalAlpha = (0.34 + 0.66 * tail) * (to[2] > -0.05 ? 1 : 0.16);
+            c.beginPath(); c.moveTo(from[0], from[1]); c.lineTo(to[0], to[1]); c.stroke();
+          }
+          from = to;
+        }
+      });
+      c.globalAlpha = 1;
+    },
+  };
+}
+
+function start() {
+  const dotList = dotted(), lineList = lined(), dot = colour("--dot"), pin = colour("--pin");
+  // A canvas that WebGL has had gives no other way of drawing: a new one, then.
+  const anew = () => { const fresh = canvas.cloneNode(false); canvas.replaceWith(fresh); canvas = fresh; w = h = 0; };
+  let w = 0, h = 0, ratio = 1, painter, rough = false;
+  const simply = (why) => { console.warn(`globe: ${why}; drawn on a plain canvas`); anew(); rough = true; painter = plain(dotList, lineList, dot, pin); };
+  try {
+    painter = fine(dotList, lineList, dot, pin);
+    canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); simply("WebGL was taken away"); });
+  } catch (e) {
+    simply(e.message);
+  }
 
   // ---- the names, over the globe
   for (const p of places) {
@@ -137,16 +268,12 @@ function start() {
     chips.append(p.chip);
   }
 
-  const colour = (name) => { const c = getComputedStyle(root).getPropertyValue(name).trim().match(/^#(..)(..)(..)$/); return c ? c.slice(1).map((h) => parseInt(h, 16) / 255) : [0.6, 0.7, 1]; };
-  const dot = colour("--dot"), pin = colour("--pin");
-  const still = matchMedia("(prefers-reduced-motion: reduce)"), small = matchMedia("(max-width: 760px)");
-  let w = 0, h = 0, ratio = 1;
   const size = () => {
-    const r = Math.min(devicePixelRatio || 1, 2);
+    const r = Math.min(devicePixelRatio || 1, rough ? 1.5 : 2);
     if (w === canvas.clientWidth && h === canvas.clientHeight && r === ratio) return;
     w = canvas.clientWidth; h = canvas.clientHeight; ratio = r;
     canvas.width = Math.round(w * r); canvas.height = Math.round(h * r);
-    gl.viewport(0, 0, canvas.width, canvas.height);
+    painter.size(w, h, r);
   };
 
   // ---- a drag turns it; the page still scrolls up and down under a finger
@@ -167,7 +294,7 @@ function start() {
   // should be, and gets there slowly.
   const view = { lon: -0.4, lat: 0.3, x: 0, y: 0, r: 0, free: 0, set: false };
   const wrap = (a) => a - Math.PI * 2 * Math.round(a / (Math.PI * 2));
-  let last = 0, shown = 0, now = -1;
+  let last = 0, shown = 0, now = -1, odd = false;
   function frame(time) {
     requestAnimationFrame(frame);
     const dt = Math.min(0.05, (time - last) / 1000 || 0);
@@ -197,35 +324,11 @@ function start() {
     view.set = true;
     shown = still.matches ? 1 : Math.min(1, shown + dt * 0.55);
 
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    const common = (g) => {
-      gl.useProgram(g.p);
-      gl.uniform2f(g.at.turn, view.lon, view.lat);
-      gl.uniform2f(g.at.centre, (view.x / w) * 2 - 1, 1 - (view.y / h) * 2);
-      gl.uniform2f(g.at.scale, (view.r / w) * 2, (view.r / h) * 2);
-      gl.uniform1f(g.at.shown, shown);
-    };
-    const feed = (g, b, fields, stride) => {
-      gl.bindBuffer(gl.ARRAY_BUFFER, b);
-      let off = 0;
-      for (const [name, n] of fields) { if (g.at[name] >= 0) { gl.enableVertexAttribArray(g.at[name]); gl.vertexAttribPointer(g.at[name], n, gl.FLOAT, false, stride * 4, off * 4); } off += n; }
-    };
-    common(dots);
-    gl.uniform3fv(dots.at.colour, dot);
-    gl.uniform1f(dots.at.size, Math.max(1.6, view.r * STEP * RAD * 0.62) * ratio);
-    feed(dots, dotted, [["at", 3], ["kind", 2]], 5);
-    gl.drawArrays(gl.POINTS, 0, dotCount);
-    common(lines);
-    gl.uniform1f(lines.at.time, still.matches ? 0 : time / 1000);
-    feed(lines, lined, [["at", 4], ["seed", 1]], 5);
-    spans.forEach(([first, n], i) => {
-      gl.uniform1f(lines.at.plain, i < arcs ? 0 : 1);
-      gl.uniform3fv(lines.at.colour, i < arcs ? pin : dot);
-      gl.drawArrays(gl.LINE_STRIP, first, n);
-    });
+    // (On a plain canvas every other frame is enough, and kinder.)
+    odd = !odd;
+    if (!rough || odd || !root.classList.contains("drawn")) {
+      try { painter.draw(view, shown, still.matches ? 0 : time / 1000); } catch (e) { if (rough) throw e; simply(e.message); return; }
+    }
 
     // The names go with their places, and are gone behind the globe.
     const cl = Math.cos(view.lon), sl = Math.sin(view.lon), ca = Math.cos(view.lat), sa = Math.sin(view.lat);
