@@ -86,7 +86,7 @@ async function start() {
       const b = new T.Box3().setFromObject(o);
       if (b.isEmpty()) continue;
       const mid = b.getCenter(V());
-      const part = { home: mid.clone().sub(centre).multiplyScalar(unit), low: (b.min.y - box.min.y) * unit, off: V(), push: V() };
+      const part = { home: mid.clone().sub(centre).multiplyScalar(unit), low: (b.min.y - box.min.y) * unit, tall: (b.max.y - b.min.y) * unit, off: V(), push: V() };
       const back = new T.Matrix4().makeTranslation(-mid.x, -mid.y, -mid.z);
       o.traverse((c) => {
         if (!c.isMesh) return;
@@ -109,9 +109,11 @@ async function start() {
       }
       p.turn = new T.Quaternion().setFromEuler(new T.Euler((rnd() - 0.5) * 5, (rnd() - 0.5) * 6, (rnd() - 0.5) * 5));
       p.wave = rnd() * 7;
-      // When its turn comes: the lowest first, and among those the nearest.
-      const h = p.low / Math.max(height, 0.01), d = Math.hypot(p.home.x, p.home.z) / wide;
-      p.at = build ? h * 0.82 + (Math.atan2(p.home.z, p.home.x) / Math.PI + 1) * 0.06 + rnd() * 0.06 : (1 - h) * 0.62 + (1 - d) * 0.3 + rnd() * 0.08;
+      // When its turn comes. Built: the lowest first, and among those the
+      // nearest. Taken apart: the highest and the outermost first, and what
+      // the rest stands on (a floor, a pavement) last of all.
+      const h = p.low / Math.max(height, 0.01), d = Math.hypot(p.home.x, p.home.z) / wide, ground = p.low < height * 0.02 && p.tall < height * 0.06;
+      p.at = build ? h * 0.82 + (Math.atan2(p.home.z, p.home.x) / Math.PI + 1) * 0.06 + rnd() * 0.06 : ground ? 0.86 + rnd() * 0.14 : ((1 - h) * 0.62 + (1 - d) * 0.3 + rnd() * 0.08) * 0.86;
     }
     const group = new T.Group();
     for (const l of looks.values()) {
@@ -217,7 +219,7 @@ async function start() {
     sun.intensity = space ? 3.4 : 2.4;
     scene.environmentIntensity = space ? 0.38 : 0.72;
     sun.position.set(space ? -7 : 5, space ? 7 : 11, space ? 6 : 6).applyAxisAngle(V(0, 1, 0), yaw);
-    floor.visible = m.build;
+    floor.visible = m.build || !space;
     floor.material.opacity = 0.24 * (1 - loose);
     stars.visible = space;
     stars.rotation.y = now * 0.000012;

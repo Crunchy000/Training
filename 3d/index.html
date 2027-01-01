@@ -3,60 +3,34 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Loose Parts: Nothing comes finished.</title>
-  <meta name="description" content="Building sets that go up in an evening and come down in a minute. Scroll to put the first one together, and drag to turn it.">
+  <title>3D in the page: one template, six models</title>
+  <meta name="description" content="Six pages from one site template. Each has a model that is drawn live and builds itself or comes apart as the page is scrolled.">
   <link rel="preload" href="fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="site.css">
-  <script src="motion.js" type="module"></script>
-  <script src="models.js" type="module"></script>
+  <style>
+    .lobby { min-height: 100svh; }
+    .lobby h1 { font-size: clamp(54px, 10vw, 170px); }
+    .lobby .lead { max-width: 46ch; margin: clamp(20px, 3vw, 40px) 0 clamp(30px, 4vw, 60px); font-size: clamp(18px, 1.6vw, 24px); }
+    .lobby li a { grid-template-columns: 110px 1fr minmax(0, 22rem); align-items: center; }
+    .lobby li img { width: 110px; height: 80px; object-fit: contain; }
+    @media (max-width: 760px) { .lobby li a { grid-template-columns: 80px 1fr; } .lobby li img { width: 80px; height: 60px; grid-row: span 2; } .lobby li .name { grid-column: auto; } .lobby li span:last-child { text-align: left; } }
+  </style>
 </head>
 <body>
-  <a class="skip" href="#main">Skip to the page</a>
   <main id="main">
-
-<canvas class="models" aria-hidden="true"></canvas>
-
-<section class="set sky first" id="weekend-house" data-scroll="pin" data-model="house.glb" data-motion="build">
-  <div class="behind"><h1 class="mark" data-fit>Loose Parts</h1></div>
-  <div class="stage">
-    
-    <div class="opening">
-      <p class="tagline">Nothing comes finished.</p>
-      <p>Building sets that go up in an evening and come down in a minute. Scroll to put the first one together, and drag to turn it.</p>
-    </div>
-    
-    <img class="picture" src="house.webp" alt="A white brick house with a red roof, two trees and a garden" loading="lazy" width="1600" height="1200">
-    <div class="steps">
-      <div class="step title"><h2>The weekend house</h2><p>212 pieces, and nobody has ever needed the leaflet.</p></div>
-      <div class="story"><h2>Start with the lawn</h2><p>Twelve green plates, so that there is somewhere to stand.</p><h2>Then the walls go round</h2><p>Long bricks and short ones, each course laid across the joins of the last. That is why it holds.</p><h2>The roof goes on last</h2><p>One slope at a time, until they meet. Leave the chimney to whoever has been good.</p></div>
-    </div>
-  </div>
-</section>
-
-<section class="set space " id="moon-base" data-scroll="pin" data-model="moonbase.glb" data-motion="apart">
-  
-  <div class="stage">
-    
-    <img class="picture" src="moonbase.webp" alt="A moon base with a rocket, domes and a hangar on a floating piece of ground" loading="lazy" width="1600" height="1200">
-    <div class="steps">
-      <div class="step title"><h2>Moon base</h2><p>This one you get built. The fun is in taking it to pieces.</p></div>
-      <div class="story"><h2>The rocket first</h2><p>Nose, stages, fins. It was only ever held together by being upright.</p><h2>Then everything you can lift</h2><p>Domes off, corridors out, and somebody please take in the astronauts.</p><h2>And then the moon</h2><p>The ground was pieces, too. There is a bag for them in the box.</p></div>
-    </div>
-  </div>
-</section>
-
-<section class="shelf">
-  <h2>On the shelf</h2>
+  <section class="shelf lobby">
+  <h1>One template, six models</h1>
+  <p class="lead">Each page is the same site template with other words, colours and a model of its own. The model is drawn live, with no video: scroll to build it or take it apart, and drag to turn it.</p>
   <ul>
-    
-    <li><a href="#weekend-house"><span class="name">The weekend house</span><span>212 pieces</span><span>$64</span></a></li>
-    
-    <li><a href="#moon-base"><span class="name">Moon base</span><span>90 pieces</span><span>$89</span></a></li>
-    
+    <li><a href="house/"><img src="house.webp" alt="" width="220" height="160" loading="lazy"><span class="name">Loose Parts</span><span>A brick house builds itself</span></a></li>
+    <li><a href="moonbase/"><img src="moonbase.webp" alt="" width="220" height="160" loading="lazy"><span class="name">Far Side</span><span>A moon base comes apart</span></a></li>
+    <li><a href="flat/"><img src="flat.webp" alt="" width="220" height="160" loading="lazy"><span class="name">Moving Day</span><span>A furnished flat is carried out</span></a></li>
+    <li><a href="works/"><img src="works.webp" alt="" width="220" height="160" loading="lazy"><span class="name">Linework</span><span>A factory line is unbolted</span></a></li>
+    <li><a href="street/"><img src="street.webp" alt="" width="220" height="160" loading="lazy"><span class="name">Storey</span><span>A street comes down floor by floor</span></a></li>
+    <li><a href="shop/"><img src="shop.webp" alt="" width="220" height="160" loading="lazy"><span class="name">Popshop</span><span>A shop packs up for the weekend</span></a></li>
   </ul>
-  <p class="mail">Want one, or have one to add? <a href="mailto:hello@looseparts.example">hello@looseparts.example</a></p>
-  <p class="fine"><a href="../">Training</a> · A made-up shop. Models made with the Brick Kit and the Space Kit by Kenney (kenney.nl), which are free for any use.</p>
-</section>
-</main>
+  <p class="fine"><a href="../">Training</a> · Made-up companies. The models are made with kits by Kenney (kenney.nl), which are free for any use.</p>
+  </section>
+  </main>
 </body>
 </html>

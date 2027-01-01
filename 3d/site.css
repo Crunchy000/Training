@@ -20,6 +20,9 @@ html:not(.live) .models { display: none; }
 .set { --ground: #a9d4ff; color: var(--ink); background: var(--ground); }
 .set.sand { --ground: #f3d9b0; }
 .set.mint { --ground: #a5e3c4; }
+.set.amber { --ground: #ffcf70; }
+.set.rose { --ground: #ffc1cc; }
+.set.dusk { --ground: #27315e; color: #fff; }
 .set.space { --ground: #0c1230; color: #fff; }
 .live .set { height: calc((var(--steps, 4) + 1.4) * 100svh); touch-action: pan-y; }
 .behind { position: sticky; top: 0; height: 0; }
@@ -56,8 +59,10 @@ html:not(.live) .steps { display: grid; gap: 44px; }
 html:not(.live) .picture { max-height: 70svh; width: auto; margin: 0 auto; }
 
 .shelf { position: relative; z-index: 2; background: #ffc42e; padding: clamp(70px, 9vw, 150px) var(--gut) 20px; }
-.shelf ul { margin: clamp(30px, 4vw, 60px) 0 clamp(60px, 9vw, 150px); border-bottom: 3px solid; }
-.shelf li a { display: grid; grid-template-columns: 1fr 9rem 5rem; align-items: baseline; gap: 16px; padding: 18px 0; border-top: 3px solid; text-decoration: none; font-size: 20px; transition: padding 0.25s, background 0.25s, color 0.25s; }
+.shelf.ink { background: var(--ink); color: #ffc42e; }
+.shelf h2 { margin-bottom: clamp(30px, 4vw, 60px); }
+.shelf ul { margin: 0 0 clamp(60px, 9vw, 150px); border-bottom: 3px solid; }
+.shelf li a { display: grid; grid-template-columns: 1fr 9rem; align-items: baseline; gap: 16px; padding: 18px 0; border-top: 3px solid; text-decoration: none; font-size: 20px; transition: padding 0.25s, background 0.25s, color 0.25s; }
 .shelf li a:hover { background: var(--ink); color: #ffc42e; padding-inline: 18px; }
 .name { font-size: clamp(30px, 3.6vw, 58px); }
 .shelf li span:last-child { text-align: right; }
