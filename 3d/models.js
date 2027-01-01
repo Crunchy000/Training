@@ -44,7 +44,7 @@ addEventListener("resize", turn);
 turn();
 
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
-const ease = (v) => v * v * (3 - 2 * v);
+const ease = (v) => v * v * (3 - 2 * v), out = (v, n) => 1 - (1 - v) ** n; // out: fast at first, and slower to the end
 
 async function start() {
   const T = await import("./three.js");
@@ -76,61 +76,82 @@ async function start() {
   // The same numbers on every visit, so that a page looks as it did.
   const dice = (seed) => () => (seed = (seed * 48271) % 2147483647) / 2147483647;
 
-  // ---- words in bricks (data-write): the file has the bricks, 2 studs by 2,
-  // 4, 6 and 8, each an object named by its size, and the words are laid
-  // with them. A letter is 7 dots high, and a dot is 2 studs by 2 courses.
-  const STUD = 0.08, COURSE = 0.096, PAINTS = ["#e2402f", "#ffc42e", "#2456c8", "#3fa35b", "#ff8fb1", "#f4f1ea"];
-  // (Each letter: how wide it is, and its 7 rows, in base 32.)
-  const FONT = Object.fromEntries("A5ehhvhhh B5uhhuhhu C5fgggggf D5uhhhhhu E5vgguggv F5vgguggg G5fggnhhe H5hhhvhhh I37222227 J572222ic K5hikokih L5ggggggv M5hrllhhh N5hppljjh O5ehhhhhe P5uhhuggg Q5ehhhlid R5uhhukih S5fgge11u T5v444444 U5hhhhhhe V5hhhhha4 W5hhhllrh X5hha4ahh Y5hha4444 Z5v1248gv 05ehjlphe 132622227 25eh1248v 35u11e11u 45hhhv111 55vggu11u 65egguhhe 75v124444 85ehhehhe 95ehhf11e .10000001 ,20000012 !11111101 ?5eh12404 -30007000 '11100000 &5ciiciid +30027200 :10010010 /511248gg".split(" ").map((g) => [g[0], [+g[1], [...g.slice(2)].map((c) => parseInt(c, 32))]]));
-  function written(kit, words) {
+  // ---- words in bricks (data-write): the file has the bricks, 2 studs deep
+  // and 1, 2, 4, 6 and 8 long, each an object named by its size (2x1 ... 2x8),
+  // and the words are laid with them: the page's own letters, as heavy as
+  // they come, a stud for each dot across and a course for each dot up, in
+  // stripes of colour from the ground.
+  const STUD = 0.08, COURSE = 0.096, HIGH = 16, STRIPES = ["#2456c8", "#3fa35b", "#ffc42e", "#e2402f"];
+  async function written(kit, words) {
     const model = new T.Group(), paints = new Map();
-    const brick = (long, x, y, z, paint) => {
+    const brick = (long, x, y, paint) => {
       const o = kit.getObjectByName(`2x${long}`).clone(true);
       o.traverse((c) => {
         if (!c.isMesh) return;
         if (!paints.has(paint)) { const m = c.material.clone(); m.color.set(paint); paints.set(paint, m); }
         c.material = paints.get(paint);
       });
-      o.position.set((x + long / 2) * STUD, y * COURSE, z * STUD);
+      o.position.set((x + long / 2) * STUD, y * COURSE, 0);
       model.add(o);
     };
-    // A row of studs from x, as long bricks; the next course up starts with
-    // a short one, so that no join is over another.
-    const row = (x, long, y, z, paint, odd) => {
-      if (odd && long > 2) { brick(2, x, y, z, paint); x += 2; long -= 2; }
-      while (long > 0) { const n = Math.min(8, long); brick(n, x, y, z, paint); x += n; long -= n; }
+    // A row of studs from x, as the longest bricks that fit; every other
+    // course starts with a short one, so that no join is over another.
+    const row = (x, long, y, paint) => {
+      const lay = (n) => { brick(n, x, y, paint); x += n; long -= n; };
+      if (y % 2 && long > 2) lay(long % 2 ? 1 : 2);
+      while (long > 0) lay([8, 6, 4, 2, 1].find((n) => n <= long));
     };
     const lines = [];
-    for (const word of words.toUpperCase().replace(/[^A-Z0-9.,!?&+:/'\- ]/g, "").slice(0, 36).split(/\s+/).filter(Boolean)) {
-      if (lines.length && lines.at(-1).length + word.length < (small.matches ? 5 : 9)) lines[lines.length - 1] += ` ${word}`;
+    for (const word of words.toUpperCase().trim().slice(0, 36).split(/\s+/).filter(Boolean)) {
+      if (lines.length && lines.at(-1).length + word.length < (small.matches ? 5 : 7)) lines[lines.length - 1] += ` ${word}`;
       else lines.push(word);
     }
-    const wide = (line) => [...line].reduce((w, c) => w + (c === " " ? 3 : FONT[c][0] + 1), -1) * 2;
-    const most = Math.max(...lines.map(wide)) + 4;
-    // (A colour for each letter, in the order they are read.)
-    let y = 0, count = 0;
-    const first = lines.map((line) => { const at = count; count += line.replace(/ /g, "").length; return at; });
-    lines.map((line, i) => [line, first[i]]).reverse().forEach(([line, at]) => {
-      // What it stands on: the ground, or the line below.
-      for (const z of y ? [0] : [-2, 0, 2]) row(-most / 2, most, y, z, "#f4f1ea", z === 0);
-      y++;
-      let x = -wide(line) / 2;
+    // The letters, drawn small: a course of bricks is 8 dots of the drawing
+    // high, and a stud as many across as it is wider or narrower than that.
+    const family = getComputedStyle(document.body).fontFamily;
+    await document.fonts.load(`800 40px ${family}`, words.toUpperCase()).catch(() => {});
+    const UP = 8, ACROSS = (UP * STUD) / COURSE, rows = HIGH + 2;
+    const pen = Object.assign(document.createElement("canvas"), { width: 2048, height: rows * UP }).getContext("2d", { willReadFrequently: true });
+    pen.font = `800 100px ${family}`;
+    pen.font = `800 ${(100 * HIGH * UP) / (pen.measureText("H").actualBoundingBoxAscent || 70)}px ${family}`;
+    const drawn = lines.map((line) => {
+      // (Each letter starts on a stud, and a stud is left between two.)
+      pen.clearRect(0, 0, 2048, rows * UP);
+      let x = ACROSS;
       for (const c of line) {
-        if (c === " ") { x += 6; continue; }
-        const [w, rows] = FONT[c], paint = PAINTS[at++ % PAINTS.length];
-        rows.forEach((bits, r) => {
-          for (let i = 0; i < w; i++) {
-            if (!((bits >> (w - 1 - i)) & 1)) continue;
-            let run = 1;
-            while (i + run < w && (bits >> (w - 1 - i - run)) & 1) run++;
-            for (const up of [0, 1]) row(x + i * 2, run * 2, y + (6 - r) * 2 + up, 0, paint, up === 1);
-            i += run;
-          }
-        });
-        x += (w + 1) * 2;
+        pen.fillText(c, x, (HIGH + 1) * UP);
+        x = Math.ceil((x + pen.measureText(c).width) / ACROSS + (c === " " ? 0 : 0.6)) * ACROSS;
       }
-      y += 14;
+      const wide = Math.min(Math.ceil(x / ACROSS), Math.floor(2048 / ACROSS)), ink = pen.getImageData(0, 0, 2048, rows * UP).data, studs = [];
+      for (let r = 0; r < rows; r++) {
+        const on = [];
+        for (let i = 0; i < wide; i++) {
+          let sum = 0, n = 0;
+          for (let py = r * UP; py < (r + 1) * UP; py++) for (let px = Math.round(i * ACROSS); px < Math.round((i + 1) * ACROSS); px++, n++) sum += ink[(py * 2048 + px) * 4 + 3];
+          on.push(sum > n * 255 * 0.5);
+        }
+        studs.push(on);
+      }
+      return { wide, studs };
     });
+    // The last line stands on the ground, and the others over it.
+    let y = 0;
+    [...drawn].reverse().forEach(({ wide, studs }) => {
+      studs.reverse().forEach((on, r) => {
+        const paint = STRIPES[Math.min(STRIPES.length - 1, Math.max(0, Math.floor(((r - 1) / HIGH) * STRIPES.length)))];
+        for (let i = 0; i < wide; i++) {
+          if (!on[i]) continue;
+          let run = 1;
+          while (on[i + run]) run++;
+          row(i - wide / 2, run, y + r, paint);
+          i += run;
+        }
+      });
+      y += rows + 2;
+    });
+    // (What nothing is under is left as it is: a headline may float.)
+    const box = new T.Box3().setFromObject(model);
+    model.position.y = -box.min.y;
     model.updateMatrixWorld(true);
     return model;
   }
@@ -139,7 +160,7 @@ async function start() {
   async function load(section) {
     const file = (await loader.loadAsync(section.dataset.model)).scene;
     file.updateMatrixWorld(true);
-    const model = section.dataset.write?.trim() ? written(file, section.dataset.write) : file;
+    const model = section.dataset.write?.trim() ? await written(file, section.dataset.write) : file;
     model.updateMatrixWorld(true);
     let top = model;
     while (top.children.length === 1 && !top.isMesh) top = top.children[0];
@@ -240,12 +261,12 @@ async function start() {
     const space = m.section.classList.contains("space"), phone = small.matches;
     // How far it is: what is before and after is for looking at it.
     // (What grows has its ground from the start.)
-    const all = m.grow ? 0.25 + clamp((p - 0.1) / 0.72) * 0.75 : m.build ? clamp((p - 0.26) / 0.62) : clamp((p - 0.24) / 0.5), gone = m.build ? 0 : ease(clamp((p - 0.74) / 0.26));
+    const all = m.grow ? 0.25 + clamp((p - 0.1) / 0.72) * 0.75 : m.build ? out(clamp((p - 0.3) / 0.66), 1.3) : clamp((p - 0.24) / 0.5), gone = m.build ? 0 : ease(clamp((p - 0.74) / 0.26));
     // (Words end up facing whoever reads them.)
     const yaw = (m.words ? -0.95 + p * 1.2 : m.build ? -0.7 + p * 1.5 : 0.5 + p * 1.1) + m.turn + (hover && mouse.x < 2 ? mouse.x * 0.06 : 0);
     const loose = m.grow ? 1 - ease(clamp((p - 0.04) / 0.3)) : m.build ? 1 - ease(clamp((p - 0.14) / 0.36)) : all;
     const tilt = m.grow ? 0.5 - p * 0.14 : m.build ? 0.3 - loose * 0.1 : 0.52 - p * 0.2;
-    const far = (phone ? 17.5 : m.build ? 12 : 11.2) * (m.words ? (phone ? 1.3 : 0.82) : 1) + (m.grow ? 0 : m.build ? loose * 2 : all * 7);
+    const far = (phone ? 17.5 : m.build ? 12 : 11.2) * (m.words ? (phone ? 1.42 : 1.02) : 1) + (m.grow ? 0 : m.build ? loose * 2 : all * 7);
     const eye = m.grow ? m.height * 0.3 : m.build ? 1.15 + loose * 1.5 : m.height * 0.33;
     camera.position.set(Math.sin(yaw) * Math.cos(tilt) * far, eye + Math.sin(tilt) * far, Math.cos(yaw) * Math.cos(tilt) * far);
     camera.lookAt(0, eye, 0);
@@ -259,7 +280,8 @@ async function start() {
 
     for (const q of m.parts) {
       // Its own time, from 0 (loose, if it is being built) to 1.
-      const u = clamp((all * 1.28 - q.at) / 0.28), k = ease(clamp(u / 0.8)), lift = (1 - clamp((u - 0.8) / 0.2) ** 2) * 0.55;
+      // (A part that is built sets off fast, and comes to rest slowly.)
+      const u = clamp((all * 1.28 - q.at) / 0.28), k = out(u, 3), lift = (1 - u) ** 1.5 * 0.55;
       const free = m.grow ? 0 : m.build ? 1 - k : ease(u), size = m.grow ? back(u) : 1;
       // (What grows, grows from its foot.)
       if (m.grow) P.copy(q.home).setY(q.home.y - (q.tall / 2) * (1 - size));
