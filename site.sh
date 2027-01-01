@@ -3,8 +3,8 @@
 # page (site/) at the root, the Kubernetes course at /kubernetes/ and the
 # playgrounds at /playground/, the functions course at /functions/, the 3D
 # pages at /3d/, the globe at /globe/, the page of animated emoji at
-# /liftoff/, the header of tiled emoji at /emoji/ the sites with films at
-# /films/ and the pages lit by a gradient at /gradients/. Run kubernetes/build.sh and functions/docstore/build.sh first.
+# /liftoff/, the header of tiled emoji at /emoji/, the sites with films at /films/ and the pages lit by a gradient
+# at /gradients/. Run kubernetes/build.sh and functions/docstore/build.sh first.
 #   ./site.sh [version]     stage (version: the cache-busting stamp, default "dev")
 #   ./site.sh serve         stage, then serve on http://localhost:8000
 set -euo pipefail
