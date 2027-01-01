@@ -3,10 +3,10 @@
 /* A theme is the ground, the words, what a button is, and four tones that
    the cards and the stage take in turn. Home's Theme names one: Cream (as
    here), Night or Mint. */
-:root { color-scheme: light; --ground: #f5efe2; --text: #171a2e; --hot: #ff5630; --t1: #ffd84d; --t2: #bcd2ff; --t3: #ffc4d3; --t4: #bfead0; --gut: clamp(18px, 4vw, 64px); }
-.night { color-scheme: dark; --ground: #10122b; --text: #f5efe2; --hot: #ffd84d; --t1: #2c3170; --t2: #4a2d6b; --t3: #1d4d55; --t4: #6b3340; }
-.lacquer { color-scheme: dark; --ground: #a51d1d; --text: #fff2d6; --hot: #ffcd4f; --t1: #7a1116; --t2: #8a5a12; --t3: #1f5a44; --t4: #5b2346; }
-.mint { --ground: #dff5e6; --text: #0f2e27; --hot: #0f2e27; --t1: #fff; --t2: #ffe27a; --t3: #ffc9b8; --t4: #b9dcff; }
+:root { color-scheme: light; --shade: #171a2e; --shine: #fff6e0; --ground: #f5efe2; --text: #171a2e; --hot: #ff5630; --t1: #ffd84d; --t2: #bcd2ff; --t3: #ffc4d3; --t4: #bfead0; --gut: clamp(18px, 4vw, 64px); }
+.night { color-scheme: dark; --shade: #4a3fb0; --shine: #ffe9a0; --ground: #10122b; --text: #f5efe2; --hot: #ffd84d; --t1: #2c3170; --t2: #4a2d6b; --t3: #1d4d55; --t4: #6b3340; }
+.lacquer { color-scheme: dark; --shade: #b5531a; --shine: #ffedbd; --ground: #a51d1d; --text: #fff2d6; --hot: #ffcd4f; --t1: #7a1116; --t2: #8a5a12; --t3: #1f5a44; --t4: #5b2346; }
+.mint { --shade: #0f2e27; --shine: #fff; --ground: #dff5e6; --text: #0f2e27; --hot: #0f2e27; --t1: #fff; --t2: #ffe27a; --t3: #ffc9b8; --t4: #b9dcff; }
 * { box-sizing: border-box; min-width: 0; }
 html { scroll-behavior: smooth; overflow-x: clip; }
 html.still { scroll-behavior: auto; }
@@ -28,10 +28,9 @@ h1, h2, h3, .name, .button, .band { font-family: Gabarito, Onest, system-ui, san
    class "plain"), the emoji is in it as text; else nothing is until it is
    drawn, and then it comes in. */
 [data-lottie] { display: grid; place-items: center; aspect-ratio: 1; line-height: 1; font-family: "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif; user-select: none; }
-[data-lottie] svg { display: block; width: 100%; height: 100%; }
+[data-lottie] canvas { display: block; width: 100%; height: 100%; }
 .js [data-lottie]:not(.drawn, .plain) { visibility: hidden; }
-[data-lottie].through svg { -webkit-mask-image: linear-gradient(to right, transparent, #000 10%, #000 90%, transparent), linear-gradient(transparent, #000 10%, #000 90%, transparent); mask-image: linear-gradient(to right, transparent, #000 10%, #000 90%, transparent), linear-gradient(transparent, #000 10%, #000 90%, transparent); -webkit-mask-composite: source-in; mask-composite: intersect; }
-.js:not(.still) [data-lottie].drawn svg { animation: come 0.45s ease-out both; }
+.js:not(.still) [data-lottie].drawn canvas { animation: come 0.45s ease-out both; }
 @keyframes come { from { opacity: 0; } }
 
 .top { position: absolute; z-index: 5; inset: 0 0 auto; display: flex; align-items: center; gap: 28px; padding: 18px var(--gut); }
