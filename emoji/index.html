@@ -7,6 +7,7 @@
   <meta name="description" content="Juno Vale designs toys, apps and packaging that people can&#39;t leave alone.">
   <link rel="preload" href="fonts/bagel.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="site.css">
+  <script src="lottie-canvas.js" defer></script>
   <script src="motion.js" type="module"></script>
   <script src="emoji.js" type="module"></script>
 </head>
@@ -23,7 +24,7 @@
   <main id="main">
 
 <section class="hero">
-  <canvas data-emoji="🍋 🌵 🎈 🐙 🍄 hey" data-pattern="mosaic" data-size="large" data-spacing="roomy" data-paint="Theme" aria-hidden="true"></canvas>
+  <canvas data-emoji="🍋 🌵 🎈 🐙 🍄 hey" data-pattern="mosaic" data-size="large" data-spacing="roomy" data-paint="Theme" data-animated aria-hidden="true"></canvas>
   <h1 data-clear>I make things you want to poke</h1>
   
   <form class="play" data-play data-clear aria-label="Change the wallpaper">
@@ -36,6 +37,12 @@
       
       <label><input type="radio" name="spacing" value="close" ><span>Close</span></label><label><input type="radio" name="spacing" value="roomy" checked><span>Roomy</span></label><label><input type="radio" name="spacing" value="wide" ><span>Wide</span></label>
     </fieldset>
+    
+    <fieldset class="patterns"><legend>Emoji</legend>
+      <label><input type="radio" name="animated" value="yes" checked><span>Animated</span></label>
+      <label><input type="radio" name="animated" value="no"><span>Still</span></label>
+    </fieldset>
+    
     <fieldset class="themes"><legend>Colour</legend>
       
       <label class="tangerine"><input type="radio" name="theme" value="tangerine" checked><span>Tangerine</span></label><label class="butter"><input type="radio" name="theme" value="butter" ><span>Butter</span></label><label class="moss"><input type="radio" name="theme" value="moss" ><span>Moss</span></label><label class="lagoon"><input type="radio" name="theme" value="lagoon" ><span>Lagoon</span></label><label class="lilac"><input type="radio" name="theme" value="lilac" ><span>Lilac</span></label><label class="bubblegum"><input type="radio" name="theme" value="bubblegum" ><span>Bubblegum</span></label><label class="cherry"><input type="radio" name="theme" value="cherry" ><span>Cherry</span></label><label class="midnight"><input type="radio" name="theme" value="midnight" ><span>Midnight</span></label>
@@ -51,7 +58,7 @@
     <li class="moss" data-in>
       <a href="work/pickle-radio/">
         <span class="cover">
-          <canvas data-emoji="🥒 📻 🎵" data-pattern="lotus" data-size="medium" data-spacing="roomy" data-paint="Theme" aria-hidden="true"></canvas>
+          <canvas data-emoji="🥒 📻 🎵" data-pattern="lotus" data-size="medium" data-spacing="roomy" data-paint="Theme" data-animated aria-hidden="true"></canvas>
         </span>
         <span class="title">Pickle Radio</span>
         <span class="line">A kitchen radio with one knob, which everyone turns.</span>
@@ -61,7 +68,7 @@
     <li class="bubblegum" data-in>
       <a href="work/snail-mail/">
         <span class="cover">
-          <canvas data-emoji="🐌 💌" data-pattern="stacks" data-size="medium" data-spacing="roomy" data-paint="Theme" aria-hidden="true"></canvas>
+          <canvas data-emoji="🐌 💌" data-pattern="stacks" data-size="medium" data-spacing="roomy" data-paint="Theme" data-animated aria-hidden="true"></canvas>
         </span>
         <span class="title">Snail Mail</span>
         <span class="line">An app that takes three days to send a message, on purpose.</span>
@@ -71,7 +78,7 @@
     <li class="lagoon" data-in>
       <a href="work/yes-umbrella/">
         <span class="cover">
-          <canvas data-emoji="☔ 🌈 💧" data-pattern="sprinkle" data-size="medium" data-spacing="roomy" data-paint="Theme" aria-hidden="true"></canvas>
+          <canvas data-emoji="☔ 🌈 💧" data-pattern="sprinkle" data-size="medium" data-spacing="roomy" data-paint="Theme" data-animated aria-hidden="true"></canvas>
         </span>
         <span class="title">Yes Umbrella</span>
         <span class="line">An umbrella that is plain until it rains.</span>
@@ -81,7 +88,7 @@
     <li class="lilac" data-in>
       <a href="work/dentist-for-dragons/">
         <span class="cover">
-          <canvas data-emoji="🐲 🦷 🔥" data-pattern="prism" data-size="medium" data-spacing="roomy" data-paint="Theme" aria-hidden="true"></canvas>
+          <canvas data-emoji="🐲 🦷 🔥" data-pattern="prism" data-size="medium" data-spacing="roomy" data-paint="Theme" data-animated aria-hidden="true"></canvas>
         </span>
         <span class="title">Dentist for Dragons</span>
         <span class="line">A waiting room that children ask to go back to.</span>
@@ -97,9 +104,9 @@
 </section>
 </main>
   <footer class="foot">
-    <canvas data-emoji="🍋 🌵 🎈 🐙 🍄 hey" data-pattern="pile" data-size="large" data-paint="Theme" aria-hidden="true"></canvas>
+    <canvas data-emoji="🍋 🌵 🎈 🐙 🍄 hey" data-pattern="pile" data-size="large" data-paint="Theme" data-animated aria-hidden="true"></canvas>
     <p class="bye"><a data-fit href="mailto:juno@vale.example">Poke me back</a></p>
-    <p class="fine"><a href="../">Training</a> · juno@vale.example<br>A made-up designer.</p>
+    <p class="fine"><a href="../">Training</a> · juno@vale.example<br>A made-up designer. Animated emoji by Google, CC BY 4.0.</p>
   </footer>
 </body>
 </html>

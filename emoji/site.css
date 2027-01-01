@@ -92,7 +92,7 @@ html:not(.js) .play { display: none; }
 
 @media (max-width: 760px) {
   .hero h1 { bottom: auto; top: 78px; font-size: 18.5vw; }
-  .hero:has(.play) { min-height: 960px; }
+  .hero:has(.play) { min-height: 1020px; }
   .play { left: var(--gut); width: auto; }
   .short h1 { top: auto; bottom: 20px; }
   .work li:nth-child(n) { grid-column: 1 / -1; --tall: 5 / 4; }

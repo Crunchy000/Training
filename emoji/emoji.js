@@ -6,6 +6,9 @@
 //   data-size      small, medium or large
 //   data-spacing   close, roomy or wide: how far each is from the next
 //   data-paint     "theme": in the colours of the theme; else in their own
+//   data-animated  each emoji that Google has animated is that animation
+//                  (its first frame, while it is not playing); the page
+//                  must have loaded lottie-canvas.js first
 //
 // The colours are the theme's: --bg, --deep and --light, where the canvas is.
 // Each does something little now and then, gets out of the pointer's way, and
@@ -26,6 +29,33 @@ const things = (text) => {
 };
 const dice = (seed) => () => (seed = (seed * 48271) % 2147483647) / 2147483647;
 const rgb = (c) => { const x = document.createElement("canvas").getContext("2d"); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data]; };
+// In the colours of the theme: the darkest of it `deep`, the lightest `light`.
+const grey = (p, k) => p[k] * 0.3 + p[k + 1] * 0.59 + p[k + 2] * 0.11;
+const range = (p) => { let lo = 255, hi = 0; for (let k = 0; k < p.length; k += 16) if (p[k + 3] > 200) { const g = grey(p, k); lo = Math.min(lo, g); hi = Math.max(hi, g); } return [lo, Math.max(40, hi - lo)]; };
+const tint = (x, c, deep, light, [lo, wide]) => {
+  const img = x.getImageData(0, 0, c.width, c.height), p = img.data;
+  for (let k = 0; k < p.length; k += 4) {
+    if (!p[k + 3]) continue;
+    const g = Math.min(1, Math.max(0, (grey(p, k) - lo) / wide));
+    for (let q = 0; q < 3; q++) p[k + q] = deep[q] + (light[q] - deep[q]) * g;
+  }
+  x.putImageData(img, 0, 0);
+};
+
+// Google's animated emoji: the file of one, fetched once.
+const FILES = "https://fonts.gstatic.com/s/e/notoemoji/latest/";
+const files = new Map();
+const file = (text) => {
+  if (!files.has(text)) files.set(text, (async () => {
+    const bare = [...text].map((c) => c.codePointAt(0)).filter((n) => n !== 0xfe0f).map((n) => n.toString(16)).join("_");
+    for (const name of [bare, bare + "_fe0f"]) {
+      try { const r = await fetch(`${FILES}${name}/lottie.json`); if (r.ok) return await r.json(); } catch { return null; }
+    }
+    return null;
+  })());
+  return files.get(text);
+};
+
 const back = (u) => 1 + 2.7 * (u - 1) ** 3 + 1.7 * (u - 1) ** 2;
 const ease = (u) => u * u * (3 - 2 * u);
 
@@ -46,6 +76,7 @@ class Wallpaper {
     this.ctx = canvas.getContext("2d");
     this.pointer = { x: -9e3, y: -9e3 };
     this.seen = false;
+    this.lot = 0;
     const at = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     const over = canvas.parentElement;
     over.addEventListener("pointermove", (e) => {
@@ -80,6 +111,9 @@ class Wallpaper {
     this.size *= Math.min(1.35, Math.max(0.78, Math.sqrt(w * h) / 1080));
     this.gap = { close: 1, roomy: 1.3, wide: 1.7 }[d.spacing] ?? 1.3;
     const css = getComputedStyle(canvas), deep = rgb(css.getPropertyValue("--deep")), light = rgb(css.getPropertyValue("--light"));
+    const themed = d.paint?.toLowerCase() === "theme", animated = "animated" in d && !!window.lottie;
+    for (const p of this.pictures ?? []) p.anim?.destroy();
+    const lot = ++this.lot;
     this.pictures = things(d.emoji || "🙂").map((text, i) => {
       const c = document.createElement("canvas"), x = c.getContext("2d", { willReadFrequently: true }), px = Math.round(this.size * 1.5 * ratio);
       const word = /^[\p{L}\p{N}\p{P}]+$/u.test(text);
@@ -92,20 +126,21 @@ class Wallpaper {
       const own = [deep, light][i % 2];
       x.fillStyle = `rgb(${own.slice(0, 3)})`;
       x.fillText(text, c.width / 2, y);
-      if (!word && d.paint?.toLowerCase() === "theme") {
-        const img = x.getImageData(0, 0, c.width, c.height), p = img.data;
-        let lo = 255, hi = 0;
-        const grey = (k) => p[k] * 0.3 + p[k + 1] * 0.59 + p[k + 2] * 0.11;
-        for (let k = 0; k < p.length; k += 16) if (p[k + 3] > 200) { const g = grey(k); lo = Math.min(lo, g); hi = Math.max(hi, g); }
-        for (let k = 0; k < p.length; k += 4) {
-          if (!p[k + 3]) continue;
-          const g = Math.min(1, Math.max(0, (grey(k) - lo) / Math.max(40, hi - lo)));
-          for (let q = 0; q < 3; q++) p[k + q] = deep[q] + (light[q] - deep[q]) * g;
-        }
-        x.putImageData(img, 0, 0);
+      if (!word && themed) tint(x, c, deep, light, range(x.getImageData(0, 0, c.width, c.height).data));
+      const pic = { c, wide: c.width / px, i, big: 1, px: Math.round(this.size * ({ prism: 2, lotus: 1.5 }[this.pattern] ?? 1.1) * ratio) };
+      // Its animation, if it has one: nothing of it is drawn until that is known.
+      if (!word && animated) {
+        pic.wait = true;
+        file(text).then((data) => {
+          if (lot !== this.lot) return;
+          if (data) pic.data = data; else pic.wait = false;
+          this.drawn = false;
+          go();
+        });
       }
-      return { c, wide: c.width / px };
+      return pic;
     });
+    this.paint = themed ? { deep, light } : null;
     const box = canvas.getBoundingClientRect(), room = this.size * 0.5;
     // What must stay clear: the words themselves, not the whole of their box.
     const words = (e) => { const r = document.createRange(); r.selectNodeContents(e); return e.matches("h1, h2, a, p") ? r.getBoundingClientRect() : e.getBoundingClientRect(); };
@@ -126,6 +161,7 @@ class Wallpaper {
       if (d > this.size * 5.5) continue;
       if (this.pattern === "pile") { o.vy -= 700 * (1 - d / (this.size * 5.5)); o.vx += Math.sign(o.x - x) * 220; }
       else { o.trick = d < this.size ? "pop" : trick; o.from = now + d * 1.1; }
+      o.want = true;
     }
     go();
   }
@@ -138,6 +174,7 @@ class Wallpaper {
       const o = this.items[Math.floor(Math.random() * this.items.length)];
       if (o && !(o.from + 1300 > now)) { o.trick = NAMES[Math.floor(Math.random() * NAMES.length)]; o.from = now; }
     }
+    for (const p of this.pictures) if (p.data) this.play(p, now);
     for (const o of this.items) {
       let { x, y, turn = 0, s = 1 } = o.move ? o.move(still ? 0 : now / 1000, o) : o;
       o.sx = x; o.sy = y;
@@ -162,13 +199,56 @@ class Wallpaper {
       }
       if (!still) { if (o.age === undefined) o.age = -o.born; o.age += dt * 1000; s *= o.age < 0 ? 0 : back(Math.min(1, o.age / 420)); }
       if (s < 0.02) continue;
-      const pic = this.pictures[o.i % this.pictures.length], tallness = size * s * 1.2;
+      const pic = this.pictures[o.i % this.pictures.length], tallness = size * s * 1.2 * pic.big;
+      if (pic.wait) continue;
       ctx.save();
       ctx.translate(x, y); ctx.rotate(turn); ctx.scale(wide, tall);
-      ctx.drawImage(pic.c, (-tallness * pic.wide) / 2, -tallness / 2, tallness * pic.wide, tallness);
+      ctx.drawImage(o.live && pic.on ? pic.live : pic.c, (-tallness * pic.wide) / 2, -tallness / 2, tallness * pic.wide, tallness);
       ctx.restore();
     }
     this.drawn = true;
+  }
+
+  // One animation for each kind of emoji, drawn on a canvas of its own. It
+  // plays from its first frame to its last, and then rests; the ones of the
+  // kind that play it are chosen as it starts, and the others show its first
+  // frame, which is what all of them show while it rests.
+  play(p, now) {
+    const mine = (o) => o.i % this.pictures.length === p.i;
+    if (!p.anim) {
+      const c = document.createElement("canvas"), x = c.getContext("2d", { willReadFrequently: !!this.paint });
+      c.width = c.height = p.px;
+      try {
+        p.anim = window.lottie.loadAnimation({ renderer: "canvas", loop: false, autoplay: false, animationData: structuredClone(p.data), rendererSettings: { context: x, clearCanvas: true } });
+        p.show = (frame) => { if (frame === p.shown) return; p.shown = frame; p.anim.goToAndStop(frame, true); if (this.paint) tint(x, c, this.paint.deep, this.paint.light, p.range ??= range(x.getImageData(0, 0, p.px, p.px).data)); };
+        p.show(0);
+      } catch { p.data = null; p.wait = false; return; }
+      const first = document.createElement("canvas");
+      first.width = first.height = p.px;
+      first.getContext("2d").drawImage(c, 0, 0);
+      Object.assign(p, { c: first, live: c, wide: 1, big: 0.96, wait: false, frames: p.anim.totalFrames, rate: p.anim.frameRate, rest: now + 600 + Math.random() * 2400 });
+      this.items.filter(mine).forEach((o, k) => { o.age = undefined; o.born = (k % 30) * 16; });
+    }
+    if (still) return;
+    const frame = p.on ? ((now - p.from) / 1000) * p.rate : 0;
+    if (p.on && frame < p.frames - 1) {
+      // Thirty pictures a second are enough, and half the work.
+      if (Math.floor(frame / 2) !== p.last) { p.last = Math.floor(frame / 2); p.show(Math.floor(frame)); }
+      return;
+    }
+    if (p.on) { p.on = false; p.rest = now + 500 + Math.random() * 2600; }
+    if (now < p.rest) return;
+    // Two kinds at a time, and no more.
+    if (this.pictures.filter((q) => q.on).length > 1) { p.rest = now + 300; return; }
+    const { x, y } = this.pointer, near = this.size * 2.4;
+    let any = false;
+    for (const o of this.items) if (mine(o)) {
+      o.live = !!o.want || Math.hypot((o.sx ?? o.x) - x, (o.sy ?? o.y) - y) < near || Math.random() < 0.3;
+      o.want = false;
+      any ||= o.live;
+    }
+    if (any) Object.assign(p, { on: true, from: now, last: -1 });
+    else p.rest = now + 800;
   }
 
   // A pile: circles that fall, touch and roll.
@@ -295,5 +375,7 @@ play?.addEventListener("input", (e) => {
   for (const v of [hero, walls.at(-1)]) v.canvas.dataset.emoji = f.get("emoji");
   hero.canvas.dataset.pattern = f.get("pattern");
   if (f.get("spacing")) hero.canvas.dataset.spacing = f.get("spacing");
-  walls.forEach((v) => { if (e.target.name === "theme" || v === hero || v === walls.at(-1)) { v.started = false; v.lay(true); } });
+  const all = e.target.name === "theme" || e.target.name === "animated";
+  if (f.get("animated")) for (const v of walls) { if (f.get("animated") === "yes") v.canvas.dataset.animated = ""; else delete v.canvas.dataset.animated; }
+  walls.forEach((v) => { if (all || v === hero || v === walls.at(-1)) { v.started = false; v.lay(true); } });
 });
