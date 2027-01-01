@@ -26,6 +26,7 @@ Change it there, and copy it again:
 | `site.css` | how they look; a theme is four colours |
 | `globe.js` | draws the globe (WebGL, and nothing else) and moves the names |
 | `globe.webp` | the still picture of the globe, for where it cannot be drawn |
+| `check.html`, `check.js` | a page that tries each thing the globe needs and writes what the browser does, for a browser that draws no globe |
 | `land.js` | which dots are on land, from [Natural Earth](https://www.naturalearthdata.com) (public domain) |
 | `motion.js` | the heading as wide as the page, and what comes in as it is reached |
 | `*.jpg` | the places from orbit: astronauts' photographs, from NASA (public domain) |
