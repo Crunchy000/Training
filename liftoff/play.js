@@ -1,13 +1,15 @@
 // The animations: each [data-lottie] is a Lottie file drawn in its place, by
 // lottie-web.js (the player, as its authors build it). The file is the one
 // at data-src, a record's; or with none, Google's animated drawing of the
-// emoji in data-emoji, from Google's own server. Until it is drawn, and if it
-// never is, the emoji itself is there, as text.
+// emoji in data-emoji, from Google's own server. Each is played as it was
+// made, at its own speed: none is moved by the scroll. If one cannot be
+// fetched, the emoji itself is there, as text (as it is with no script).
 //
 //   data-plays="loop"    plays while it is on the screen
 //   data-plays="once"    plays through each time it comes onto the screen
 //   data-plays="hover"   plays through once, and again under the pointer
-//   data-plays="scroll"  is moved by the page: see "the steps", below
+//   data-plays="step"    plays while its step is the one that is on: see
+//                        "the steps", below
 //   data-boost           a click makes it hurry for a second
 //
 // For who asks for less motion each is one still frame, from its middle.
@@ -42,7 +44,7 @@ const shown = new IntersectionObserver((seen) => {
 
 async function draw(el) {
   const data = await film(el);
-  if (!data || !window.lottie) return;
+  if (!data || !window.lottie) return el.classList.add("plain");
   const name = el.textContent.trim();
   el.textContent = "";
   if (name && !el.closest("[aria-hidden]")) { el.setAttribute("role", "img"); el.setAttribute("aria-label", name); }
@@ -53,7 +55,7 @@ async function draw(el) {
   Object.assign(el, { player: a, plays });
   el.classList.add("drawn");
   if (still) return a.goToAndStop(Math.round(a.totalFrames / 2), true);
-  if (plays === "scroll") return el.dispatchEvent(new Event("drawn", { bubbles: true }));
+  if (plays === "step") return el.dispatchEvent(new Event("drawn", { bubbles: true }));
   if (plays === "hover") {
     el.closest("li, a, section")?.addEventListener("pointerenter", () => { a.loop = true; a.play(); });
     el.closest("li, a, section")?.addEventListener("pointerleave", () => { a.loop = false; });
@@ -63,7 +65,7 @@ async function draw(el) {
 // Each is fetched when the page has come near it.
 const near = new IntersectionObserver((seen) => {
   for (const e of seen) if (e.isIntersecting) { near.unobserve(e.target); draw(e.target); }
-}, { rootMargin: "700px" });
+}, { rootMargin: "300% 0px" });
 for (const el of document.querySelectorAll("[data-lottie]")) near.observe(el);
 
 addEventListener("click", (e) => {
@@ -75,26 +77,30 @@ addEventListener("click", (e) => {
 });
 
 // ---- the steps: a section that stays put while the page is scrolled through
-// it (site.css), one step after another; the animation of the step that is on
-// goes as far as the page has gone through that step. --q is how far through
-// all of them, and data-at which one.
+// it (site.css), one step after another. The animation of the step that is on
+// plays, from its start; the others wait. --q is how far through all of them
+// the page is, and data-at which one is on.
 if (!still) for (const section of document.querySelectorAll("[data-steps]")) {
   const items = [...section.querySelectorAll(".steps > li")];
-  let at = -1, waiting = false;
+  const player = (li) => li?.querySelector("[data-lottie]")?.player;
+  let at = -1, playing = null, waiting = false;
   const move = () => {
     waiting = false;
     const r = section.getBoundingClientRect();
-    if (r.bottom < -innerHeight || r.top > 2 * innerHeight || !items.length) return;
-    const p = clamp(-r.top / Math.max(1, r.height - innerHeight)) * 0.9999, now = Math.floor(p * items.length), q = p * items.length - now;
+    if (!items.length) return;
+    const seen = r.bottom > 0 && r.top < innerHeight;
+    const p = clamp(-r.top / Math.max(1, r.height - innerHeight)) * 0.9999, now = Math.floor(p * items.length);
     if (now !== at) {
       at = now;
       items.forEach((li, i) => { li.classList.toggle("on", i === at); li.classList.toggle("done", i < at); });
       section.dataset.at = at % 4;
     }
     section.style.setProperty("--q", p.toFixed(4));
-    const a = items[at].querySelector("[data-lottie]")?.player;
-    // (A short loop goes round more than once in its step.)
-    if (a) a.goToAndStop((q * Math.max(a.totalFrames, 150)) % a.totalFrames, true);
+    const a = seen ? player(items[at]) : null;
+    if (a === playing) return;
+    playing?.pause();
+    playing = a ?? null;
+    if (a) { a.loop = true; a.goToAndPlay(0, true); }
   };
   const ask = () => { if (!waiting) { waiting = true; requestAnimationFrame(move); } };
   addEventListener("scroll", ask, { passive: true });

@@ -4,7 +4,7 @@
 
 A launch page whose pictures are animations: a rocket that follows the
 pointer and hurries when it is clicked, four steps whose animations are
-moved by the scroll, and cards that play under the pointer. Each is a
+play in turn as the page is scrolled, and cards that play under the pointer. Each is a
 [Lottie](https://airbnb.io/lottie/) file. For who asks for less motion each
 is one still frame, and without the script each is the emoji itself.
 
@@ -18,7 +18,7 @@ words are written into the page. Change it there, and copy it again:
 |---|---|
 | `index.html` | the page |
 | `site.css` | how it looks; a theme is the ground, the words and four tones |
-| `play.js` | fetches each animation and plays it: in view, once, under the pointer, or by the scroll |
+| `play.js` | fetches each animation and plays it: in view, once, under the pointer, or while its step is on |
 | `lottie-web.js` | the player, [lottie-web](https://github.com/airbnb/lottie-web)'s light build (MIT) |
 | `motion.js` | what comes in as it is reached, and where the pointer is |
 | `rocket.json` | the rocket, one of Google's [animated emoji](https://googlefonts.github.io/noto-emoji-animation/) (CC BY 4.0); the others are fetched from Google's server |
