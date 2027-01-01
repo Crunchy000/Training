@@ -32,10 +32,13 @@ html:not(.live) .models { display: none; }
 .behind { position: sticky; top: 0; height: 0; }
 .live .stage { position: sticky; z-index: 2; top: 0; height: 100svh; overflow: hidden; cursor: grab; }
 .live .stage:active { cursor: grabbing; }
-.live .set:not(.flat) .picture { display: none; }
+/* Where a model can't be drawn (it is late, or lost), its picture is there. */
+.live:not(.stopped) .set:not(.flat) .picture { display: none; }
+.live .picture { position: absolute; top: 12svh; left: 42vw; width: 54vw; height: 76svh; object-fit: contain; }
+.stopped .models { visibility: hidden; }
 
 /* Words that are built of bricks are not written behind them as well. */
-.live .written .behind { visibility: hidden; }
+.live:not(.stopped) .written:not(.flat) .behind { visibility: hidden; }
 .mark { position: absolute; left: var(--gut); right: var(--gut); top: 0.06em; font-size: 20vw; line-height: 0.95; white-space: nowrap; letter-spacing: -0.055em; }
 .opening { position: absolute; z-index: 2; left: var(--gut); right: var(--gut); bottom: var(--gut); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 12px 40px; }
 .opening p { max-width: 30ch; }
@@ -80,6 +83,7 @@ html:not(.live) .picture { max-height: 70svh; width: auto; margin: 0 auto; }
 
 @media (max-width: 760px) {
   .live .steps { inset: auto var(--gut) 7svh; width: auto; align-items: end; }
+  .live .picture { top: 17svh; left: 4vw; width: 92vw; height: 46svh; }
   .step p { font-size: 17px; margin-top: 10px; }
   .live .stage::before { background: linear-gradient(transparent 62%, color-mix(in srgb, var(--ground) 88%, transparent) 80%); }
   .shelf li a { grid-template-columns: 1fr auto; }

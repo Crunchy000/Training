@@ -12,7 +12,10 @@
 // it, so that layers end in a stack; what goes furthest leaves first.
 //
 // Without WebGL, and for who asks for less motion, each section shows its
-// still picture instead (the class "live" on <html> is this script's).
+// still picture instead (the class "live" on <html> is this script's). So
+// does one whose model is long in coming, does not come, or comes to nothing
+// on the screen (its class "flat"), and so do all of them when the scene can
+// no longer be drawn ("stopped" on <html>): the drawing is lost, or fails.
 const root = document.documentElement;
 const canvas = document.querySelector("canvas.models");
 const sections = [...document.querySelectorAll("[data-model]")];
@@ -58,8 +61,14 @@ async function start() {
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
+  // What stops it: for good (`dead`), or until the browser gives the drawing back.
+  let dead = false;
+  const stop = (why, last = true) => { if (why) console.error(`models: ${why}`); dead ||= last; root.classList.add("stopped"); };
+  canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); stop("", false); });
+  canvas.addEventListener("webglcontextrestored", () => { if (!dead) { scene.environment = lit(); root.classList.remove("stopped"); } });
+  renderer.debug.onShaderError = () => stop("a shader was refused");
   renderer.autoClear = false;
-  const light = new T.PMREMGenerator(renderer).fromScene(new T.RoomEnvironment(), 0.04).texture;
+  const lit = () => new T.PMREMGenerator(renderer).fromScene(new T.RoomEnvironment(), 0.04).texture; // the light of a room, from every side
 
   const loader = new T.GLTFLoader();
   // A model's own textures, made without a blob: address, which the site's
@@ -227,7 +236,7 @@ async function start() {
 
   // ---- the light, and what it falls on
   const scene = new T.Scene();
-  scene.environment = light;
+  scene.environment = lit();
   const sun = new T.DirectionalLight("#fff3e0", 2.6);
   sun.castShadow = true;
   sun.shadow.mapSize.setScalar(small.matches ? 1024 : 2048);
@@ -265,7 +274,20 @@ async function start() {
   const ask = (s) => {
     if (!s || asked.has(s)) return;
     asked.add(s);
-    load(s).then((m) => sets.set(s, m)).catch((e) => { console.error(`models: ${s.id}: ${e.message}`); s.classList.add("flat"); });
+    // (Its picture meanwhile, if it is long in coming.)
+    const late = setTimeout(() => s.classList.add("flat"), 2500);
+    load(s).then((m) => { sets.set(s, m); s.classList.remove("flat"); }).catch((e) => { console.error(`models: ${s.id}: ${e.message}`); s.classList.add("flat"); }).finally(() => clearTimeout(late));
+  };
+  // Has anything come of a frame? (Some lines across it, for what is not clear.)
+  const line = { of: null };
+  const anything = () => {
+    const gl = renderer.getContext(), wide = gl.drawingBufferWidth, high = gl.drawingBufferHeight;
+    if (line.of?.length !== wide * 4) line.of = new Uint8Array(wide * 4);
+    for (let i = 1; i < 16; i++) {
+      gl.readPixels(0, Math.floor((high * i) / 16), wide, 1, gl.RGBA, gl.UNSIGNED_BYTE, line.of);
+      for (let k = 3; k < line.of.length; k += 4) if (line.of[k]) return true;
+    }
+    return false;
   };
 
   const M = new T.Matrix4(), W = new T.Matrix4(), Q = new T.Quaternion(), P = V(), S = V(), ray = new T.Ray(), near = V(), to = V(), none = new T.Quaternion();
@@ -338,8 +360,12 @@ async function start() {
   const spin = new T.Quaternion(), axis = V(), back = (u) => 1 + 2.70158 * (u - 1) ** 3 + 1.70158 * (u - 1) ** 2; // a little too far, and back
   const W2 = (q, t, free) => spin.setFromAxisAngle(axis.set(Math.sin(q.wave), Math.cos(q.wave * 2), Math.sin(q.wave * 3)).normalize(), Math.sin(t * 0.7) * 0.35 * free);
 
-  function frame(now) {
+  const frame = (now) => {
+    if (dead) return;
     requestAnimationFrame(frame);
+    try { if (!renderer.getContext().isContextLost()) paint(now); } catch (e) { stop(e.message); }
+  };
+  function paint(now) {
     size();
     renderer.clear();
     sections.forEach((s, i) => {
@@ -357,6 +383,12 @@ async function start() {
       renderer.setScissor(0, h - bottom, w, bottom - top);
       draw(m, now, r.top > 0 ? r.top : Math.min(0, r.bottom - h), m.p);
       renderer.setScissorTest(false);
+      // Once for each model, while all of it is on the screen: if nothing is
+      // there, frame after frame, its picture is.
+      if (!m.seen && r.top <= 0 && r.bottom >= h && (m.build || m.grow || m.p < 0.6)) {
+        m.seen = anything();
+        if (!m.seen && (m.blank = (m.blank ?? 0) + 1) > 6) { console.error(`models: ${s.id}: nothing was drawn`); sets.delete(s); s.classList.add("flat"); }
+      }
       root.classList.add("drawn");
     });
   }

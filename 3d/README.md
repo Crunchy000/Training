@@ -3,7 +3,7 @@
 **Live:** <https://crunchy000.github.io/Training/3d/>
 
 Six pages whose model is drawn live as the page is scrolled, with no video.
-Three build themselves and three come apart. Parts get out of the
+Four build themselves and two come apart. Parts get out of the
 pointer's way, a drag turns the model, and what has a turning part turns it.
 Who asks for less motion, or has no WebGL, sees a still picture and all the
 words.
