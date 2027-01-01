@@ -2,7 +2,10 @@
 // is on the screen, live, with no film. A model is any .glb file: each object
 // of it is a part. In a section with data-motion="build" the parts float
 // about and come together as the page is scrolled; with "apart" they start
-// together and come away from each other.
+// together and come away from each other. A section with data-write has
+// its words built of bricks instead, and the file is only the bricks. A
+// part whose name ends in ~N (cog~7, cog~-7) turns about its own upright, N
+// tenths of a radian a second.
 //
 // Without WebGL, and for who asks for less motion, each section shows its
 // still picture instead (the class "live" on <html> is this script's).
@@ -72,9 +75,70 @@ async function start() {
   // The same numbers on every visit, so that a page looks as it did.
   const dice = (seed) => () => (seed = (seed * 48271) % 2147483647) / 2147483647;
 
+  // ---- words in bricks (data-write): the file has the bricks, 2 studs by 2,
+  // 4, 6 and 8, each an object named by its size, and the words are laid
+  // with them. A letter is 7 dots high, and a dot is 2 studs by 2 courses.
+  const STUD = 0.08, COURSE = 0.096, PAINTS = ["#e2402f", "#ffc42e", "#2456c8", "#3fa35b", "#ff8fb1", "#f4f1ea"];
+  // (Each letter: how wide it is, and its 7 rows, in base 32.)
+  const FONT = Object.fromEntries("A5ehhvhhh B5uhhuhhu C5fgggggf D5uhhhhhu E5vgguggv F5vgguggg G5fggnhhe H5hhhvhhh I37222227 J572222ic K5hikokih L5ggggggv M5hrllhhh N5hppljjh O5ehhhhhe P5uhhuggg Q5ehhhlid R5uhhukih S5fgge11u T5v444444 U5hhhhhhe V5hhhhha4 W5hhhllrh X5hha4ahh Y5hha4444 Z5v1248gv 05ehjlphe 132622227 25eh1248v 35u11e11u 45hhhv111 55vggu11u 65egguhhe 75v124444 85ehhehhe 95ehhf11e .10000001 ,20000012 !11111101 ?5eh12404 -30007000 '11100000 &5ciiciid +30027200 :10010010 /511248gg".split(" ").map((g) => [g[0], [+g[1], [...g.slice(2)].map((c) => parseInt(c, 32))]]));
+  function written(kit, words) {
+    const model = new T.Group(), paints = new Map();
+    const brick = (long, x, y, z, paint) => {
+      const o = kit.getObjectByName(`2x${long}`).clone(true);
+      o.traverse((c) => {
+        if (!c.isMesh) return;
+        if (!paints.has(paint)) { const m = c.material.clone(); m.color.set(paint); paints.set(paint, m); }
+        c.material = paints.get(paint);
+      });
+      o.position.set((x + long / 2) * STUD, y * COURSE, z * STUD);
+      model.add(o);
+    };
+    // A row of studs from x, as long bricks; the next course up starts with
+    // a short one, so that no join is over another.
+    const row = (x, long, y, z, paint, odd) => {
+      if (odd && long > 2) { brick(2, x, y, z, paint); x += 2; long -= 2; }
+      while (long > 0) { const n = Math.min(8, long); brick(n, x, y, z, paint); x += n; long -= n; }
+    };
+    const lines = [];
+    for (const word of words.toUpperCase().replace(/[^A-Z0-9.,!?&+:/'\- ]/g, "").slice(0, 36).split(/\s+/).filter(Boolean)) {
+      if (lines.length && lines.at(-1).length + word.length < (small.matches ? 5 : 9)) lines[lines.length - 1] += ` ${word}`;
+      else lines.push(word);
+    }
+    const wide = (line) => [...line].reduce((w, c) => w + (c === " " ? 3 : FONT[c][0] + 1), -1) * 2;
+    const most = Math.max(...lines.map(wide)) + 4;
+    // (A colour for each letter, in the order they are read.)
+    let y = 0, count = 0;
+    const first = lines.map((line) => { const at = count; count += line.replace(/ /g, "").length; return at; });
+    lines.map((line, i) => [line, first[i]]).reverse().forEach(([line, at]) => {
+      // What it stands on: the ground, or the line below.
+      for (const z of y ? [0] : [-2, 0, 2]) row(-most / 2, most, y, z, "#f4f1ea", z === 0);
+      y++;
+      let x = -wide(line) / 2;
+      for (const c of line) {
+        if (c === " ") { x += 6; continue; }
+        const [w, rows] = FONT[c], paint = PAINTS[at++ % PAINTS.length];
+        rows.forEach((bits, r) => {
+          for (let i = 0; i < w; i++) {
+            if (!((bits >> (w - 1 - i)) & 1)) continue;
+            let run = 1;
+            while (i + run < w && (bits >> (w - 1 - i - run)) & 1) run++;
+            for (const up of [0, 1]) row(x + i * 2, run * 2, y + (6 - r) * 2 + up, 0, paint, up === 1);
+            i += run;
+          }
+        });
+        x += (w + 1) * 2;
+      }
+      y += 14;
+    });
+    model.updateMatrixWorld(true);
+    return model;
+  }
+
   // ---- a model as its parts, each drawn with all others that look the same
   async function load(section) {
-    const { scene: model } = await loader.loadAsync(section.dataset.model);
+    const file = (await loader.loadAsync(section.dataset.model)).scene;
+    file.updateMatrixWorld(true);
+    const model = section.dataset.write?.trim() ? written(file, section.dataset.write) : file;
     model.updateMatrixWorld(true);
     let top = model;
     while (top.children.length === 1 && !top.isMesh) top = top.children[0];
@@ -86,7 +150,7 @@ async function start() {
       const b = new T.Box3().setFromObject(o);
       if (b.isEmpty()) continue;
       const mid = b.getCenter(V());
-      const part = { home: mid.clone().sub(centre).multiplyScalar(unit), low: (b.min.y - box.min.y) * unit, tall: (b.max.y - b.min.y) * unit, off: V(), push: V() };
+      const part = { home: mid.clone().sub(centre).multiplyScalar(unit), low: (b.min.y - box.min.y) * unit, tall: (b.max.y - b.min.y) * unit, spin: +(o.name.match(/~(-?\d+)/)?.[1] ?? 0) / 10, off: V(), push: V() };
       const back = new T.Matrix4().makeTranslation(-mid.x, -mid.y, -mid.z);
       o.traverse((c) => {
         if (!c.isMesh) return;
@@ -123,7 +187,7 @@ async function start() {
       l.mesh.frustumCulled = false;
       group.add(l.mesh);
     }
-    return { section, parts, looks: [...looks.values()], group, unit, height, build, turn: 0 };
+    return { section, parts, looks: [...looks.values()], group, unit, height, build, words: model !== file, turn: 0 };
   }
 
   // ---- the light, and what it falls on
@@ -174,10 +238,11 @@ async function start() {
     const space = m.section.classList.contains("space"), phone = small.matches;
     // How far it is: what is before and after is for looking at it.
     const all = m.build ? clamp((p - 0.26) / 0.62) : clamp((p - 0.24) / 0.5), gone = m.build ? 0 : ease(clamp((p - 0.74) / 0.26));
-    const yaw = (m.build ? -0.7 + p * 1.5 : 0.5 + p * 1.1) + m.turn + (hover && mouse.x < 2 ? mouse.x * 0.06 : 0);
+    // (Words end up facing whoever reads them.)
+    const yaw = (m.words ? -0.95 + p * 1.2 : m.build ? -0.7 + p * 1.5 : 0.5 + p * 1.1) + m.turn + (hover && mouse.x < 2 ? mouse.x * 0.06 : 0);
     const loose = m.build ? 1 - ease(clamp((p - 0.14) / 0.36)) : all;
     const tilt = m.build ? 0.3 - loose * 0.1 : 0.52 - p * 0.2;
-    const far = (phone ? 17.5 : m.build ? 12 : 11.2) + (m.build ? loose * 2 : all * 7);
+    const far = (phone ? 17.5 : m.build ? 12 : 11.2) * (m.words ? (phone ? 1.3 : 0.82) : 1) + (m.build ? loose * 2 : all * 7);
     const eye = m.build ? 1.15 + loose * 1.5 : m.height * 0.33;
     camera.position.set(Math.sin(yaw) * Math.cos(tilt) * far, eye + Math.sin(tilt) * far, Math.cos(yaw) * Math.cos(tilt) * far);
     camera.lookAt(0, eye, 0);
@@ -200,6 +265,8 @@ async function start() {
       P.x += Math.cos(t * 0.8) * 0.07 * free;
       Q.copy(none).slerp(q.turn, m.build ? free : free * 0.16 + gone * 0.5);
       if (free > 0.01) Q.multiply(W2(q, t, free));
+      // What turns, turns: about its own upright, as fast as its name says.
+      if (q.spin) Q.multiply(spin.setFromAxisAngle(axis.set(0, 1, 0), now * 0.001 * q.spin));
       // Out of the pointer's way, and slowly back.
       to.set(0, 0, 0);
       if (ray.direction.lengthSq() > 0) {
