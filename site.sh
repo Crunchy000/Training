@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Stage the whole site into _site/, as GitHub Pages serves it: the landing
 # page (site/) at the root, the Kubernetes course at /kubernetes/ and the
-# playgrounds at /playground/, the functions course at /functions/ and the 3D
-# pages at /3d/. Run kubernetes/build.sh and
+# playgrounds at /playground/, the functions course at /functions/, the 3D
+# pages at /3d/ and the globe at /globe/. Run kubernetes/build.sh and
 # functions/docstore/build.sh first.
 #   ./site.sh [version]     stage (version: the cache-busting stamp, default "dev")
 #   ./site.sh serve         stage, then serve on http://localhost:8000
@@ -17,6 +17,8 @@ cp functions/*.html functions/*.css functions/*.js functions/docstore.wasm _site
 mkdir -p _site/functions/console && cp functions/console/*.js _site/functions/console/
 # The 3D pages are whole as they are (3d/README.md).
 cp -r 3d _site/3d && rm _site/3d/README.md
+# And so are the globe's (globe/README.md).
+cp -r globe _site/globe && rm _site/globe/README.md
 # Pages caches every file for 10 minutes: version each reference so a
 # browser never mixes a new page with old modules.
 if [[ "${1:-dev}" == serve ]]; then

@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en" class="paper">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Long Way: Round the world without leaving the ground.</title>
+  <meta name="description" content="Ninety days by train and ship, and not one airport. Scroll to follow the line, drag to turn the globe, or pick a stop on it.">
+  <link rel="preload" href="../fonts/onest.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../site.css">
+  <script src="../motion.js" type="module"></script>
+  <script src="../globe.js" type="module"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the page</a>
+  <main id="main">
+
+<canvas class="globe" aria-hidden="true" data-lines="route"></canvas>
+<div class="chips" aria-hidden="true"></div>
+<header class="hero">
+  <h1 data-fit>Long Way</h1>
+  <div class="opening">
+    <p class="tagline">Round the world without leaving the ground.</p>
+    <p>Ninety days by train and ship, and not one airport. Scroll to follow the line, drag to turn the globe, or pick a stop on it.</p>
+  </div>
+</header>
+<div class="places">
+  
+  <article class="place" id="lisbon" data-in data-place="Lisbon" data-lat="38.7223" data-lon="-9.1393">
+    <div class="card">
+      <p class="where"><span class="role">Day 1</span> <span class="coords">38.7223, -9.1393</span></p>
+      <h2>Lisbon</h2>
+      <p class="summary">The night train leaves from Santa Apolónia, and so do you.</p>
+      <img src="../lisbon.jpg" alt="Lisbon and the mouth of the Tagus, seen from orbit" loading="lazy" width="1200" height="800">
+      <div class="more"><p>Bring one bag. You will thank us in Istanbul.</p></div>
+    </div>
+  </article>
+  
+  <article class="place" id="istanbul" data-in data-place="Istanbul" data-lat="41.0082" data-lon="28.9784">
+    <div class="card">
+      <p class="where"><span class="role">Day 6</span> <span class="coords">41.0082, 28.9784</span></p>
+      <h2>Istanbul</h2>
+      <p class="summary">Five trains and one ferry later, the Bosphorus.</p>
+      
+      <div class="more"><p>Two nights here, because nobody has ever wanted fewer.</p></div>
+    </div>
+  </article>
+  
+  <article class="place" id="samarkand" data-in data-place="Samarkand" data-lat="39.6542" data-lon="66.9597">
+    <div class="card">
+      <p class="where"><span class="role">Day 15</span> <span class="coords">39.6542, 66.9597</span></p>
+      <h2>Samarkand</h2>
+      <p class="summary">Across the Caspian by ship, and then the long straight line over the steppe.</p>
+      
+      <div class="more"><p>The blue of the tiles is the reason this stop is on the route.</p></div>
+    </div>
+  </article>
+  
+  <article class="place" id="singapore" data-in data-place="Singapore" data-lat="1.3521" data-lon="103.8198">
+    <div class="card">
+      <p class="where"><span class="role">Day 34</span> <span class="coords">1.3521, 103.8198</span></p>
+      <h2>Singapore</h2>
+      <p class="summary">Down through China, Laos and Malaysia, and off the end of Asia.</p>
+      <img src="../singapore.jpg" alt="Singapore at night from orbit, its streets and docks lit" loading="lazy" width="1200" height="800">
+      <div class="more"><p>A week at sea starts here. Buy a book.</p></div>
+    </div>
+  </article>
+  
+  <article class="place" id="sydney" data-in data-place="Sydney" data-lat="-33.8688" data-lon="151.2093">
+    <div class="card">
+      <p class="where"><span class="role">Day 47</span> <span class="coords">-33.8688, 151.2093</span></p>
+      <h2>Sydney</h2>
+      <p class="summary">Through the heads at dawn, which is the only way to arrive.</p>
+      <img src="../sydney.jpg" alt="Botany Bay and Sydney&#39;s airport, seen from orbit" loading="lazy" width="1200" height="800">
+      <div class="more"><p>Four days ashore before the Pacific.</p></div>
+    </div>
+  </article>
+  
+  <article class="place" id="santiago" data-in data-place="Santiago" data-lat="-33.4489" data-lon="-70.6693">
+    <div class="card">
+      <p class="where"><span class="role">Day 68</span> <span class="coords">-33.4489, -70.6693</span></p>
+      <h2>Santiago</h2>
+      <p class="summary">Three weeks of ocean, then a bus over the coast range.</p>
+      <img src="../santiago.jpg" alt="Santiago at night from orbit" loading="lazy" width="1200" height="800">
+      <div class="more"><p>From here the line turns north, and keeps going for a month.</p></div>
+    </div>
+  </article>
+  
+  <article class="place" id="vancouver" data-in data-place="Vancouver" data-lat="49.2827" data-lon="-123.1207">
+    <div class="card">
+      <p class="where"><span class="role">Day 88</span> <span class="coords">49.2827, -123.1207</span></p>
+      <h2>Vancouver</h2>
+      <p class="summary">The whole west coast of the Americas, by ship.</p>
+      <img src="../vancouver.jpg" alt="The Fraser river and Vancouver&#39;s airport on Sea Island, seen from orbit" loading="lazy" width="1200" height="800">
+      <div class="more"><p>Then four days of train to Halifax, and one last ship home.</p></div>
+    </div>
+  </article>
+  
+</div>
+<footer class="close">
+  <h2>Shall we hold you a berth?</h2>
+  <ul>
+    
+    <li><a href="#lisbon"><span class="name">Lisbon</span><span>Day 1</span></a></li>
+    
+    <li><a href="#istanbul"><span class="name">Istanbul</span><span>Day 6</span></a></li>
+    
+    <li><a href="#samarkand"><span class="name">Samarkand</span><span>Day 15</span></a></li>
+    
+    <li><a href="#singapore"><span class="name">Singapore</span><span>Day 34</span></a></li>
+    
+    <li><a href="#sydney"><span class="name">Sydney</span><span>Day 47</span></a></li>
+    
+    <li><a href="#santiago"><span class="name">Santiago</span><span>Day 68</span></a></li>
+    
+    <li><a href="#vancouver"><span class="name">Vancouver</span><span>Day 88</span></a></li>
+    
+  </ul>
+  <p class="mail"><a href="mailto:hello@longway.example">hello@longway.example</a></p>
+  <p class="fine"><a href="../">The other one</a> · A made-up company. The land is Natural Earth&#39;s and the photographs are NASA&#39;s, taken by astronauts; both are in the public domain.</p>
+</footer>
+</main>
+</body>
+</html>
