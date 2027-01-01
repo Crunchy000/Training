@@ -19,6 +19,7 @@
 .look-salt { --paper: #2b1830; --ink: #ffe6d0; --mark: #ff9a6b; --veil: 30 14 30; }
 .look-floe { --paper: #e3eef4; --ink: #14263f; --mark: #b93248; --veil: 10 22 44; --lit: #ffc9be; --dusk: 0.85; }
 .look-wool { --paper: #9c3c1a; --ink: #ffedd8; --mark: #ffd27a; --veil: 40 16 8; }
+.look-surf { --paper: #0b5c55; --ink: #fff0da; --mark: #ffcf5c; --veil: 4 40 42; }
 
 /* ---- a face: the large words, and the small */
 :root { --large: "Instrument Serif", Georgia, serif; --small: "Instrument Sans", system-ui, sans-serif; --heavy: 400; --set: 100%; --tight: -0.03em; --lead: 0.92; --case: none; }
@@ -42,7 +43,7 @@ h1, h2, h3, .closing, .mark { text-transform: var(--case); }
 .skip:focus { top: 12px; }
 
 .top { position: absolute; z-index: 5; inset: 0 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px var(--gut); color: var(--over); pointer-events: none; }
-html:is(.is-full, .is-window, .is-letters) .top { padding-right: calc(var(--gut) + 60px); }
+html:is(.is-full, .is-window, .is-letters, .is-tide) .top { padding-right: calc(var(--gut) + 60px); }
 .top a { pointer-events: auto; text-decoration: none; padding: 10px 0; }
 .top .name { font-weight: 700; letter-spacing: -0.02em; }
 .top .act:hover { text-decoration: underline; text-underline-offset: 5px; }
@@ -92,6 +93,17 @@ html:not(.js) .pause { display: none; }
 .is-letters.cut .opening .mark { position: absolute; opacity: 0; pointer-events: none; }
 .is-letters.cut .window::after { background: rgb(var(--veil) / clamp(0, (var(--p, 0) - 0.3) * 4, 0.6)); }
 .is-letters .stage > .statement { color: #fff; }
+
+/* ---- the name lies under what is white in the film: color-burn darkens the
+   film where the letters are, and leaves its white as it is, so that foam runs
+   over them. (Nothing between the name and the film may be a layer of its
+   own, or there is no film under it to burn.) */
+.is-tide .opening { position: static; transform: none; opacity: 1; }
+.is-tide .opening .mark { position: absolute; left: var(--gut); right: var(--gut); top: 72svh; translate: 0 -50%; color: #87969b; mix-blend-mode: color-burn; opacity: calc(1 - (var(--p, 0) - 0.16) * 6); }
+.is-tide .opening :is(.tagline, .intro) { position: absolute; z-index: 2; top: 84px; opacity: calc(1 - (var(--p, 0) - 0.1) * 6); }
+.is-tide .tagline { left: var(--gut); }
+.is-tide .intro { right: var(--gut); width: 25rem; }
+.is-tide .window::after { background: linear-gradient(rgb(var(--veil) / 0.72), rgb(var(--veil) / 0.45) 22%, transparent 42%), rgb(var(--veil) / clamp(0, (var(--p, 0) - 0.3) * 4, 0.66)); }
 
 /* ---- a film moved by the page, and its steps in their turn */
 .is-scroll .hero { height: auto; }
@@ -179,6 +191,8 @@ html:has(.lost) { --over: var(--ink); }
   .opening .mark { grid-row: auto; }
   .window.circle { clip-path: circle(calc(39vw + var(--o) * 90vmax) at 50% calc(36% + var(--o) * 14%)); }
   .window.arch { --s: calc((1 - var(--o)) * 9vw); clip-path: inset(calc((1 - var(--o)) * 10svh) var(--s) calc((1 - var(--o)) * 40svh) round calc((1 - var(--o)) * 50vw) calc((1 - var(--o)) * 50vw) 0 0); }
+  .is-tide .opening .mark { top: 66svh; }
+  .is-tide .opening .intro { left: var(--gut); top: 158px; width: auto; }
   .halves { grid-template-columns: 1fr; }
   .side { position: relative; order: 0; height: 58svh; }
   .side .pause { bottom: 16px; }
@@ -198,8 +212,8 @@ html:has(.lost) { --over: var(--ink); }
 /* With no script, and for who asks for less motion: the first screen as it
    opens, and its second words under it. */
 :is(.still, html:not(.js)) .hero { --p: 0 !important; height: auto; }
-:is(.still, html:not(.js)):is(.is-full, .is-window, .is-letters) .stage { position: relative; height: auto; padding: 100svh var(--gut) 0; background: var(--paper); }
+:is(.still, html:not(.js)):is(.is-full, .is-window, .is-letters, .is-tide) .stage { position: relative; height: auto; padding: 100svh var(--gut) 0; background: var(--paper); }
 :is(.still, html:not(.js)) :is(.window, .letters) { bottom: auto; height: 100svh; }
-:is(.still, html:not(.js)):is(.is-full, .is-window, .is-letters) .opening { bottom: calc(100% - 100svh + clamp(16px, 2.6vw, 36px)); }
+:is(.still, html:not(.js)):is(.is-full, .is-window, .is-letters, .is-tide) .opening { bottom: calc(100% - 100svh + clamp(16px, 2.6vw, 36px)); }
 :is(.still, html:not(.js)) .stage > .statement { position: static; padding: clamp(80px, 10vw, 170px) 0 0; color: var(--ink); opacity: 1; }
 .still .statement span { opacity: 1 !important; }

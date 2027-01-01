@@ -2,7 +2,7 @@
 
 **Live:** <https://crunchy000.github.io/Training/films/>
 
-Three small sites whose first screen is a film, and thirteen pages each built
+Three small sites whose first screen is a film, and fourteen pages each built
 around one. For who asks for less
 motion, each shows a still in its place.
 
@@ -24,12 +24,15 @@ motion, each shows a still in its place.
 | [`saltlight/`](https://crunchy000.github.io/Training/films/saltlight/) | A salt maker. Your scroll brings the sun up over the tide pools |
 | [`hardwater/`](https://crunchy000.github.io/Training/films/hardwater/) | Winter tours on the sea ice. Each step of the day is another shot |
 | [`longyarn/`](https://crunchy000.github.io/Training/films/longyarn/) | A knitwear maker. A woollen hat against a low sun, over the whole screen |
+| [`swash/`](https://crunchy000.github.io/Training/films/swash/) | A surf school. The name is written on the sand, and the waves run over it |
 
 The films and photographs are by NASA, the U.S. National Park Service,
 [Free Nature Stock](https://freenaturestock.com) and Distill, and are in the
-public domain. The companies are made up.
+public domain. The film of `swash/` is by Damon Hall, on
+[Pexels](https://www.pexels.com/video/waves-rushing-to-the-shore-1321208/).
+The companies are made up.
 
 These are site templates of [Lab](https://github.com/Crunchy000Org/Lab)
 (`core/aws/samples/sites/`: `longshadow`, `northwatch` and `longtake`, and
-`onereel` in its thirteen kinds),
+`onereel` in its fourteen kinds),
 saved as files: every page, and its films and pictures in `media/`.
