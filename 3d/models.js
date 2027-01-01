@@ -2,10 +2,11 @@
 // is on the screen, live, with no film. A model is any .glb file: each object
 // of it is a part. In a section with data-motion="build" the parts float
 // about and come together as the page is scrolled; with "apart" they start
-// together and come away from each other. A section with data-write has
+// together and come away from each other; with "grow" each part grows where
+// it stands, from the middle outwards. A section with data-write has
 // its words built of bricks instead, and the file is only the bricks. A
 // part whose name ends in ~N (cog~7, cog~-7) turns about its own upright, N
-// tenths of a radian a second.
+// tenths of a radian a second, and one in ~Nx or ~Nz about that line.
 //
 // Without WebGL, and for who asks for less motion, each section shows its
 // still picture instead (the class "live" on <html> is this script's).
@@ -150,7 +151,7 @@ async function start() {
       const b = new T.Box3().setFromObject(o);
       if (b.isEmpty()) continue;
       const mid = b.getCenter(V());
-      const part = { home: mid.clone().sub(centre).multiplyScalar(unit), low: (b.min.y - box.min.y) * unit, tall: (b.max.y - b.min.y) * unit, spin: +(o.name.match(/~(-?\d+)/)?.[1] ?? 0) / 10, off: V(), push: V() };
+      const part = { home: mid.clone().sub(centre).multiplyScalar(unit), low: (b.min.y - box.min.y) * unit, tall: (b.max.y - b.min.y) * unit, spin: +(o.name.match(/~(-?\d+)[xyz]?$/)?.[1] ?? 0) / 10, about: o.name.at(-1), off: V(), push: V() };
       const back = new T.Matrix4().makeTranslation(-mid.x, -mid.y, -mid.z);
       o.traverse((c) => {
         if (!c.isMesh) return;
@@ -162,7 +163,7 @@ async function start() {
       parts.push(part);
     }
     const wide = Math.max(...parts.map((p) => Math.hypot(p.home.x, p.home.z)), 0.01);
-    const build = section.dataset.motion !== "apart";
+    const build = section.dataset.motion !== "apart", grow = section.dataset.motion === "grow";
     for (const p of parts) {
       const a = rnd() * Math.PI * 2, r = 2.4 + rnd() * 4.2;
       // Where a part is when it is loose.
@@ -177,7 +178,8 @@ async function start() {
       // nearest. Taken apart: the highest and the outermost first, and what
       // the rest stands on (a floor, a pavement) last of all.
       const h = p.low / Math.max(height, 0.01), d = Math.hypot(p.home.x, p.home.z) / wide, ground = p.low < height * 0.02 && p.tall < height * 0.06;
-      p.at = build ? h * 0.82 + (Math.atan2(p.home.z, p.home.x) / Math.PI + 1) * 0.06 + rnd() * 0.06 : ground ? 0.86 + rnd() * 0.14 : ((1 - h) * 0.62 + (1 - d) * 0.3 + rnd() * 0.08) * 0.86;
+      // Grown: what is on the ground, then outwards from the middle.
+      p.at = grow ? (p.low < height * 0.02 ? rnd() * 0.03 : 0.3 + d * 0.62 + h * 0.05 + rnd() * 0.03) : build ? h * 0.82 + (Math.atan2(p.home.z, p.home.x) / Math.PI + 1) * 0.06 + rnd() * 0.06 : ground ? 0.86 + rnd() * 0.14 : ((1 - h) * 0.62 + (1 - d) * 0.3 + rnd() * 0.08) * 0.86;
     }
     const group = new T.Group();
     for (const l of looks.values()) {
@@ -187,7 +189,7 @@ async function start() {
       l.mesh.frustumCulled = false;
       group.add(l.mesh);
     }
-    return { section, parts, looks: [...looks.values()], group, unit, height, build, words: model !== file, turn: 0 };
+    return { section, parts, looks: [...looks.values()], group, unit, height, build, grow, words: model !== file, turn: 0 };
   }
 
   // ---- the light, and what it falls on
@@ -237,13 +239,14 @@ async function start() {
   function draw(m, now, shift, p) {
     const space = m.section.classList.contains("space"), phone = small.matches;
     // How far it is: what is before and after is for looking at it.
-    const all = m.build ? clamp((p - 0.26) / 0.62) : clamp((p - 0.24) / 0.5), gone = m.build ? 0 : ease(clamp((p - 0.74) / 0.26));
+    // (What grows has its ground from the start.)
+    const all = m.grow ? 0.25 + clamp((p - 0.1) / 0.72) * 0.75 : m.build ? clamp((p - 0.26) / 0.62) : clamp((p - 0.24) / 0.5), gone = m.build ? 0 : ease(clamp((p - 0.74) / 0.26));
     // (Words end up facing whoever reads them.)
     const yaw = (m.words ? -0.95 + p * 1.2 : m.build ? -0.7 + p * 1.5 : 0.5 + p * 1.1) + m.turn + (hover && mouse.x < 2 ? mouse.x * 0.06 : 0);
-    const loose = m.build ? 1 - ease(clamp((p - 0.14) / 0.36)) : all;
-    const tilt = m.build ? 0.3 - loose * 0.1 : 0.52 - p * 0.2;
-    const far = (phone ? 17.5 : m.build ? 12 : 11.2) * (m.words ? (phone ? 1.3 : 0.82) : 1) + (m.build ? loose * 2 : all * 7);
-    const eye = m.build ? 1.15 + loose * 1.5 : m.height * 0.33;
+    const loose = m.grow ? 1 - ease(clamp((p - 0.04) / 0.3)) : m.build ? 1 - ease(clamp((p - 0.14) / 0.36)) : all;
+    const tilt = m.grow ? 0.5 - p * 0.14 : m.build ? 0.3 - loose * 0.1 : 0.52 - p * 0.2;
+    const far = (phone ? 17.5 : m.build ? 12 : 11.2) * (m.words ? (phone ? 1.3 : 0.82) : 1) + (m.grow ? 0 : m.build ? loose * 2 : all * 7);
+    const eye = m.grow ? m.height * 0.3 : m.build ? 1.15 + loose * 1.5 : m.height * 0.33;
     camera.position.set(Math.sin(yaw) * Math.cos(tilt) * far, eye + Math.sin(tilt) * far, Math.cos(yaw) * Math.cos(tilt) * far);
     camera.lookAt(0, eye, 0);
     camera.aspect = w / h;
@@ -257,8 +260,10 @@ async function start() {
     for (const q of m.parts) {
       // Its own time, from 0 (loose, if it is being built) to 1.
       const u = clamp((all * 1.28 - q.at) / 0.28), k = ease(clamp(u / 0.8)), lift = (1 - clamp((u - 0.8) / 0.2) ** 2) * 0.55;
-      const free = m.build ? 1 - k : ease(u);
-      if (m.build) P.copy(q.home).setY(q.home.y + lift).lerp(q.away, 1 - k);
+      const free = m.grow ? 0 : m.build ? 1 - k : ease(u), size = m.grow ? back(u) : 1;
+      // (What grows, grows from its foot.)
+      if (m.grow) P.copy(q.home).setY(q.home.y - (q.tall / 2) * (1 - size));
+      else if (m.build) P.copy(q.home).setY(q.home.y + lift).lerp(q.away, 1 - k);
       else P.copy(q.home).lerp(q.away, ease(u)).lerp(q.gone, gone);
       const t = now * 0.0006 + q.wave;
       P.y += Math.sin(t) * 0.13 * free;
@@ -266,7 +271,7 @@ async function start() {
       Q.copy(none).slerp(q.turn, m.build ? free : free * 0.16 + gone * 0.5);
       if (free > 0.01) Q.multiply(W2(q, t, free));
       // What turns, turns: about its own upright, as fast as its name says.
-      if (q.spin) Q.multiply(spin.setFromAxisAngle(axis.set(0, 1, 0), now * 0.001 * q.spin));
+      if (q.spin) Q.multiply(spin.setFromAxisAngle(axis.set(+(q.about === "x"), +!/[xz]/.test(q.about), +(q.about === "z")), now * 0.001 * q.spin));
       // Out of the pointer's way, and slowly back.
       to.set(0, 0, 0);
       if (ray.direction.lengthSq() > 0) {
@@ -276,7 +281,7 @@ async function start() {
       }
       q.push.lerp(to, 0.12);
       P.add(q.push);
-      q.matrix = (q.matrix ?? new T.Matrix4()).compose(P, Q, S.setScalar(m.unit));
+      q.matrix = (q.matrix ?? new T.Matrix4()).compose(P, Q, S.setScalar(m.unit * size));
     }
     for (const l of m.looks) {
       l.of.forEach(([q, own], i) => l.mesh.setMatrixAt(i, M.multiplyMatrices(q.matrix, own)));
@@ -295,7 +300,7 @@ async function start() {
     renderer.render(scene, camera);
     scene.remove(m.group);
   }
-  const spin = new T.Quaternion(), axis = V();
+  const spin = new T.Quaternion(), axis = V(), back = (u) => 1 + 2.70158 * (u - 1) ** 3 + 1.70158 * (u - 1) ** 2; // a little too far, and back
   const W2 = (q, t, free) => spin.setFromAxisAngle(axis.set(Math.sin(q.wave), Math.cos(q.wave * 2), Math.sin(q.wave * 3)).normalize(), Math.sin(t * 0.7) * 0.35 * free);
 
   function frame(now) {

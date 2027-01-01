@@ -1,8 +1,8 @@
-# 3D in the page: one template, ten models
+# 3D in the page: one template, thirteen models
 
 **Live:** <https://crunchy000.github.io/Training/3d/>
 
-Ten pages whose model is drawn live as the page is scrolled, with no video.
+Thirteen pages whose model is drawn live as the page is scrolled, with no video.
 Some build themselves and the others come apart. Parts get out of the
 pointer's way, a drag turns the model, and what has a turning part turns it.
 Who asks for less motion, or has no WebGL, sees a still picture and all the
@@ -16,6 +16,9 @@ words.
 | [`letters/`](https://crunchy000.github.io/Training/3d/letters/) | the words in the page's `data-write`, laid in bricks by `models.js` | Kenney's [Brick Kit](https://kenney.nl/assets/brick-kit) |
 | [`cogs/`](https://crunchy000.github.io/Training/3d/cogs/) | a machine of sixteen turning cogs | Kenney's [Factory Kit](https://kenney.nl/assets/factory-kit) |
 | [`gears/`](https://crunchy000.github.io/Training/3d/gears/) | the same machine, on a dark page | Kenney's [Factory Kit](https://kenney.nl/assets/factory-kit) |
+| [`forest/`](https://crunchy000.github.io/Training/3d/forest/) | a forest clearing with a camp, which grows | Kenney's [Mini Forest](https://kenney.nl/assets/mini-forest) |
+| [`v8/`](https://crunchy000.github.io/Training/3d/v8/) | a V8 engine | a model from grab3d.com, split into its pieces |
+| [`jet/`](https://crunchy000.github.io/Training/3d/jet/) | the fan, compressors, shaft and turbines of a turbofan, turning | a model from grab3d.com, without its casings |
 | [`moonbase/`](https://crunchy000.github.io/Training/3d/moonbase/) | a moon base | Kenney's [Space Kit](https://kenney.nl/assets/space-kit) |
 | [`flat/`](https://crunchy000.github.io/Training/3d/flat/) | a furnished flat | Kenney's [Furniture Kit](https://kenney.nl/assets/furniture-kit) |
 | [`works/`](https://crunchy000.github.io/Training/3d/works/) | a factory line | Kenney's [Factory Kit](https://kenney.nl/assets/factory-kit) |
@@ -38,4 +41,5 @@ Change it there, and copy it again:
 | `*.glb`, `*.webp` | a model, and its still picture |
 | `fonts/bricolage.woff2` | Bricolage Grotesque (SIL Open Font License) |
 
-The kits are by Kenney, under Creative Commons Zero.
+The kits are by Kenney, and the two engines say in their files that they are
+from grab3d.com; all are under Creative Commons Zero.

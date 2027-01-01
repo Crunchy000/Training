@@ -9,7 +9,7 @@ Hands-on courses that run in the browser.
 | Kubernetes: a cluster in your browser | <https://crunchy000.github.io/Training/kubernetes/> | [`kubernetes/`](kubernetes/README.md) |
 | Lab functions, in three parts: Functions, Tables, Singletons | <https://crunchy000.github.io/Training/functions/> | [`functions/`](functions/README.md) |
 | Playgrounds: Python, Ruby and JavaScript | <https://crunchy000.github.io/Training/playground/> | [`playground/`](playground/) |
-| 3D in the page: ten models that build themselves or come apart as you scroll | <https://crunchy000.github.io/Training/3d/> | [`3d/`](3d/README.md) |
+| 3D in the page: thirteen models that build themselves or come apart as you scroll | <https://crunchy000.github.io/Training/3d/> | [`3d/`](3d/README.md) |
 | Example apps for Lab functions | On GitHub only: [`examples/`](examples/README.md) | [`examples/`](examples/README.md) |
 
 The Kubernetes course is a simulated three-node cluster with real Python,

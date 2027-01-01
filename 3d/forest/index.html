@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Understory: Woods worth walking to.</title>
+  <meta name="description" content="We plant woodland on land that has forgotten it was one, and keep the paths open. Scroll to see a clearing grow, and drag to walk round it.">
+  <link rel="preload" href="../fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../site.css">
+  <script src="../motion.js" type="module"></script>
+  <script src="../models.js" type="module"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the page</a>
+  <main id="main">
+
+<canvas class="models" aria-hidden="true"></canvas>
+
+
+<section class="set pine first " id="a-clearing" data-scroll="pin" data-model="../forest.glb" data-motion="grow" data-write="">
+  <div class="behind"><h1 class="mark" data-fit>Understory</h1></div>
+  <div class="stage">
+    
+    <div class="opening">
+      <p class="tagline">Woods worth walking to.</p>
+      <p>We plant woodland on land that has forgotten it was one, and keep the paths open. Scroll to see a clearing grow, and drag to walk round it.</p>
+    </div>
+    
+    <img class="picture" src="../forest.webp" alt="A forest clearing with a tent, a stream with a bridge over it, a lookout and pines all round" loading="lazy" width="1600" height="1200">
+    <div class="steps">
+      <div class="step title"><h2>A clearing</h2><p>Twenty-six trees, and room among them for a tent.</p></div>
+      <div class="story"><h2>The ground first</h2><p>Two banks and the stream between them. Nothing else is decided yet.</p><h2>Then the middle</h2><p>A bridge, a tent, somewhere to sit, and the first pines round them.</p><h2>Out to the edges</h2><p>The lookout goes up on the far bank, and the last trees close the view.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="shelf ink">
+  <h2>Shall we plant something?</h2>
+  
+  <p class="mail"><a href="mailto:hello@understory.example">hello@understory.example</a></p>
+  <p class="fine"><a href="../">The other twelve</a> · A made-up company. The model is made with the Mini Forest kit by Kenney (kenney.nl), which is free for any use.</p>
+</section>
+</main>
+</body>
+</html>
