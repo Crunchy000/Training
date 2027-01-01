@@ -1,8 +1,8 @@
-# 3D in the page: one template, thirteen models
+# 3D in the page: one template, fifteen models
 
 **Live:** <https://crunchy000.github.io/Training/3d/>
 
-Thirteen pages whose model is drawn live as the page is scrolled, with no video.
+Fifteen pages whose model is drawn live as the page is scrolled, with no video.
 Some build themselves and the others come apart. Parts get out of the
 pointer's way, a drag turns the model, and what has a turning part turns it.
 Who asks for less motion, or has no WebGL, sees a still picture and all the
@@ -19,6 +19,8 @@ words.
 | [`forest/`](https://crunchy000.github.io/Training/3d/forest/) | a forest clearing with a camp, which grows | Kenney's [Mini Forest](https://kenney.nl/assets/mini-forest) |
 | [`v8/`](https://crunchy000.github.io/Training/3d/v8/) | a V8 engine | a model from grab3d.com, split into its pieces |
 | [`jet/`](https://crunchy000.github.io/Training/3d/jet/) | the fan, compressors, shaft and turbines of a turbofan, turning | a model from grab3d.com, without its casings |
+| [`shapes/`](https://crunchy000.github.io/Training/3d/shapes/) | bright shapes on a plinth, some of them turning | a script of the template, in any six colours |
+| [`desk/`](https://crunchy000.github.io/Training/3d/desk/) | two desks, shelves and an armchair | Kenney's [Furniture Kit](https://kenney.nl/assets/furniture-kit) |
 | [`moonbase/`](https://crunchy000.github.io/Training/3d/moonbase/) | a moon base | Kenney's [Space Kit](https://kenney.nl/assets/space-kit) |
 | [`flat/`](https://crunchy000.github.io/Training/3d/flat/) | a furnished flat | Kenney's [Furniture Kit](https://kenney.nl/assets/furniture-kit) |
 | [`works/`](https://crunchy000.github.io/Training/3d/works/) | a factory line | Kenney's [Factory Kit](https://kenney.nl/assets/factory-kit) |

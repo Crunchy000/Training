@@ -25,6 +25,8 @@ html:not(.live) .models { display: none; }
 .set.dusk { --ground: #27315e; color: #fff; }
 .set.slate { --ground: #1f232d; color: #fff; }
 .set.pine { --ground: #17382f; color: #fff; }
+.set.lilac { --ground: #d3ccff; }
+.set.cream { --ground: #f1e8d6; }
 .set.space { --ground: #0c1230; color: #fff; }
 .live .set { height: calc((var(--steps, 4) + 1.4) * 100svh); touch-action: pan-y; }
 .behind { position: sticky; top: 0; height: 0; }
