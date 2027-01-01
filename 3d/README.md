@@ -15,7 +15,7 @@ words.
 | [`letters/`](https://crunchy000.github.io/Training/3d/letters/) | the words in the page's `data-write`, laid in bricks by `models.js` | Kenney's [Brick Kit](https://kenney.nl/assets/brick-kit) |
 | [`cogs/`](https://crunchy000.github.io/Training/3d/cogs/) | a machine of sixteen turning cogs | Kenney's [Factory Kit](https://kenney.nl/assets/factory-kit) |
 | [`moonbase/`](https://crunchy000.github.io/Training/3d/moonbase/) | a moon base | Kenney's [Space Kit](https://kenney.nl/assets/space-kit) |
-| [`board/`](https://crunchy000.github.io/Training/3d/board/) | a circuit board: its parts, its solder mask and four layers of copper | the Compute Module 4 IO Board, from the [design files](https://pip.raspberrypi.com/categories/1210-design-files) that Raspberry Pi gives away for any use; `models/board.mjs` of the template draws it |
+| [`board/`](https://crunchy000.github.io/Training/3d/board/) | a circuit board: its parts, its solder mask and four layers of copper | the Compute Module 4 IO Board, from the [design files](https://pip.raspberrypi.com/categories/1210-design-files) that Raspberry Pi gives away for any use; `models/board.mjs` of the template draws it, with the small parts from [KiCad's library of 3D models](https://gitlab.com/kicad/libraries/kicad-packages3D) |
 
 All of them are the `looseparts` site template of Lab
 (`core/aws/samples/sites/looseparts`), which comes in these kinds: the same
@@ -36,5 +36,7 @@ Change it there, and copy it again:
 
 The kits are by Kenney, under Creative Commons Zero. The circuit board is
 Raspberry Pi's, whose [design files](https://www.raspberrypi.com/licensing/)
-are free to use, copy, change and pass on for any purpose; the shapes of its
-parts are drawn for this page, and are no maker's own models.
+are free to use, copy, change and pass on for any purpose. Its small parts
+are from KiCad's library of 3D models (CC BY-SA 4.0, with an exception that
+lets a design which uses them, and what is made from it, go free); its
+sockets are shapes drawn for this page, and are no maker's own models.
